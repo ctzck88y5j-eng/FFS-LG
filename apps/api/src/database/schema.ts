@@ -7,6 +7,10 @@
  *  - inventory:   armazéns, saldos e movimentos de stock
  *  - sales:       séries, documentos comerciais (FT, FS, FR, NC, ND, OR, NE), recibos
  *  - crm:         prospetos, visitas, pendentes
+ *  - purchases:   fornecedores, encomendas, receções, faturas e pagamentos a fornecedores
+ *  - logistics:   guias de transporte (GT, GR, GA, GD) — na tabela documents
+ *  - treasury:    contas bancárias/caixa, movimentos, extratos e conciliação
+ *  - hr:          colaboradores, ausências, tabelas de IRS, processamento salarial
  *
  * Todas as tabelas de negócio têm company_id (multiempresa).
  */
@@ -336,7 +340,11 @@ export const documents = pgTable(
     date: date('date').notNull(),
     dueDate: date('due_date'),
     systemEntryDate: timestamp('system_entry_date', { withTimezone: true }).notNull(),
-    customerId: uuid('customer_id').notNull().references(() => customers.id),
+    /** Cliente (nulo em guias de movimentação de ativos próprios GA e devoluções a fornecedor GD) */
+    customerId: uuid('customer_id').references(() => customers.id),
+    /** Fornecedor destinatário (GD — guia de devolução) */
+    supplierId: uuid('supplier_id').references(() => suppliers.id),
+    /** Snapshot do destinatário (cliente, fornecedor ou a própria empresa) */
     customerName: varchar('customer_name', { length: 200 }).notNull(),
     customerTaxId: varchar('customer_tax_id', { length: 20 }).notNull(),
     customerAddress: varchar('customer_address', { length: 200 }).notNull().default(''),
@@ -360,6 +368,21 @@ export const documents = pgTable(
     hashControl: varchar('hash_control', { length: 40 }).notNull().default(''),
     qrCode: text('qr_code').notNull().default(''),
     notes: text('notes').notNull().default(''),
+    // ── documentos de transporte (GT, GR, GA, GD) ──
+    /** Local de carga / descarga: {address, postalCode, city, country} */
+    shipFrom: jsonb('ship_from'),
+    shipTo: jsonb('ship_to'),
+    movementStartTime: timestamp('movement_start_time', { withTimezone: true }),
+    movementEndTime: timestamp('movement_end_time', { withTimezone: true }),
+    vehiclePlate: varchar('vehicle_plate', { length: 20 }).notNull().default(''),
+    /** Código de identificação atribuído pela AT na comunicação do documento de transporte */
+    atDocCodeId: varchar('at_doc_code_id', { length: 200 }),
+    /** PENDING, IN_TRANSIT, DELIVERED, FAILED */
+    deliveryStatus: varchar('delivery_status', { length: 12 }),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    deliveryNotes: text('delivery_notes').notNull().default(''),
+    /** Armazém de destino (GA — transferência entre armazéns próprios) */
+    toWarehouseId: uuid('to_warehouse_id').references(() => warehouses.id),
     cancelReason: varchar('cancel_reason', { length: 200 }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     cancelledBy: uuid('cancelled_by'),
@@ -497,3 +520,363 @@ export const tasks = pgTable('tasks', {
   createdBy: uuid('created_by'),
   createdAt: createdAt(),
 });
+
+// ─────────────────────────── purchases ───────────────────────────
+
+export const suppliers = pgTable(
+  'suppliers',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    code: varchar('code', { length: 30 }).notNull(),
+    name: varchar('name', { length: 200 }).notNull(),
+    taxId: varchar('tax_id', { length: 20 }).notNull().default(''),
+    country: varchar('country', { length: 2 }).notNull().default('PT'),
+    address: varchar('address', { length: 200 }).notNull().default(''),
+    postalCode: varchar('postal_code', { length: 20 }).notNull().default(''),
+    city: varchar('city', { length: 100 }).notNull().default(''),
+    email: varchar('email', { length: 200 }).notNull().default(''),
+    phone: varchar('phone', { length: 50 }).notNull().default(''),
+    iban: varchar('iban', { length: 50 }).notNull().default(''),
+    paymentTermsDays: integer('payment_terms_days').notNull().default(30),
+    /** Prazo de entrega habitual (dias) — usado na sugestão de encomenda */
+    leadTimeDays: integer('lead_time_days').notNull().default(7),
+    /** Marca associada (os artigos da marca são sugeridos a este fornecedor) */
+    brandId: uuid('brand_id').references(() => brands.id),
+    contacts: jsonb('contacts').notNull().default(sql`'[]'::jsonb`),
+    notes: text('notes').notNull().default(''),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('suppliers_code_uq').on(t.companyId, t.code), index('suppliers_taxid_idx').on(t.companyId, t.taxId)],
+);
+
+/** Referência de compra por fornecedor e artigo (código e último preço do fornecedor) */
+export const supplierProducts = pgTable(
+  'supplier_products',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    supplierId: uuid('supplier_id').notNull().references(() => suppliers.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
+    supplierCode: varchar('supplier_code', { length: 60 }).notNull().default(''),
+    lastPrice: price('last_price'),
+    lastDate: date('last_date'),
+  },
+  (t) => [uniqueIndex('supplier_products_uq').on(t.supplierId, t.productId)],
+);
+
+/**
+ * Documentos de compra (numeração interna, não certificada):
+ *  ECF encomenda a fornecedor · VGR receção de mercadoria · VFT fatura de fornecedor · VNC nota de crédito de fornecedor
+ * status: N normal, A anulado, F concluído (encomenda totalmente recebida / receção faturada)
+ */
+export const purchaseDocuments = pgTable(
+  'purchase_documents',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    documentType: varchar('document_type', { length: 3 }).notNull(),
+    year: integer('year').notNull(),
+    number: integer('number').notNull(),
+    fullNumber: varchar('full_number', { length: 60 }).notNull(),
+    /** Número do documento do fornecedor (fatura, guia) */
+    supplierReference: varchar('supplier_reference', { length: 60 }).notNull().default(''),
+    status: varchar('status', { length: 1 }).notNull().default('N'),
+    date: date('date').notNull(),
+    dueDate: date('due_date'),
+    /** Data prevista de entrega (encomendas) */
+    expectedDate: date('expected_date'),
+    supplierId: uuid('supplier_id').notNull().references(() => suppliers.id),
+    supplierName: varchar('supplier_name', { length: 200 }).notNull(),
+    supplierTaxId: varchar('supplier_tax_id', { length: 20 }).notNull().default(''),
+    warehouseId: uuid('warehouse_id').references(() => warehouses.id),
+    originId: uuid('origin_id'),
+    netTotal: money('net_total'),
+    taxTotal: money('tax_total'),
+    grossTotal: money('gross_total'),
+    discountTotal: money('discount_total'),
+    /** Em dívida ao fornecedor (VFT positivo; VNC negativo = crédito disponível) */
+    openAmount: money('open_amount'),
+    notes: text('notes').notNull().default(''),
+    cancelReason: varchar('cancel_reason', { length: 200 }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('purchase_docs_number_uq').on(t.companyId, t.documentType, t.year, t.number),
+    index('purchase_docs_supplier_idx').on(t.companyId, t.supplierId),
+    index('purchase_docs_date_idx').on(t.companyId, t.date),
+  ],
+);
+
+export const purchaseLines = pgTable(
+  'purchase_lines',
+  {
+    id: id(),
+    documentId: uuid('document_id').notNull().references(() => purchaseDocuments.id, { onDelete: 'cascade' }),
+    lineNumber: integer('line_number').notNull(),
+    productId: uuid('product_id').references(() => products.id),
+    productCode: varchar('product_code', { length: 60 }).notNull(),
+    description: varchar('description', { length: 200 }).notNull(),
+    quantity: qty('quantity'),
+    /** Quantidade já recebida/faturada (linhas de encomenda) */
+    receivedQty: qty('received_qty'),
+    unit: varchar('unit', { length: 10 }).notNull().default('UN'),
+    unitCost: price('unit_cost'),
+    discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+    netAmount: money('net_amount'),
+    taxPercentage: numeric('tax_percentage', { precision: 5, scale: 2 }).notNull().default('0'),
+    taxAmount: money('tax_amount'),
+    originLineId: uuid('origin_line_id'),
+  },
+  (t) => [index('purchase_lines_doc_idx').on(t.documentId)],
+);
+
+/** Pagamentos a fornecedores */
+export const supplierPayments = pgTable(
+  'supplier_payments',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    year: integer('year').notNull(),
+    number: integer('number').notNull(),
+    fullNumber: varchar('full_number', { length: 60 }).notNull(),
+    status: varchar('status', { length: 1 }).notNull().default('N'),
+    date: date('date').notNull(),
+    supplierId: uuid('supplier_id').notNull().references(() => suppliers.id),
+    supplierName: varchar('supplier_name', { length: 200 }).notNull(),
+    paymentMethod: varchar('payment_method', { length: 2 }).notNull().default('TB'),
+    accountId: uuid('account_id'),
+    amount: money('amount'),
+    notes: text('notes').notNull().default(''),
+    cancelReason: varchar('cancel_reason', { length: 200 }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('supplier_payments_uq').on(t.companyId, t.year, t.number)],
+);
+
+export const supplierPaymentLines = pgTable('supplier_payment_lines', {
+  id: id(),
+  paymentId: uuid('payment_id').notNull().references(() => supplierPayments.id, { onDelete: 'cascade' }),
+  documentId: uuid('document_id').notNull().references(() => purchaseDocuments.id),
+  amount: money('amount'),
+});
+
+// ─────────────────────────── treasury ───────────────────────────
+
+/** Contas de tesouraria: bancos (BANK) e caixa (CASH) */
+export const treasuryAccounts = pgTable(
+  'treasury_accounts',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 200 }).notNull(),
+    type: varchar('type', { length: 4 }).notNull().default('BANK'),
+    iban: varchar('iban', { length: 50 }).notNull().default(''),
+    swift: varchar('swift', { length: 20 }).notNull().default(''),
+    openingBalance: money('opening_balance'),
+    openingDate: date('opening_date'),
+    isDefault: boolean('is_default').notNull().default(false),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('treasury_accounts_uq').on(t.companyId, t.code)],
+);
+
+/**
+ * Movimentos de tesouraria (valor com sinal: + recebimento, − pagamento).
+ * originType: RECEIPT, SALE (FR/FS), SUPPLIER_PAYMENT, PAYROLL, TRANSFER, MANUAL, STATEMENT
+ */
+export const treasuryMovements = pgTable(
+  'treasury_movements',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id').notNull().references(() => treasuryAccounts.id),
+    date: date('date').notNull(),
+    description: varchar('description', { length: 200 }).notNull(),
+    amount: money('amount'),
+    category: varchar('category', { length: 60 }).notNull().default(''),
+    paymentMethod: varchar('payment_method', { length: 2 }),
+    originType: varchar('origin_type', { length: 20 }).notNull().default('MANUAL'),
+    originId: uuid('origin_id'),
+    reference: varchar('reference', { length: 100 }).notNull().default(''),
+    transferId: uuid('transfer_id'),
+    reconciled: boolean('reconciled').notNull().default(false),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('treasury_mov_account_idx').on(t.accountId, t.date),
+    index('treasury_mov_origin_idx').on(t.originType, t.originId),
+  ],
+);
+
+/** Linhas de extrato bancário importadas, para conciliação */
+export const bankStatementLines = pgTable(
+  'bank_statement_lines',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id').notNull().references(() => treasuryAccounts.id, { onDelete: 'cascade' }),
+    date: date('date').notNull(),
+    description: varchar('description', { length: 300 }).notNull(),
+    amount: money('amount'),
+    balance: numeric('balance', { precision: 18, scale: 2 }),
+    matchedMovementId: uuid('matched_movement_id').references(() => treasuryMovements.id, { onDelete: 'set null' }),
+    importBatch: uuid('import_batch'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('bank_lines_account_idx').on(t.accountId, t.date)],
+);
+
+// ────────────────────────────── hr ──────────────────────────────
+
+export const employees = pgTable(
+  'employees',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    number: varchar('number', { length: 20 }).notNull(),
+    name: varchar('name', { length: 200 }).notNull(),
+    taxId: varchar('tax_id', { length: 20 }).notNull().default(''),
+    socialSecurityNumber: varchar('social_security_number', { length: 20 }).notNull().default(''),
+    birthDate: date('birth_date'),
+    address: varchar('address', { length: 200 }).notNull().default(''),
+    postalCode: varchar('postal_code', { length: 20 }).notNull().default(''),
+    city: varchar('city', { length: 100 }).notNull().default(''),
+    email: varchar('email', { length: 200 }).notNull().default(''),
+    phone: varchar('phone', { length: 50 }).notNull().default(''),
+    iban: varchar('iban', { length: 50 }).notNull().default(''),
+    jobTitle: varchar('job_title', { length: 100 }).notNull().default(''),
+    department: varchar('department', { length: 100 }).notNull().default(''),
+    /** SEM_TERMO, TERMO_CERTO, TERMO_INCERTO, ESTAGIO, OUTRO */
+    contractType: varchar('contract_type', { length: 20 }).notNull().default('SEM_TERMO'),
+    hireDate: date('hire_date').notNull(),
+    contractEndDate: date('contract_end_date'),
+    terminationDate: date('termination_date'),
+    baseSalary: money('base_salary'),
+    weeklyHours: numeric('weekly_hours', { precision: 5, scale: 2 }).notNull().default('40'),
+    mealAllowanceDaily: money('meal_allowance_daily'),
+    /** CASH (dinheiro) ou CARD (cartão/vale) — limites de isenção diferentes */
+    mealAllowanceType: varchar('meal_allowance_type', { length: 4 }).notNull().default('CARD'),
+    /** Tabela de retenção na fonte de IRS (ex.: I, II, III, ...) */
+    irsTable: varchar('irs_table', { length: 10 }).notNull().default('I'),
+    irsDependents: integer('irs_dependents').notNull().default(0),
+    /** Taxa fixa de retenção (sobrepõe a tabela, ex.: taxa pedida pelo trabalhador) */
+    irsFixedRate: numeric('irs_fixed_rate', { precision: 5, scale: 2 }),
+    socialSecurityRate: numeric('social_security_rate', { precision: 5, scale: 2 }).notNull().default('11'),
+    employerSocialSecurityRate: numeric('employer_social_security_rate', { precision: 5, scale: 2 }).notNull().default('23.75'),
+    /** FULL: subsídios pagos por inteiro; TWELFTHS: em duodécimos */
+    subsidyMode: varchar('subsidy_mode', { length: 10 }).notNull().default('FULL'),
+    vacationDays: integer('vacation_days').notNull().default(22),
+    notes: text('notes').notNull().default(''),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('employees_number_uq').on(t.companyId, t.number)],
+);
+
+/** Ausências: FERIAS, FALTA_JUSTIFICADA, FALTA_INJUSTIFICADA, BAIXA, LICENCA_PARENTAL, OUTRA */
+export const absences = pgTable(
+  'absences',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+    type: varchar('type', { length: 20 }).notNull(),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date').notNull(),
+    notes: text('notes').notNull().default(''),
+    createdAt: createdAt(),
+  },
+  (t) => [index('absences_emp_idx').on(t.employeeId, t.startDate)],
+);
+
+/**
+ * Tabelas de retenção na fonte de IRS (configuradas pelo utilizador a partir do despacho anual).
+ * Retenção = R × taxa − parcela a abater − dependentes × parcela por dependente
+ */
+export const irsBrackets = pgTable(
+  'irs_brackets',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    year: integer('year').notNull(),
+    table: varchar('table', { length: 10 }).notNull(),
+    upTo: numeric('up_to', { precision: 18, scale: 2 }),
+    rate: numeric('rate', { precision: 6, scale: 3 }).notNull(),
+    deduction: money('deduction'),
+    dependentDeduction: money('dependent_deduction'),
+  },
+  (t) => [index('irs_brackets_idx').on(t.companyId, t.year, t.table)],
+);
+
+/** Parâmetros de RH por empresa */
+export const hrSettings = pgTable('hr_settings', {
+  companyId: uuid('company_id').primaryKey().references(() => companies.id, { onDelete: 'cascade' }),
+  /** Limite diário de isenção do subsídio de refeição (dinheiro / cartão) */
+  mealExemptCash: money('meal_exempt_cash'),
+  mealExemptCard: money('meal_exempt_card'),
+  holidaySubsidyMonth: integer('holiday_subsidy_month').notNull().default(6),
+  christmasSubsidyMonth: integer('christmas_subsidy_month').notNull().default(11),
+  /** Feriados adicionais (municipais, etc.): ['2026-06-13', ...] */
+  extraHolidays: jsonb('extra_holidays').notNull().default(sql`'[]'::jsonb`),
+  updatedAt: updatedAt(),
+});
+
+/** Processamento salarial mensal. status: DRAFT, CLOSED, PAID */
+export const payrollRuns = pgTable(
+  'payroll_runs',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    year: integer('year').notNull(),
+    month: integer('month').notNull(),
+    status: varchar('status', { length: 6 }).notNull().default('DRAFT'),
+    paymentDate: date('payment_date'),
+    accountId: uuid('account_id').references(() => treasuryAccounts.id),
+    grossTotal: money('gross_total'),
+    irsTotal: money('irs_total'),
+    ssTotal: money('ss_total'),
+    netTotal: money('net_total'),
+    employerSsTotal: money('employer_ss_total'),
+    notes: text('notes').notNull().default(''),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('payroll_runs_uq').on(t.companyId, t.year, t.month)],
+);
+
+/** Recibo de vencimento */
+export const payslips = pgTable(
+  'payslips',
+  {
+    id: id(),
+    runId: uuid('run_id').notNull().references(() => payrollRuns.id, { onDelete: 'cascade' }),
+    employeeId: uuid('employee_id').notNull().references(() => employees.id),
+    employeeName: varchar('employee_name', { length: 200 }).notNull(),
+    /** Linhas: [{code, description, kind:'EARNING'|'DEDUCTION'|'INFO', quantity, amount, irs, ss}] */
+    items: jsonb('items').notNull().default(sql`'[]'::jsonb`),
+    /** Ajustes manuais: [{description, amount, irs, ss}] (prémios, horas extra, adiantamentos...) */
+    adjustments: jsonb('adjustments').notNull().default(sql`'[]'::jsonb`),
+    workedDays: integer('worked_days').notNull().default(0),
+    grossTotal: money('gross_total'),
+    irsBase: money('irs_base'),
+    ssBase: money('ss_base'),
+    irs: money('irs'),
+    ss: money('ss'),
+    otherDeductions: money('other_deductions'),
+    net: money('net'),
+    employerSs: money('employer_ss'),
+    warnings: jsonb('warnings').notNull().default(sql`'[]'::jsonb`),
+  },
+  (t) => [uniqueIndex('payslips_uq').on(t.runId, t.employeeId)],
+);

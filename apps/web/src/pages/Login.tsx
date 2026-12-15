@@ -21,7 +21,7 @@ export function Login() {
           run(() => (setup ? register(f.values) : login(f.values.email, f.values.password)));
         }}
       >
-        <div className="brand" style={{ color: 'var(--navy)', padding: '0 0 16px' }}>
+        <div className="brand" style={{ color: 'var(--dark)', padding: '0 0 16px' }}>
           <div className="brand-logo" style={{ color: '#fff' }}>
             F
           </div>

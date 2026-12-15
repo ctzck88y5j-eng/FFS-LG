@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { get, openFile, post, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { DOC_NAMES, dmy, eur, n2, PAYMENT, qty, STATUS, today } from '../lib/format';
+import { DELIVERY, DOC_NAMES, dmy, dmyhm, eur, localDateTime, MOVEMENT_TYPES, n2, PAYMENT, qty, STATUS, today } from '../lib/format';
 import {
   Badge,
   CustomerPicker,
@@ -15,10 +15,12 @@ import {
   PageHead,
   ProductPicker,
   type ProductRef,
+  SupplierPicker,
+  type SupplierRef,
   useAction,
 } from '../components/ui';
 
-const TYPES = ['FT', 'FR', 'FS', 'NC', 'ND', 'OR', 'NE'];
+const TYPES = ['FT', 'FR', 'FS', 'NC', 'ND', 'OR', 'NE', 'GT', 'GR', 'GA', 'GD'];
 
 // ───────────────────────── Lista de documentos ─────────────────────────
 export function DocumentList() {
@@ -146,6 +148,13 @@ export function DocumentForm() {
   const [returnToStock, setReturnToStock] = useState(true);
   const [origin, setOrigin] = useState<{ id: string; fullNumber: string } | null>(null);
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
+  // documentos de transporte
+  const [supplier, setSupplier] = useState<SupplierRef | null>(null);
+  const [toWarehouseId, setToWarehouseId] = useState('');
+  const [shipTo, setShipTo] = useState({ address: '', postalCode: '', city: '' });
+  const [startTime, setStartTime] = useState(localDateTime(new Date(Date.now() + 5 * 60000)));
+  const [plate, setPlate] = useState('');
+  const movement = MOVEMENT_TYPES.includes(type);
 
   const { data: series = [] } = useQuery({ queryKey: ['series'], queryFn: () => get('/series') });
   const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get('/salespeople') });
@@ -171,8 +180,9 @@ export function DocumentForm() {
     (async () => {
       const tpl = await get(`/documents/${from}/template/${type}`);
       const src = await get(`/documents/${from}`);
-      const c = await get(`/customers/${tpl.customerId}`);
-      setCustomer(c);
+      if (tpl.customerId) setCustomer(await get(`/customers/${tpl.customerId}`));
+      if (tpl.supplierId) setSupplier(await get(`/suppliers/${tpl.supplierId}`));
+      if (tpl.shipTo) setShipTo({ address: tpl.shipTo.address ?? '', postalCode: tpl.shipTo.postalCode ?? '', city: tpl.shipTo.city ?? '' });
       setSalespersonId(tpl.salespersonId ?? '');
       if (tpl.originDocumentId) setOrigin({ id: src.id, fullNumber: src.fullNumber });
       setLines(
@@ -220,11 +230,17 @@ export function DocumentForm() {
 
   const submit = () =>
     run(async () => {
-      if (!customer) throw new Error('Escolha o cliente');
+      if (!customer && type !== 'GA' && type !== 'GD') throw new Error('Escolha o cliente');
+      if (type === 'GD' && !supplier) throw new Error('Escolha o fornecedor');
       const doc = await post('/documents', {
         documentType: type,
         seriesId: seriesId || undefined,
-        customerId: customer.id,
+        customerId: type === 'GD' ? undefined : customer?.id,
+        supplierId: type === 'GD' ? supplier?.id : undefined,
+        toWarehouseId: type === 'GA' ? toWarehouseId || undefined : undefined,
+        shipTo: movement && (shipTo.address || shipTo.city) ? shipTo : undefined,
+        movementStartTime: movement ? new Date(startTime).toISOString() : undefined,
+        vehiclePlate: movement ? plate : undefined,
         date,
         salespersonId: salespersonId || undefined,
         warehouseId: warehouseId || undefined,
@@ -254,7 +270,7 @@ export function DocumentForm() {
         <button className="btn" onClick={() => nav(-1)}>
           Cancelar
         </button>
-        <button className="btn primary" disabled={busy || !customer || !calc.length} onClick={submit}>
+        <button className="btn primary" disabled={busy || (!customer && type !== 'GA' && !(type === 'GD' && supplier)) || !calc.length} onClick={submit}>
           Emitir {type}
         </button>
       </PageHead>
@@ -279,9 +295,26 @@ export function DocumentForm() {
               ))}
             </select>
           </Field>
-          <Field label="Cliente" className="span-2">
-            <CustomerPicker value={customer} onChange={(c) => { setCustomer(c); if (c?.salespersonId) setSalespersonId(c.salespersonId); }} placeholder="Nome, NIF ou código" autoFocus />
-          </Field>
+          {type === 'GD' ? (
+            <Field label="Fornecedor (devolução)" className="span-2">
+              <SupplierPicker value={supplier} onChange={setSupplier} placeholder="Nome ou NIF do fornecedor" autoFocus />
+            </Field>
+          ) : type === 'GA' ? (
+            <Field label="Armazém de destino" className="span-2">
+              <select value={toWarehouseId} onChange={(e) => setToWarehouseId(e.target.value)}>
+                <option value="">Escolha o armazém / viatura de destino</option>
+                {warehouses.map((w: any) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} · {w.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (
+            <Field label="Cliente" className="span-2">
+              <CustomerPicker value={customer} onChange={(c) => { setCustomer(c); if (c?.salespersonId) setSalespersonId(c.salespersonId); }} placeholder="Nome, NIF ou código" autoFocus />
+            </Field>
+          )}
           <Field label="Data">
             <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
           </Field>
@@ -325,6 +358,25 @@ export function DocumentForm() {
             <Field label="Motivo (obrigatório)" className="span-2">
               <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ex.: devolução de mercadoria, acerto de preço" />
             </Field>
+          )}
+          {movement && (
+            <>
+              <Field label="Início do transporte">
+                <input type="datetime-local" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+              </Field>
+              <Field label="Matrícula">
+                <input value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="AA-00-BB" />
+              </Field>
+              <Field label="Local de descarga (vazio = morada do destinatário)" className="span-2">
+                <input value={shipTo.address} onChange={(e) => setShipTo({ ...shipTo, address: e.target.value })} placeholder="Morada" />
+              </Field>
+              <Field label="Código postal">
+                <input value={shipTo.postalCode} onChange={(e) => setShipTo({ ...shipTo, postalCode: e.target.value })} />
+              </Field>
+              <Field label="Localidade">
+                <input value={shipTo.city} onChange={(e) => setShipTo({ ...shipTo, city: e.target.value })} />
+              </Field>
+            </>
           )}
           {type === 'NC' && (
             <label className="field check">
@@ -453,7 +505,7 @@ export function DocumentForm() {
 }
 
 function OriginPicker({ customerId, type, value, onChange }: { customerId?: string; type: string; value: { id: string; fullNumber: string } | null; onChange: (v: { id: string; fullNumber: string } | null) => void }) {
-  const types = type === 'NC' || type === 'ND' ? 'FT,FS,FR,ND' : 'OR,NE';
+  const types = type === 'NC' || type === 'ND' ? 'FT,FS,FR,ND' : ['GT', 'GR', 'NE'].includes(type) ? 'OR,NE' : 'OR,NE,GT,GR';
   const { data = [] } = useQuery({ queryKey: ['origin', customerId, types], queryFn: () => get('/documents' + qs({ customerId, type: types, status: 'N' })), enabled: !!customerId });
   return (
     <select value={value?.id ?? ''} onChange={(e) => onChange(data.find((d: any) => d.id === e.target.value) ?? null)} disabled={!customerId}>
@@ -479,6 +531,7 @@ export function DocumentView() {
   const { data: d } = useQuery({ queryKey: ['document', id], queryFn: () => get(`/documents/${id}`) });
   if (!d) return <Loading />;
   const isInvoice = ['FT', 'FS', 'FR', 'ND'].includes(d.documentType);
+  const isMovement = MOVEMENT_TYPES.includes(d.documentType);
   const pdf = (copy: number) => run(() => openFile(`/documents/${d.id}/pdf?copy=${copy}`));
 
   return (
@@ -502,8 +555,16 @@ export function DocumentView() {
             Nota de crédito
           </Link>
         )}
+        {d.status === 'N' && ['GT', 'GR'].includes(d.documentType) && (
+          <Link className="btn primary" to={`/vendas/novo?type=FT&from=${d.id}`}>
+            Faturar guia
+          </Link>
+        )}
         {d.status === 'N' && ['OR', 'NE'].includes(d.documentType) && (
           <>
+            <Link className="btn" to={`/vendas/novo?type=GT&from=${d.id}`}>
+              Guia de transporte
+            </Link>
             {d.documentType === 'OR' && (
               <Link className="btn" to={`/vendas/novo?type=NE&from=${d.id}`}>
                 Converter em encomenda
@@ -528,10 +589,14 @@ export function DocumentView() {
 
       <div className="grid grid-3">
         <div className="card">
-          <h3>Cliente</h3>
-          <Link to={`/clientes/${d.customerId}`}>
+          <h3>{d.supplierId ? 'Fornecedor' : isMovement ? 'Destinatário' : 'Cliente'}</h3>
+          {d.customerId ? (
+            <Link to={`/clientes/${d.customerId}`}>
+              <strong>{d.customerName}</strong>
+            </Link>
+          ) : (
             <strong>{d.customerName}</strong>
-          </Link>
+          )}
           <div className="muted">NIF {d.customerTaxId}</div>
           <div className="muted small">
             {d.customerAddress} {d.customerPostalCode} {d.customerCity}
@@ -573,6 +638,8 @@ export function DocumentView() {
           </div>
         </div>
       </div>
+
+      {isMovement && <TransportCard d={d} />}
 
       {d.status === 'A' && <div className="alert error mt">Anulado em {new Date(d.cancelledAt).toLocaleString('pt-PT')}: {d.cancelReason}</div>}
 
@@ -640,6 +707,68 @@ export function DocumentView() {
         ← Voltar à lista
       </button>
     </>
+  );
+}
+
+function TransportCard({ d }: { d: any }) {
+  const qc = useQueryClient();
+  const { can } = useAuth();
+  const { run, busy } = useAction();
+  const [code, setCode] = useState('');
+  const addr = (a: any) => [a?.address, [a?.postalCode, a?.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const setStatus = (status: string) =>
+    run(async () => {
+      await post(`/documents/${d.id}/delivery`, { status });
+      qc.invalidateQueries();
+    }, `Estado: ${DELIVERY[status]}`);
+  return (
+    <div className="card mt">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <h3 style={{ margin: 0 }}>Transporte</h3>
+        <Badge value={d.deliveryStatus} label={DELIVERY[d.deliveryStatus] ?? '—'} />
+      </div>
+      <div className="grid grid-3 mt">
+        <div>
+          <div className="muted small">Local de carga</div>
+          {addr(d.shipFrom)}
+        </div>
+        <div>
+          <div className="muted small">Local de descarga</div>
+          {addr(d.shipTo)}
+        </div>
+        <div>
+          <div className="muted small">Início · fim · matrícula</div>
+          {dmyhm(d.movementStartTime)} {d.movementEndTime && `→ ${dmyhm(d.movementEndTime)}`} · {d.vehiclePlate || 'sem matrícula'}
+        </div>
+      </div>
+      <div className="row mt">
+        <span className="muted small">Código AT:</span>
+        {d.atDocCodeId ? (
+          <strong>{d.atDocCodeId}</strong>
+        ) : d.status !== 'A' && can('MANAGER') ? (
+          <>
+            <input style={{ maxWidth: 220 }} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Código devolvido pela AT" />
+            <button className="btn small" disabled={busy || !code.trim()} onClick={() => run(async () => { await post(`/documents/${d.id}/at-code`, { code }); qc.invalidateQueries(); }, 'Código AT registado')}>
+              Registar
+            </button>
+            <span className="muted small">Comunique a guia à AT (Portal das Finanças ou webservice) antes do início do transporte.</span>
+          </>
+        ) : (
+          <span className="muted">por comunicar</span>
+        )}
+      </div>
+      {d.status !== 'A' && (
+        <div className="row mt">
+          {Object.entries(DELIVERY)
+            .filter(([k]) => k !== d.deliveryStatus)
+            .map(([k, v]) => (
+              <button key={k} className="btn small" disabled={busy} onClick={() => setStatus(k)}>
+                {v}
+              </button>
+            ))}
+        </div>
+      )}
+    </div>
   );
 }
 

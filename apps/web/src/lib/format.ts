@@ -20,7 +20,20 @@ export const DOC_NAMES: Record<string, string> = {
   OR: 'Orçamento',
   NE: 'Nota de encomenda',
   RC: 'Recibo',
+  GT: 'Guia de transporte',
+  GR: 'Guia de remessa',
+  GA: 'Guia de ativos próprios',
+  GD: 'Guia de devolução',
+  ECF: 'Encomenda a fornecedor',
+  VGR: 'Receção de mercadoria',
+  VFT: 'Fatura de fornecedor',
+  VNC: 'Nota de crédito de fornecedor',
 };
+export const MOVEMENT_TYPES = ['GT', 'GR', 'GA', 'GD'];
+export const DELIVERY: Record<string, string> = { PENDING: 'Por expedir', IN_TRANSIT: 'Em trânsito', DELIVERED: 'Entregue', FAILED: 'Não entregue' };
+export const dmyhm = (v?: string | null) => (v ? new Date(v).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }) : '');
+/** datetime-local (hora local) a partir de um Date */
+export const localDateTime = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 export const PAYMENT: Record<string, string> = {
   NU: 'Numerário',
   CC: 'Cartão de crédito',
@@ -31,5 +44,13 @@ export const PAYMENT: Record<string, string> = {
   OU: 'Outro',
 };
 export const STATUS: Record<string, string> = { N: 'Normal', A: 'Anulado', F: 'Faturado' };
+export const PURCHASE_STATUS: Record<string, string> = { N: 'Em aberto', A: 'Anulado', F: 'Concluído' };
+/** Rótulo do estado de um documento de compra, tendo em conta o tipo e o valor em aberto. */
+export function purchaseStatus(d: { type?: string; status: string; openAmount?: string | number | null }) {
+  if (d.status !== 'N') return PURCHASE_STATUS[d.status];
+  if (d.type === 'VNC') return 'Emitida';
+  if (d.type === 'VFT' && d.openAmount != null && Number(d.openAmount) === 0) return 'Paga';
+  return PURCHASE_STATUS.N;
+}
 export const WEEK_DAYS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 export const SEGMENTS = ['Restaurante', 'Bar', 'Café', 'Hotel', 'Garrafeira', 'Supermercado', 'Mercearia', 'Distribuidor', 'Particular', 'Outro'];

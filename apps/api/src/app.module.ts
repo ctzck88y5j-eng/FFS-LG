@@ -8,14 +8,29 @@ import { DatabaseModule } from './database/database.module';
 import { CrmModule } from './modules/crm/crm.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { MasterDataModule } from './modules/master-data/master-data.module';
+import { HrModule } from './modules/hr/hr.module';
+import { PurchasesModule } from './modules/purchases/purchases.module';
 import { SalesModule } from './modules/sales/sales.module';
+import { TreasuryModule } from './modules/treasury/treasury.module';
 
 /**
- * Módulos do ERP. Novos módulos (compras, contabilidade, RH, ...) entram aqui,
+ * Módulos do ERP. Novos módulos (contabilidade, ...) entram aqui,
  * cada um na sua pasta em src/modules — ver docs/ARQUITETURA.md.
  */
 @Module({
-  imports: [DatabaseModule, AuditModule, AuthModule, CompaniesModule, MasterDataModule, InventoryModule, SalesModule, CrmModule],
+  imports: [
+    DatabaseModule,
+    AuditModule,
+    AuthModule,
+    CompaniesModule,
+    MasterDataModule,
+    InventoryModule,
+    TreasuryModule,
+    SalesModule,
+    CrmModule,
+    PurchasesModule,
+    HrModule,
+  ],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AppModule {}

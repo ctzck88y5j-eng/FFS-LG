@@ -28,16 +28,36 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
       { to: '/crm/pendentes', label: 'Pendentes' },
     ],
   },
-  { title: 'Análise', items: [{ to: '/relatorios', label: 'Relatórios e SAF-T' }] },
   {
-    title: 'Próximos módulos',
-    items: [{ label: 'Compras' }, { label: 'Logística' }, { label: 'Tesouraria' }, { label: 'Contabilidade' }, { label: 'Recursos humanos' }],
+    title: 'Compras',
+    items: [
+      { to: '/compras/documentos', label: 'Documentos de compra' },
+      { to: '/compras/pagamentos', label: 'Pagamentos' },
+      { to: '/compras/fornecedores', label: 'Fornecedores' },
+      { to: '/compras/sugestao', label: 'Sugestão de encomenda' },
+    ],
   },
+  {
+    title: 'Logística',
+    items: [
+      { to: '/logistica/guias', label: 'Guias de transporte' },
+      { to: '/logistica/entregas', label: 'Entregas' },
+    ],
+  },
+  {
+    title: 'Financeiro',
+    items: [
+      { to: '/tesouraria', label: 'Tesouraria', role: 'MANAGER' },
+      { to: '/rh', label: 'Recursos humanos', role: 'MANAGER' },
+    ],
+  },
+  { title: 'Análise', items: [{ to: '/relatorios', label: 'Relatórios e SAF-T' }] },
+  { title: 'Próximos módulos', items: [{ label: 'Contabilidade' }] },
   { title: 'Sistema', items: [{ to: '/configuracao', label: 'Configuração' }] },
 ];
 
 export function Layout() {
-  const { user, companies, company, selectCompany, logout } = useAuth();
+  const { user, companies, company, selectCompany, logout, can } = useAuth();
   return (
     <div className="app">
       <aside className="sidebar">
@@ -49,7 +69,7 @@ export function Layout() {
           <div className="nav-group" key={g.title}>
             <div className="nav-title">{g.title}</div>
             <nav className="nav">
-              {g.items.map((i) =>
+              {g.items.filter((i) => !i.role || can(i.role)).map((i) =>
                 i.to ? (
                   <NavLink key={i.label} to={i.to} end={i.to === '/'}>
                     {i.label}
@@ -75,7 +95,7 @@ export function Layout() {
               ))}
             </select>
           ) : (
-            <strong style={{ color: 'var(--navy)' }}>{company?.name}</strong>
+            <strong style={{ color: 'var(--dark)' }}>{company?.name}</strong>
           )}
           <span className="muted">{user?.name}</span>
           <button className="btn small" onClick={logout}>

@@ -8,7 +8,38 @@ import { eq } from 'drizzle-orm';
 import { setupCompany } from '../core/company-setup';
 import { createDb } from './database.module';
 import { EXEMPTION_REASONS } from './exemption-reasons';
-import { brands, companies, companyUsers, customers, exemptionReasons, products, salespeople, taxRates, users } from './schema';
+import { type SeriesType, SERIES_TYPES } from '../modules/sales/fiscal/document-types';
+import { type Tx } from './database.module';
+import { brands, companies, companyUsers, customers, documentSeries, employees, exemptionReasons, products, salespeople, suppliers, taxRates, users } from './schema';
+
+/** Garante uma série por omissão para cada tipo de documento (ex.: guias de transporte em empresas criadas antes). */
+async function ensureSeries(tx: Tx) {
+  const year = new Date().getFullYear();
+  for (const c of await tx.select({ id: companies.id }).from(companies)) {
+    const existing = new Set((await tx.select({ t: documentSeries.documentType }).from(documentSeries).where(eq(documentSeries.companyId, c.id))).map((r) => r.t));
+    const missing = (Object.keys(SERIES_TYPES) as SeriesType[]).filter((t) => !existing.has(t));
+    if (missing.length) {
+      await tx.insert(documentSeries).values(missing.map((t) => ({ companyId: c.id, documentType: t, code: `${year}A`, description: `${SERIES_TYPES[t]} ${year}`, isDefault: true })));
+      console.log(`Séries criadas (${missing.join(', ')}) para a empresa ${c.id}`);
+    }
+  }
+}
+
+/** Fornecedores e colaboradores de demonstração (NIF fictícios; colaboradores sem dados pessoais). */
+async function demoExtras(tx: Tx, companyId: string) {
+  const [has] = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.companyId, companyId)).limit(1);
+  if (has) return;
+  const brandRows = await tx.select().from(brands).where(eq(brands.companyId, companyId));
+  const brand = (code: string) => brandRows.find((b) => b.code === code)?.id ?? null;
+  await tx.insert(suppliers).values([
+    { companyId, code: 'F0001', name: 'Distribuidora Marca A, S.A.', taxId: '599900059', address: 'Zona Industrial, Lote 3', postalCode: '4470-001', city: 'Maia', paymentTermsDays: 30, leadTimeDays: 5, brandId: brand('MA') },
+    { companyId, code: 'F0002', name: 'Importadora Marca B, Lda', taxId: '599900067', address: 'Rua do Porto, 20', postalCode: '4000-001', city: 'Porto', paymentTermsDays: 60, leadTimeDays: 10, brandId: brand('MB') },
+  ]);
+  await tx.insert(employees).values([
+    { companyId, number: '1', name: 'Colaborador Exemplo A', jobTitle: 'Vendedor', department: 'Comercial', hireDate: '2022-03-01', baseSalary: '1100.00', mealAllowanceDaily: '9.60', mealAllowanceType: 'CARD' },
+    { companyId, number: '2', name: 'Colaborador Exemplo B', jobTitle: 'Fiel de armazém', department: 'Logística', hireDate: '2024-09-16', baseSalary: '920.00', mealAllowanceDaily: '6.00', mealAllowanceType: 'CASH', subsidyMode: 'TWELFTHS' },
+  ]);
+}
 
 async function main() {
   const { db, pool } = createDb();
@@ -17,8 +48,13 @@ async function main() {
   }
   console.log(`Motivos de isenção: ${EXEMPTION_REASONS.length}`);
 
+  await db.transaction((tx) => ensureSeries(tx));
   if (process.argv.includes('--demo')) {
     const [exists] = await db.select().from(users).where(eq(users.email, 'demo@ffs.pt'));
+    if (exists) {
+      const [link] = await db.select().from(companyUsers).where(eq(companyUsers.userId, exists.id)).limit(1);
+      if (link) await db.transaction((tx) => demoExtras(tx, link.companyId));
+    }
     if (exists) {
       console.log('Dados de demonstração já existem.');
     } else {
@@ -62,6 +98,7 @@ async function main() {
           { companyId: c.id, code: '2', name: 'Garrafeira Central', taxId: '599900032', address: 'Rua Augusta, 50', postalCode: '1100-053', city: 'Lisboa', paymentTermsDays: 60, salespersonId: sp1.id, segment: 'Garrafeira', visitDay: 'Terça', visitOrder: 2 },
           { companyId: c.id, code: '3', name: 'Bar da Praia', taxId: '599900040', address: 'Marginal, 5', postalCode: '2750-001', city: 'Cascais', paymentTermsDays: 30, salespersonId: sp2.id, segment: 'Bar', visitDay: 'Quinta', visitOrder: 1 },
         ]);
+        await demoExtras(tx, c.id);
       });
       console.log('Dados de demonstração criados: demo@ffs.pt / demo1234');
     }

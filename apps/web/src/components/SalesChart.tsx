@@ -3,7 +3,7 @@ import { compact, eur, monthName } from '../lib/format';
 
 /**
  * Colunas agrupadas: vendas líquidas por mês (12 meses) vs. mesmo mês do ano anterior.
- * Paleta validada (azul #0176d3, verde-azulado #06a59a). Tooltip por mês e vista em tabela.
+ * Paleta validada (oliva #6a7d1e, azul #2f6fb0). Tooltip por mês e vista em tabela.
  */
 export function SalesChart({ data }: { data: Array<{ month: string; net: string; prev: string }> }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -35,11 +35,11 @@ export function SalesChart({ data }: { data: Array<{ month: string; net: string;
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <div className="legend">
           <span>
-            <i style={{ background: '#0176d3' }} />
+            <i style={{ background: '#6a7d1e' }} />
             Últimos 12 meses
           </span>
           <span>
-            <i style={{ background: '#06a59a' }} />
+            <i style={{ background: '#2f6fb0' }} />
             Mesmo mês do ano anterior
           </span>
         </div>
@@ -80,9 +80,9 @@ export function SalesChart({ data }: { data: Array<{ month: string; net: string;
             const x0 = m.l + i * band + (band - (bw * 2 + 2)) / 2;
             return (
               <g key={d.month}>
-                {hover?.i === i && <rect x={m.l + i * band} y={m.t} width={band} height={ih} fill="#eef4fb" />}
-                <path d={bar(x0, Number(d.net))} fill="#0176d3" />
-                <path d={bar(x0 + bw + 2, Number(d.prev))} fill="#06a59a" />
+                {hover?.i === i && <rect x={m.l + i * band} y={m.t} width={band} height={ih} fill="#eef1e4" />}
+                <path d={bar(x0, Number(d.net))} fill="#6a7d1e" />
+                <path d={bar(x0 + bw + 2, Number(d.prev))} fill="#2f6fb0" />
                 <text className="axis-label" x={m.l + i * band + band / 2} y={H - 8} textAnchor="middle">
                   {monthName(d.month)}
                 </text>
@@ -106,11 +106,11 @@ export function SalesChart({ data }: { data: Array<{ month: string; net: string;
         <div className="tooltip" style={{ left: Math.min(hover.x + 12, (ref.current?.clientWidth ?? 600) - 190), top: hover.y - 10 }}>
           <b>{data[hover.i].month}</b>
           <div>
-            <i style={{ display: 'inline-block', width: 8, height: 8, background: '#0176d3', borderRadius: 2, marginRight: 6 }} />
+            <i style={{ display: 'inline-block', width: 8, height: 8, background: '#6a7d1e', borderRadius: 2, marginRight: 6 }} />
             Vendas: {eur(data[hover.i].net)}
           </div>
           <div>
-            <i style={{ display: 'inline-block', width: 8, height: 8, background: '#06a59a', borderRadius: 2, marginRight: 6 }} />
+            <i style={{ display: 'inline-block', width: 8, height: 8, background: '#2f6fb0', borderRadius: 2, marginRight: 6 }} />
             Ano anterior: {eur(data[hover.i].prev)}
           </div>
         </div>

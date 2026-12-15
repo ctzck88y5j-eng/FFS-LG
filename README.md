@@ -1,9 +1,9 @@
 # FFS ERP
 
 Programa de faturação português (preparado para certificação AT) que evolui para um ERP modular:
-vendas, stocks, CRM e, a seguir, compras, logística, tesouraria, contabilidade e recursos humanos.
+vendas, stocks, CRM, compras, logística, tesouraria e recursos humanos; a seguir, contabilidade.
 
-## O que já existe (fase 1)
+## O que já existe
 
 | Módulo | Funcionalidades |
 |---|---|
@@ -17,6 +17,12 @@ vendas, stocks, CRM e, a seguir, compras, logística, tesouraria, contabilidade 
 | **CRM** | Ficha comercial (tipo de espaço, dia e ordem de visita, dono/compradores com aniversários), agenda de visitas por dia, registo de visitas com motivo de não encomenda, prospetos com pipeline e conversão em cliente, pendentes |
 | **Análise** | Painel (vendas do mês/ano vs. ano anterior, em aberto, valor do stock, alertas), vendas por vendedor/marca/cliente/artigo/família/tipo/localidade |
 | **Importação** | CSV de clientes e de artigos/stock (formatos exportados por outros programas de faturação) |
+| **Compras** | Fornecedores (NIF, IBAN, prazos, marca), encomenda (ECF), guia de receção (VGR) com receção parcial, fatura de fornecedor (VFT, com referência do fornecedor e controlo de duplicados), nota de crédito (VNC); entrada em stock com **custo médio**; conta corrente e pagamentos; sugestão de encomenda a partir da análise de stock |
+| **Logística** | Guias de transporte (GT), remessa (GR), movimentação de ativos/transferência entre armazéns (GA) e devolução ao fornecedor (GD): assinadas, com ATCUD e QR, locais de carga/descarga, hora de início, matrícula, registo do **código AT**; faturação a partir da guia sem duplicar o stock; quadro de entregas (por expedir → em trânsito → entregue/falhou); SAF-T *MovementOfGoods* |
+| **Tesouraria** | Contas de caixa e bancos, movimentos automáticos (faturas-recibo, recibos, pagamentos a fornecedores, salários), movimentos manuais e transferências, importação de extratos CSV com **conciliação automática** e manual, previsão por semanas (recebimentos, pagamentos, salários) |
+| **Recursos humanos** | Colaboradores (contrato, horário, IBAN, NISS, dependentes), férias e faltas com feriados nacionais, parâmetros (subsídio de refeição dinheiro/cartão, meses dos subsídios), tabelas de retenção de IRS importadas em CSV, processamento mensal (subsídios por inteiro ou em duodécimos, SS 11 % / 23,75 %, IRS), recibos em PDF, ficheiro de transferências, resumo para DMR/SS e pagamento com movimento de tesouraria |
+
+A interface usa um verde seco (#5f6f2a) com contraste AA e cores de gráfico testadas para daltonismo.
 
 Parte do modelo comercial (ficha de cliente, agenda, prospetos, estados do stock, marcas por prefixo de código) foi herdada do dashboard *To Mate*.
 

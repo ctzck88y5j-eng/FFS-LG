@@ -68,7 +68,7 @@ export class CrmService {
     return this.db
       .select({
         lead: leads,
-        lastVisit: sql<string | null>`(select max(v.date) from visits v where v.lead_id = ${leads.id})`,
+        lastVisit: sql<string | null>`(select max(v.date) from visits v where v.lead_id = "leads"."id")`,
       })
       .from(leads)
       .where(and(...conds))

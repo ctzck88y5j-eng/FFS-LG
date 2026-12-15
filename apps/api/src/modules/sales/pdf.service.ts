@@ -13,10 +13,10 @@ type Company = typeof companies.$inferSelect;
 type Doc = Awaited<ReturnType<DocumentsService['get']>>;
 type Receipt = Awaited<ReturnType<ReceiptsService['get']>>;
 
-const BLUE = '#0176d3';
-const NAVY = '#032d60';
+const BLUE = '#5f6f2a'; // verde seco (oliva)
+const NAVY = '#2f3a1a';
 const GREY = '#5c6670';
-const LIGHT = '#eef4fb';
+const LIGHT = '#eef1e4';
 
 const eur = (v: Decimal.Value) =>
   new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(new Decimal(v).toNumber()) + ' €';
@@ -64,9 +64,9 @@ export class PdfService {
     }
   }
 
-  private customerBox(doc: PDFKit.PDFDocument, y: number, d: { customerName: string; customerTaxId: string; customerAddress?: string; customerPostalCode?: string; customerCity?: string; customerCountry?: string }) {
+  private customerBox(doc: PDFKit.PDFDocument, y: number, d: { label?: string; customerName: string; customerTaxId: string; customerAddress?: string; customerPostalCode?: string; customerCity?: string; customerCountry?: string }) {
     doc.roundedRect(330, y, 225, 78, 4).fillAndStroke(LIGHT, LIGHT);
-    doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text('CLIENTE', 340, y + 8);
+    doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text(d.label ?? 'CLIENTE', 340, y + 8);
     doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(10).text(d.customerName, 340, y + 19, { width: 205 });
     doc.font('Helvetica').fontSize(8.5).fillColor('#222');
     const addr = [d.customerAddress, [d.customerPostalCode, d.customerCity].filter(Boolean).join(' '), `NIF ${d.customerTaxId === '999999990' ? 'Consumidor final' : d.customerTaxId}`]
@@ -104,13 +104,36 @@ export class PdfService {
 
     return this.toBuffer((doc) => {
       this.header(doc, company, info?.name ?? d.documentType, d.fullNumber, copy, d.atcud, d.status);
-      this.customerBox(doc, 130, d);
+      const isMov = info?.category === 'movement';
+      this.customerBox(doc, 130, { ...d, label: d.supplierId ? 'FORNECEDOR' : isMov ? 'DESTINATÁRIO' : 'CLIENTE' });
       const meta: Array<[string, string]> = [['Data', dmy(d.date)]];
       if (d.dueDate) meta.push(['Vencimento', dmy(d.dueDate)]);
       if (d.paymentMethod) meta.push(['Pagamento', PAYMENT_METHODS[d.paymentMethod] ?? d.paymentMethod]);
       if (d.origin) meta.push(['Referência', d.origin.fullNumber]);
       this.meta(doc, 140, meta);
       if (d.reason) doc.fillColor(GREY).font('Helvetica').fontSize(8.5).text(`Motivo: ${d.reason}`, 40, 175, { width: 280 });
+      let tableTop = 220;
+      if (isMov) {
+        // Dados do transporte (art. 4.º do Regime de Bens em Circulação)
+        const fmtAddr = (a: unknown) => {
+          const x = (a ?? {}) as { address?: string; postalCode?: string; city?: string; country?: string };
+          return [x.address, [x.postalCode, x.city].filter(Boolean).join(' '), x.country && x.country !== 'PT' ? x.country : ''].filter(Boolean).join(', ');
+        };
+        const start = d.movementStartTime ? new Date(d.movementStartTime) : null;
+        const startTxt = start ? new Intl.DateTimeFormat('pt-PT', { timeZone: 'Europe/Lisbon', dateStyle: 'short', timeStyle: 'short' }).format(start) : '—';
+        const y0 = 220;
+        doc.roundedRect(40, y0, 515, 54, 4).lineWidth(0.6).strokeColor('#d8dde6').stroke();
+        const cell = (k: string, v: string, x: number, yy: number, w: number) => {
+          doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text(k.toUpperCase(), x, yy, { width: w });
+          doc.fillColor('#222').font('Helvetica').fontSize(8.5).text(v || '—', x, yy + 10, { width: w, height: 12, ellipsis: true });
+        };
+        cell('Local de carga', fmtAddr(d.shipFrom), 48, y0 + 6, 250);
+        cell('Local de descarga', fmtAddr(d.shipTo), 305, y0 + 6, 245);
+        cell('Início do transporte', startTxt, 48, y0 + 30, 120);
+        cell('Matrícula', d.vehiclePlate, 175, y0 + 30, 110);
+        cell('Código AT', d.atDocCodeId ?? 'Por comunicar', 305, y0 + 30, 245);
+        tableTop = y0 + 64;
+      }
 
       // Tabela de linhas
       const cols = [
@@ -128,7 +151,7 @@ export class PdfService {
         cols.forEach((c) => doc.text(c.k, c.x + 2, y + 5, { width: c.w - 4, align: c.a }));
         return y + 22;
       };
-      let y = drawHead(220);
+      let y = drawHead(tableTop);
       doc.font('Helvetica').fontSize(8.5);
       d.lines.forEach((l, i) => {
         const h = Math.max(doc.heightOfString(l.description, { width: cols[1].w - 4 }), 10) + 6;
@@ -137,7 +160,7 @@ export class PdfService {
           y = drawHead(40);
           doc.font('Helvetica').fontSize(8.5);
         }
-        if (i % 2 === 1) doc.rect(40, y - 3, 515, h).fill('#f7f9fb');
+        if (i % 2 === 1) doc.rect(40, y - 3, 515, h).fill('#f8f9f4');
         doc.fillColor('#222');
         const vals = [
           l.productCode,
@@ -218,7 +241,7 @@ export class PdfService {
         ny = doc.y + 4;
       }
       if (d.status === 'A') doc.fillColor('#e3066a').text(`Documento anulado: ${d.cancelReason ?? ''}`, 145, ny, { width: 410 });
-      if (info?.category === 'working') doc.fillColor(GREY).text('Este documento não serve de fatura.', 145, doc.y + 4, { width: 410 });
+      if (info?.category === 'working' || isMov) doc.fillColor(GREY).text('Este documento não serve de fatura.', 145, doc.y + 4, { width: 410 });
       const legal = [company.shareCapital && `Capital social: ${company.shareCapital}`, company.commercialRegistry].filter(Boolean).join(' · ');
       if (legal) doc.fillColor(GREY).text(legal, 145, doc.y + 4, { width: 410 });
 

@@ -17,7 +17,7 @@ import type { Response } from 'express';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { CompaniesService } from '../../core/companies';
 import { DocumentsService } from './documents.service';
-import { DOCUMENT_TYPES, type DocumentType, PAYMENT_METHODS } from './fiscal/document-types';
+import { DELIVERY_STATUS, DOCUMENT_TYPES, type DocumentType, PAYMENT_METHODS } from './fiscal/document-types';
 import { PdfService } from './pdf.service';
 import { ReceiptsService } from './receipts.service';
 import { SaftService } from './saft.service';
@@ -33,10 +33,24 @@ class LineDto {
   @IsOptional() @IsUUID() originLineId?: string;
 }
 
+class ShipAddressDto {
+  @IsOptional() @IsString() @MaxLength(200) address?: string;
+  @IsOptional() @IsString() @MaxLength(20) postalCode?: string;
+  @IsOptional() @IsString() @MaxLength(100) city?: string;
+  @IsOptional() @IsString() @MaxLength(2) country?: string;
+}
+
 class IssueDocumentDto {
   @IsIn(Object.keys(DOCUMENT_TYPES)) documentType: DocumentType;
   @IsOptional() @IsUUID() seriesId?: string;
-  @IsUUID() customerId: string;
+  @IsOptional() @IsUUID() customerId?: string | null;
+  @IsOptional() @IsUUID() supplierId?: string | null;
+  @IsOptional() @IsUUID() accountId?: string | null;
+  @IsOptional() @ValidateNested() @Type(() => ShipAddressDto) shipFrom?: ShipAddressDto | null;
+  @IsOptional() @ValidateNested() @Type(() => ShipAddressDto) shipTo?: ShipAddressDto | null;
+  @IsOptional() @IsDateString() movementStartTime?: string | null;
+  @IsOptional() @IsString() @MaxLength(20) vehiclePlate?: string;
+  @IsOptional() @IsUUID() toWarehouseId?: string | null;
   @IsOptional() @IsDateString() date?: string;
   @IsOptional() @IsDateString() dueDate?: string;
   @IsOptional() @IsUUID() salespersonId?: string | null;
@@ -47,6 +61,16 @@ class IssueDocumentDto {
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsBoolean() returnToStock?: boolean;
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => LineDto) lines: LineDto[];
+}
+
+class DeliveryDto {
+  @IsIn(Object.keys(DELIVERY_STATUS)) status: string;
+  @IsOptional() @IsString() @MaxLength(2000) notes?: string;
+  @IsOptional() @IsString() @MaxLength(20) vehiclePlate?: string;
+}
+
+class AtCodeDto {
+  @IsString() @MaxLength(200) code: string;
 }
 
 class CancelDto {
@@ -63,6 +87,7 @@ class IssueReceiptDto {
   @IsOptional() @IsUUID() seriesId?: string;
   @IsOptional() @IsDateString() date?: string;
   @IsIn(Object.keys(PAYMENT_METHODS)) paymentMethod: string;
+  @IsOptional() @IsUUID() accountId?: string | null;
   @IsOptional() @IsString() notes?: string;
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => ReceiptLineDto) lines: ReceiptLineDto[];
 }
@@ -78,7 +103,7 @@ export class DocumentsController {
   ) {}
 
   @Get('types') types() {
-    return { documentTypes: Object.values(DOCUMENT_TYPES), paymentMethods: PAYMENT_METHODS };
+    return { documentTypes: Object.values(DOCUMENT_TYPES), paymentMethods: PAYMENT_METHODS, deliveryStatus: DELIVERY_STATUS };
   }
 
   @Get() list(
@@ -91,8 +116,9 @@ export class DocumentsController {
     @Query('q') q?: string,
     @Query('open') open?: string,
     @Query('salespersonId') salespersonId?: string,
+    @Query('deliveryStatus') deliveryStatus?: string,
   ) {
-    return this.svc.list(c.companyId, { type, customerId, status, from, to, q, open: open === '1', salespersonId });
+    return this.svc.list(c.companyId, { type, customerId, status, from, to, q, open: open === '1', salespersonId, deliveryStatus });
   }
 
   @Get('statement/:customerId') statement(@Company() c: CompanyContext, @Param('customerId', ParseUUIDPipe) customerId: string, @Query('from') from?: string, @Query('to') to?: string) {
@@ -122,6 +148,14 @@ export class DocumentsController {
 
   @Roles('MANAGER') @Post(':id/cancel') cancel(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CancelDto) {
     return this.svc.cancel(c, u, id, dto.reason);
+  }
+
+  @Post(':id/delivery') delivery(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DeliveryDto) {
+    return this.svc.updateDelivery(c, u, id, dto);
+  }
+
+  @Roles('MANAGER') @Post(':id/at-code') atCode(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AtCodeDto) {
+    return this.svc.setAtCode(c, u, id, dto.code);
   }
 }
 

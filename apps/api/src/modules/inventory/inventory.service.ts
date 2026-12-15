@@ -6,7 +6,11 @@ import { addDays, dec, s4, s6, todayIso } from '../../common/util';
 import { type Database, InjectDb, type Tx } from '../../database/database.module';
 import { brands, companies, products, stockLevels, stockMovements, warehouses } from '../../database/schema';
 
-export type MovementType = 'IN' | 'OUT' | 'ADJUST' | 'TRANSFER' | 'SALE' | 'RETURN' | 'CANCEL';
+/**
+ * SHIP: saída por guia de transporte/remessa · PURCHASE: entrada por compra ·
+ * PRET: devolução a fornecedor (guia GD ou nota de crédito de fornecedor)
+ */
+export type MovementType = 'IN' | 'OUT' | 'ADJUST' | 'TRANSFER' | 'SALE' | 'RETURN' | 'CANCEL' | 'SHIP' | 'PURCHASE' | 'PRET';
 
 export interface MovementInput {
   companyId: string;
@@ -259,9 +263,9 @@ export class InventoryService {
         brand: brands.name,
         minStock: products.minStock,
         averageCost: products.averageCost,
-        stock: sql<string>`coalesce((select sum(quantity) from stock_levels sl where sl.product_id = ${products.id}), 0)`,
-        sold: sql<string>`coalesce((select -sum(quantity) from stock_movements sm where sm.product_id = ${products.id} and sm.type in ('SALE','RETURN','CANCEL') and sm.document_id is not null and sm.date > ${since}), 0)`,
-        lastSale: sql<string | null>`(select max(date) from stock_movements sm where sm.product_id = ${products.id} and sm.type = 'SALE')`,
+        stock: sql<string>`coalesce((select sum(quantity) from stock_levels sl where sl.product_id = "products"."id"), 0)`,
+        sold: sql<string>`coalesce((select -sum(quantity) from stock_movements sm where sm.product_id = "products"."id" and sm.date > ${since} and (sm.type in ('SALE','RETURN','SHIP') or (sm.type = 'CANCEL' and exists (select 1 from documents d where d.id = sm.document_id and d.document_type in ('FT','FS','FR','NC','GT','GR'))))), 0)`,
+        lastSale: sql<string | null>`(select max(date) from stock_movements sm where sm.product_id = "products"."id" and sm.type in ('SALE','SHIP'))`,
       })
       .from(products)
       .leftJoin(brands, eq(brands.id, products.brandId))

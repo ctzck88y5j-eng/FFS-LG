@@ -17,11 +17,14 @@ import {
   products,
   receiptLines,
   receipts,
+  suppliers,
   taxRates,
+  warehouses,
 } from '../../database/schema';
 import { InventoryService } from '../inventory/inventory.service';
+import { TreasuryService } from '../treasury/treasury.service';
 import { buildAtcud, buildFullNumber } from './fiscal/atcud';
-import { DOCUMENT_TYPES, type DocumentType, FINAL_CONSUMER_TAX_ID, FS_LIMIT, PAYMENT_METHODS } from './fiscal/document-types';
+import { DELIVERY_STATUS, DOCUMENT_TYPES, type DocumentType, FINAL_CONSUMER_TAX_ID, FS_LIMIT, isMovement, PAYMENT_METHODS } from './fiscal/document-types';
 import { buildQrCodeString } from './fiscal/qrcode';
 import { buildHashMessage, hashExcerpt } from './fiscal/signature';
 import { computeTotals } from './fiscal/totals';
@@ -38,10 +41,20 @@ export interface IssueLineInput {
   originLineId?: string;
 }
 
+export interface ShipAddress {
+  address?: string;
+  postalCode?: string;
+  city?: string;
+  country?: string;
+}
+
 export interface IssueDocumentInput {
   documentType: DocumentType;
   seriesId?: string;
-  customerId: string;
+  /** Obrigatório exceto em GA (ativos próprios) e GD (devolução a fornecedor) */
+  customerId?: string | null;
+  /** GD: fornecedor a quem se devolve */
+  supplierId?: string | null;
   date?: string;
   dueDate?: string;
   salespersonId?: string | null;
@@ -52,6 +65,16 @@ export interface IssueDocumentInput {
   notes?: string;
   /** NC: devolve as quantidades ao stock (devolução de mercadoria). Por omissão: sim. */
   returnToStock?: boolean;
+  /** FR/FS: conta de tesouraria onde entra o valor */
+  accountId?: string | null;
+  // documentos de transporte
+  shipFrom?: ShipAddress | null;
+  shipTo?: ShipAddress | null;
+  /** Início do transporte (ISO). Por omissão: agora. Não pode ser anterior à emissão. */
+  movementStartTime?: string | null;
+  vehiclePlate?: string;
+  /** GA: armazém de destino */
+  toWarehouseId?: string | null;
   lines: IssueLineInput[];
 }
 
@@ -64,6 +87,7 @@ export interface DocumentFilters {
   q?: string;
   open?: boolean;
   salespersonId?: string;
+  deliveryStatus?: string;
   limit?: number;
 }
 
@@ -74,6 +98,7 @@ export class DocumentsService {
     private readonly signing: SigningService,
     private readonly inventory: InventoryService,
     private readonly audit: AuditService,
+    private readonly treasury: TreasuryService,
   ) {}
 
   // ───────────────────────── consultas ─────────────────────────
@@ -86,6 +111,7 @@ export class DocumentsService {
     if (f.from) conds.push(gte(documents.date, f.from));
     if (f.to) conds.push(lte(documents.date, f.to));
     if (f.salespersonId) conds.push(eq(documents.salespersonId, f.salespersonId));
+    if (f.deliveryStatus) conds.push(inArray(documents.deliveryStatus, f.deliveryStatus.split(',')));
     if (f.open) conds.push(ne(documents.openAmount, '0'), eq(documents.status, 'N'));
     if (f.q) {
       const p = likePattern(f.q);
@@ -146,10 +172,29 @@ export class DocumentsService {
       if (date > today) throw bad('A data do documento não pode ser futura');
       if (series.lastDate && date < series.lastDate) throw bad(`A data não pode ser anterior à do último documento da série (${series.lastDate})`);
 
-      // Cliente
-      const [customer] = await tx.select().from(customers).where(and(eq(customers.companyId, ctx.companyId), eq(customers.id, input.customerId)));
-      if (!customer) throw notFound('Cliente');
-      if (!customer.active) throw bad('Cliente inativo');
+      // Destinatário: cliente; fornecedor (GD); a própria empresa (GA)
+      const movement = isMovement(input.documentType);
+      let customer: typeof customers.$inferSelect | null = null;
+      let supplier: typeof suppliers.$inferSelect | null = null;
+      if (input.documentType === 'GD') {
+        if (!input.supplierId) throw bad('Indique o fornecedor a quem é feita a devolução');
+        [supplier] = await tx.select().from(suppliers).where(and(eq(suppliers.companyId, ctx.companyId), eq(suppliers.id, input.supplierId)));
+        if (!supplier) throw notFound('Fornecedor');
+      } else if (input.documentType !== 'GA' || input.customerId) {
+        if (!input.customerId) throw bad('Indique o cliente');
+        [customer] = await tx.select().from(customers).where(and(eq(customers.companyId, ctx.companyId), eq(customers.id, input.customerId)));
+        if (!customer) throw notFound('Cliente');
+        if (!customer.active) throw bad('Cliente inativo');
+      }
+      const recipient = customer
+        ? { name: customer.name, taxId: customer.taxId || FINAL_CONSUMER_TAX_ID, address: customer.address, postalCode: customer.postalCode, city: customer.city, country: customer.country }
+        : supplier
+          ? { name: supplier.name, taxId: supplier.taxId || FINAL_CONSUMER_TAX_ID, address: supplier.address, postalCode: supplier.postalCode, city: supplier.city, country: supplier.country }
+          : { name: company.name, taxId: company.taxId, address: company.address, postalCode: company.postalCode, city: company.city, country: company.country };
+      if (movement && recipient.taxId === FINAL_CONSUMER_TAX_ID && input.documentType !== 'GA') {
+        // permitido (ex.: venda a consumidor final com entrega), mas a morada de descarga é obrigatória
+        if (!input.shipTo?.address && !recipient.address) throw bad('Indique a morada de descarga');
+      }
 
       // Documento de origem
       let origin: typeof documents.$inferSelect | undefined;
@@ -157,11 +202,13 @@ export class DocumentsService {
         [origin] = await tx.select().from(documents).where(and(eq(documents.companyId, ctx.companyId), eq(documents.id, input.originDocumentId))).for('update');
         if (!origin) throw notFound('Documento de origem');
         if (origin.status !== 'N') throw bad(`O documento de origem ${origin.fullNumber} não está em estado normal`);
-        if (origin.customerId !== customer.id) throw bad('O documento de origem é de outro cliente');
+        if (origin.customerId !== (customer?.id ?? null)) throw bad('O documento de origem é de outro cliente');
         if (input.documentType === 'NC' && !['FT', 'FS', 'FR', 'ND'].includes(origin.documentType)) throw bad('A nota de crédito tem de referir uma fatura');
         if (input.documentType === 'ND' && !['FT', 'FS', 'FR'].includes(origin.documentType)) throw bad('A nota de débito tem de referir uma fatura');
-        if (['FT', 'FS', 'FR'].includes(input.documentType) && !['OR', 'NE'].includes(origin.documentType)) throw bad('Só orçamentos e encomendas podem ser convertidos em fatura');
+        if (['FT', 'FS', 'FR'].includes(input.documentType) && !['OR', 'NE', 'GT', 'GR'].includes(origin.documentType)) throw bad('Só orçamentos, encomendas e guias podem ser convertidos em fatura');
         if (['OR', 'NE'].includes(input.documentType) && origin.documentType !== 'OR') throw bad('Só orçamentos podem ser convertidos em encomenda');
+        if (['GT', 'GR'].includes(input.documentType) && !['OR', 'NE'].includes(origin.documentType)) throw bad('Só orçamentos e encomendas podem dar origem a uma guia');
+        if (['GA', 'GD'].includes(input.documentType)) throw bad('Esta guia não tem documento de origem');
       }
       if (info.requiresOrigin && !origin) throw bad(`${info.name} exige o documento de origem`);
       if ((input.documentType === 'NC' || input.documentType === 'ND') && !input.reason?.trim()) throw bad('Indique o motivo da emissão');
@@ -186,9 +233,9 @@ export class DocumentsService {
         if (!p) throw bad(`Linha ${i + 1}: artigo inexistente`);
         const qty = dec(l.quantity);
         if (qty.lte(0)) throw bad(`Linha ${i + 1}: quantidade tem de ser positiva`);
-        const unitPrice = dec(l.unitPrice ?? p.price);
+        const unitPrice = dec(l.unitPrice ?? (input.documentType === 'GA' || input.documentType === 'GD' ? p.averageCost : p.price));
         if (unitPrice.lt(0)) throw bad(`Linha ${i + 1}: preço não pode ser negativo`);
-        const discountPct = dec(l.discountPct ?? customer.defaultDiscountPct);
+        const discountPct = dec(l.discountPct ?? customer?.defaultDiscountPct ?? 0);
         if (discountPct.lt(0) || discountPct.gt(100)) throw bad(`Linha ${i + 1}: desconto inválido`);
         const rate = rateMap.get(l.taxRateId ?? p.taxRateId ?? '');
         if (!rate) throw bad(`Linha ${i + 1}: artigo ${p.code} sem taxa de IVA`);
@@ -222,6 +269,14 @@ export class DocumentsService {
         creditApplied = Decimal.min(totals.grossTotal, Decimal.max(dec(origin.openAmount), 0));
       }
 
+      // Transporte
+      let toWarehouse: typeof warehouses.$inferSelect | null = null;
+      if (input.documentType === 'GA') {
+        if (!input.toWarehouseId) throw bad('Indique o armazém de destino');
+        [toWarehouse] = await tx.select().from(warehouses).where(and(eq(warehouses.companyId, ctx.companyId), eq(warehouses.id, input.toWarehouseId)));
+        if (!toWarehouse) throw notFound('Armazém de destino');
+      }
+
       // Numeração, ATCUD e assinatura
       const number = series.nextNumber;
       const fullNumber = buildFullNumber(input.documentType, series.code, number);
@@ -232,8 +287,8 @@ export class DocumentsService {
       const hash = this.signing.sign(buildHashMessage({ date, systemEntryDate, fullNumber, grossTotal: grossStr, previousHash: series.lastHash }));
       const qrCode = buildQrCodeString({
         issuerTaxId: company.taxId,
-        customerTaxId: customer.taxId || FINAL_CONSUMER_TAX_ID,
-        customerCountry: customer.country,
+        customerTaxId: recipient.taxId,
+        customerCountry: recipient.country,
         documentType: input.documentType,
         status: 'N',
         date,
@@ -246,8 +301,32 @@ export class DocumentsService {
         certificateNumber: config.software.certificateNumber,
       });
 
-      const warehouseId = info.stockEffect !== 0 ? (input.warehouseId ?? (await this.inventory.defaultWarehouse(ctx.companyId, tx)).id) : (input.warehouseId ?? null);
-      const dueDate = info.receivable ? input.dueDate || addDays(date, customer.paymentTermsDays) : null;
+      const warehouseId = info.stockEffect !== 0 || movement ? (input.warehouseId ?? (await this.inventory.defaultWarehouse(ctx.companyId, tx)).id) : (input.warehouseId ?? null);
+      if (toWarehouse && toWarehouse.id === warehouseId) throw bad('O armazém de destino tem de ser diferente do de origem');
+      const dueDate = info.receivable ? input.dueDate || addDays(date, customer?.paymentTermsDays ?? 0) : null;
+
+      let transport: Partial<typeof documents.$inferInsert> = {};
+      if (movement) {
+        const start = input.movementStartTime ? new Date(input.movementStartTime) : new Date(systemEntryDate.getTime() + 60_000);
+        if (Number.isNaN(start.getTime())) throw bad('Data/hora de início do transporte inválida');
+        if (start.getTime() < systemEntryDate.getTime() - 60_000) throw bad('O início do transporte não pode ser anterior à emissão da guia');
+        const [fromWh] = await tx.select().from(warehouses).where(eq(warehouses.id, warehouseId!));
+        const shipFrom = { address: company.address, postalCode: company.postalCode, city: company.city, country: company.country, ...(fromWh?.address ? { address: fromWh.address } : {}), ...clean(input.shipFrom) };
+        const shipTo = { address: recipient.address, postalCode: recipient.postalCode, city: recipient.city, country: recipient.country, ...(toWarehouse?.address ? { address: toWarehouse.address } : {}), ...clean(input.shipTo) };
+        if (!shipFrom.address || !shipFrom.city) throw bad('Morada de carga incompleta (morada e localidade)');
+        if (!shipTo.address || !shipTo.city) throw bad('Morada de descarga incompleta (morada e localidade)');
+        transport = {
+          shipFrom,
+          shipTo,
+          movementStartTime: start,
+          vehiclePlate: (input.vehiclePlate ?? '').toUpperCase().slice(0, 20),
+          deliveryStatus: 'PENDING',
+          toWarehouseId: toWarehouse?.id ?? null,
+          supplierId: supplier?.id ?? null,
+        };
+      }
+      // Fatura a partir de guia: o stock já saiu com a guia
+      const fromGuide = !!origin && ['GT', 'GR'].includes(origin.documentType);
       const openAmount = info.receivable ? totals.grossTotal : input.documentType === 'NC' ? totals.grossTotal.minus(creditApplied).neg() : new Decimal(0);
 
       const [doc] = await tx
@@ -263,14 +342,14 @@ export class DocumentsService {
           date,
           dueDate,
           systemEntryDate,
-          customerId: customer.id,
-          customerName: customer.name,
-          customerTaxId: customer.taxId || FINAL_CONSUMER_TAX_ID,
-          customerAddress: customer.address,
-          customerPostalCode: customer.postalCode,
-          customerCity: customer.city,
-          customerCountry: customer.country,
-          salespersonId: input.salespersonId ?? customer.salespersonId ?? ctx.salespersonId ?? null,
+          customerId: customer?.id ?? null,
+          customerName: recipient.name,
+          customerTaxId: recipient.taxId,
+          customerAddress: recipient.address,
+          customerPostalCode: recipient.postalCode,
+          customerCity: recipient.city,
+          customerCountry: recipient.country,
+          salespersonId: input.salespersonId ?? customer?.salespersonId ?? ctx.salespersonId ?? null,
           warehouseId,
           originDocumentId: origin?.id ?? null,
           reason: input.reason?.trim() ?? '',
@@ -284,6 +363,7 @@ export class DocumentsService {
           hashControl: this.signing.keyVersion,
           qrCode,
           notes: input.notes ?? '',
+          ...transport,
           createdBy: user.id,
         })
         .returning();
@@ -322,13 +402,22 @@ export class DocumentsService {
         if (input.documentType === 'NC' && creditApplied.gt(0)) {
           await tx.update(documents).set({ openAmount: s2(dec(origin.openAmount).minus(creditApplied)) }).where(eq(documents.id, origin.id));
         }
-        if (['OR', 'NE'].includes(origin.documentType)) {
+        if (['OR', 'NE', 'GT', 'GR'].includes(origin.documentType)) {
           await tx.update(documents).set({ status: 'F' }).where(eq(documents.id, origin.id));
         }
       }
 
       // Stock
-      const stockSign = input.documentType === 'NC' && input.returnToStock === false ? 0 : info.stockEffect;
+      const stockSign = (input.documentType === 'NC' && input.returnToStock === false) || fromGuide ? 0 : info.stockEffect;
+      if (toWarehouse && warehouseId) {
+        // GA: transferência entre armazéns próprios
+        for (const l of prepared) {
+          if (!l.product.trackStock) continue;
+          const base = { companyId: ctx.companyId, productId: l.product.id, date, type: 'TRANSFER' as const, documentId: doc.id, reference: fullNumber, userId: user.id };
+          await this.inventory.applyMovement(tx, { ...base, warehouseId, quantity: l.qty.neg() });
+          await this.inventory.applyMovement(tx, { ...base, warehouseId: toWarehouse.id, quantity: l.qty });
+        }
+      }
       if (stockSign !== 0 && warehouseId) {
         for (const l of prepared) {
           if (!l.product.trackStock) continue;
@@ -337,13 +426,30 @@ export class DocumentsService {
             productId: l.product.id,
             warehouseId,
             date,
-            type: stockSign < 0 ? 'SALE' : 'RETURN',
+            type: input.documentType === 'GD' ? 'PRET' : movement ? 'SHIP' : stockSign < 0 ? 'SALE' : 'RETURN',
             quantity: l.qty.mul(stockSign),
             documentId: doc.id,
             reference: fullNumber,
             userId: user.id,
           });
         }
+      }
+
+      // Tesouraria: documentos pagos no ato
+      if (info.paid) {
+        await this.treasury.record(tx, {
+          companyId: ctx.companyId,
+          date,
+          amount: totals.grossTotal,
+          description: `${fullNumber} · ${recipient.name}`,
+          paymentMethod,
+          accountId: input.accountId,
+          originType: 'SALE',
+          originId: doc.id,
+          reference: fullNumber,
+          category: 'Vendas a pronto',
+          userId: user.id,
+        });
       }
 
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'ISSUE', entity: 'document', entityId: doc.id, data: { fullNumber, grossTotal: grossStr } }, tx);
@@ -385,14 +491,16 @@ export class DocumentsService {
         }
       }
       // Fatura de orçamento/encomenda anulada: origem volta a estado normal
-      if (d.originDocumentId && ['FT', 'FS', 'FR', 'NE'].includes(d.documentType)) {
+      if (d.originDocumentId && ['FT', 'FS', 'FR', 'NE', 'GT', 'GR'].includes(d.documentType)) {
         await tx
           .update(documents)
           .set({ status: 'N' })
           .where(and(eq(documents.id, d.originDocumentId), eq(documents.status, 'F')));
       }
 
+      if (d.deliveryStatus === 'DELIVERED') throw bad('Guia já entregue: não pode ser anulada');
       await this.inventory.reverseDocument(tx, ctx.companyId, id, d.fullNumber, user.id);
+      await this.treasury.reverse(tx, ctx.companyId, 'SALE', id, user.id);
 
       await tx
         .update(documents)
@@ -422,11 +530,15 @@ export class DocumentsService {
       customerId: d.customerId,
       originDocumentId:
         (['NC', 'ND'].includes(targetType) && ['FT', 'FS', 'FR', 'ND'].includes(d.documentType)) ||
-        (['FT', 'FS', 'FR', 'NE'].includes(targetType) && ['OR', 'NE'].includes(d.documentType) && d.documentType !== targetType)
+        (['FT', 'FS', 'FR', 'NE'].includes(targetType) && ['OR', 'NE'].includes(d.documentType) && d.documentType !== targetType) ||
+        (['FT', 'FS', 'FR'].includes(targetType) && ['GT', 'GR'].includes(d.documentType)) ||
+        (['GT', 'GR'].includes(targetType) && ['OR', 'NE'].includes(d.documentType))
           ? d.id
           : null,
+      supplierId: d.supplierId,
       salespersonId: d.salespersonId,
       warehouseId: d.warehouseId,
+      shipTo: isMovement(targetType) ? d.shipTo : undefined,
       lines: d.lines
         .map((l) => ({
           productId: l.productId,
@@ -439,6 +551,45 @@ export class DocumentsService {
         }))
         .filter((l) => dec(l.quantity).gt(0)),
     };
+  }
+
+  // ───────────────────────── logística ─────────────────────────
+
+  /** Estado da entrega de uma guia (quadro de entregas). Não altera dados fiscais. */
+  async updateDelivery(ctx: CompanyContext, user: AuthUser, id: string, dto: { status: string; notes?: string; vehiclePlate?: string }) {
+    if (!DELIVERY_STATUS[dto.status]) throw bad('Estado de entrega inválido');
+    const [d] = await this.db.select().from(documents).where(and(eq(documents.companyId, ctx.companyId), eq(documents.id, id)));
+    if (!d) throw notFound('Documento');
+    if (!isMovement(d.documentType)) throw bad('Só as guias têm estado de entrega');
+    if (d.status === 'A') throw bad('Guia anulada');
+    const now = new Date();
+    // a hora de fim nunca é anterior ao início do transporte declarado
+    const end = d.movementStartTime && d.movementStartTime > now ? d.movementStartTime : now;
+    await this.db
+      .update(documents)
+      .set({
+        deliveryStatus: dto.status,
+        deliveredAt: dto.status === 'DELIVERED' ? now : null,
+        movementEndTime: dto.status === 'DELIVERED' ? end : d.movementEndTime,
+        deliveryNotes: dto.notes ?? d.deliveryNotes,
+        ...(dto.vehiclePlate != null ? { vehiclePlate: dto.vehiclePlate.toUpperCase().slice(0, 20) } : {}),
+      })
+      .where(eq(documents.id, id));
+    await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'DELIVERY', entity: 'document', entityId: id, data: dto });
+    return this.get(ctx.companyId, id);
+  }
+
+  /** Regista o código de identificação devolvido pela AT na comunicação do documento de transporte. */
+  async setAtCode(ctx: CompanyContext, user: AuthUser, id: string, code: string) {
+    const [d] = await this.db.select().from(documents).where(and(eq(documents.companyId, ctx.companyId), eq(documents.id, id)));
+    if (!d) throw notFound('Documento');
+    if (!isMovement(d.documentType)) throw bad('Só os documentos de transporte são comunicados à AT');
+    if (d.atDocCodeId) throw bad('O código AT já foi registado');
+    const v = code.trim();
+    if (!/^[A-Za-z0-9]{1,200}$/.test(v)) throw bad('Código AT inválido');
+    await this.db.update(documents).set({ atDocCodeId: v }).where(eq(documents.id, id));
+    await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'AT_CODE', entity: 'document', entityId: id, data: { code: v } });
+    return this.get(ctx.companyId, id);
   }
 
   /** Conta corrente do cliente (documentos e recibos por ordem cronológica, com saldo). */
@@ -485,4 +636,9 @@ export class DocumentsService {
     const overdue = openDocs.filter((d) => d.due && d.due < today && dec(d.open).gt(0)).reduce((s, d) => s.plus(d.open), new Decimal(0));
     return { openingBalance: opening.toFixed(2), balance: balance.toFixed(2), overdue: overdue.toFixed(2), movements: out };
   }
+}
+
+function clean(a?: ShipAddress | null): ShipAddress {
+  if (!a) return {};
+  return Object.fromEntries(Object.entries(a).filter(([, v]) => typeof v === 'string' && v.trim() !== '').map(([k, v]) => [k, (v as string).trim()]));
 }

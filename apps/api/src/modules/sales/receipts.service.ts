@@ -9,6 +9,7 @@ import { config } from '../../config';
 import { type Database, InjectDb, type Tx } from '../../database/database.module';
 import { customers, documents, documentSeries, receiptLines, receipts } from '../../database/schema';
 import { buildAtcud, buildFullNumber } from './fiscal/atcud';
+import { TreasuryService } from '../treasury/treasury.service';
 import { FINAL_CONSUMER_TAX_ID, PAYMENT_METHODS } from './fiscal/document-types';
 
 export interface IssueReceiptInput {
@@ -16,6 +17,8 @@ export interface IssueReceiptInput {
   seriesId?: string;
   date?: string;
   paymentMethod: string;
+  /** Conta de tesouraria onde entra o valor (por omissão: caixa para numerário, banco para os restantes) */
+  accountId?: string | null;
   notes?: string;
   lines: Array<{ documentId: string; amount: string }>;
 }
@@ -25,6 +28,7 @@ export class ReceiptsService {
   constructor(
     @InjectDb() private readonly db: Database,
     private readonly audit: AuditService,
+    private readonly treasury: TreasuryService,
   ) {}
 
   list(companyId: string, f: { customerId?: string; from?: string; to?: string }) {
@@ -129,6 +133,19 @@ export class ReceiptsService {
         await tx.update(documents).set({ openAmount: s2(dec(p.d.openAmount).minus(p.amount)) }).where(eq(documents.id, p.d.id));
       }
       await tx.update(documentSeries).set({ nextNumber: number + 1, lastDate: date, lastSystemEntry: systemEntryDate }).where(eq(documentSeries.id, series.id));
+      await this.treasury.record(tx, {
+        companyId: ctx.companyId,
+        date,
+        amount: total,
+        description: `${fullNumber} · ${customer.name}`,
+        paymentMethod: input.paymentMethod,
+        accountId: input.accountId,
+        originType: 'RECEIPT',
+        originId: r.id,
+        reference: fullNumber,
+        category: 'Recebimento de clientes',
+        userId: user.id,
+      });
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'ISSUE', entity: 'receipt', entityId: r.id, data: { fullNumber, amount: s2(total) } }, tx);
       return this.get(ctx.companyId, r.id, tx);
     });
@@ -145,6 +162,7 @@ export class ReceiptsService {
         const [d] = await tx.select().from(documents).where(eq(documents.id, l.documentId)).for('update');
         await tx.update(documents).set({ openAmount: s2(dec(d.openAmount).plus(l.amount)) }).where(eq(documents.id, d.id));
       }
+      await this.treasury.reverse(tx, ctx.companyId, 'RECEIPT', id, user.id);
       await tx.update(receipts).set({ status: 'A', cancelReason: reason.trim().slice(0, 200), cancelledAt: new Date() }).where(eq(receipts.id, id));
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CANCEL', entity: 'receipt', entityId: id, data: { reason } }, tx);
       return this.get(ctx.companyId, id, tx);

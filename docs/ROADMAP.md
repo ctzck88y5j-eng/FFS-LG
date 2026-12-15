@@ -3,32 +3,32 @@
 ## Fase 1 — Base, faturação, stocks e CRM ✅
 Ver README.
 
-## Fase 2 — Compras e fornecedores
-- Fornecedores (ficha, NIF, prazos, IBAN), artigos por fornecedor e último preço de compra
-- Encomendas a fornecedor, receção (guia de entrada) com atualização de stock e custo médio
-- Faturas de fornecedor, notas de crédito de fornecedor, conta corrente e pagamentos
-- Sugestão de encomenda a partir da análise de stock (rutura / falta próxima)
+## Fase 2 — Compras e fornecedores ✅
+Fornecedores, ECF/VGR/VFT/VNC, receção parcial, custo médio, conta corrente, pagamentos, sugestão de encomenda.
+- Falta: artigos por fornecedor no ecrã (a tabela existe), importação de faturas de fornecedor (e-fatura/PDF)
 
-## Fase 3 — Logística
-- Documentos de transporte (GT, GR, GA, GD) com comunicação à AT (webservice) e código AT
-- Lotes e validades (essencial para bebidas/alimentar), localizações no armazém
+## Fase 3 — Logística ✅ (parcial)
+GT/GR/GA/GD assinadas com ATCUD/QR, código AT registado à mão, quadro de entregas, SAF-T MovementOfGoods.
+- Falta: comunicação automática à AT por webservice (exige certificado e credenciais do subutilizador)
+- Lotes e validades, localizações no armazém
 - Rotas de entrega a partir do dia/ordem de visita dos clientes
-- Inventários por contagem com folhas de inventário e comunicação do inventário à AT (janeiro)
+- Inventários por contagem e comunicação do inventário à AT (janeiro)
 
-## Fase 4 — Tesouraria
-- Contas bancárias, movimentos, reconciliação (importação de extratos)
-- Pagamentos e recebimentos, previsões de tesouraria, cobranças por referência MB/MB Way
-- Gestão de cobranças: avisos de vencimento por email
+## Fase 4 — Tesouraria ✅ (parcial)
+Contas, movimentos automáticos e manuais, transferências, extratos CSV com conciliação, previsão.
+- Falta: referências MB/MB Way, avisos de vencimento por email, formatos de extrato específicos de cada banco
 
 ## Fase 5 — Contabilidade (SNC)
 - Plano de contas SNC, diários, lançamentos, integração automática de vendas/compras/tesouraria
 - Balancetes, extratos, demonstrações financeiras, apuramento de IVA e declaração periódica
 - SAF-T (PT) de contabilidade (TaxAccountingBasis "C")
 
-## Fase 6 — Recursos humanos
-- Colaboradores, contratos, férias e faltas, mapas de horário
-- Processamento salarial (Segurança Social, IRS, subsídios), recibos de vencimento
-- Declaração Mensal de Remunerações (DMR) e comunicação à Segurança Social
+## Fase 6 — Recursos humanos ✅ (parcial)
+Colaboradores, férias e faltas, processamento salarial, recibos PDF, transferências, resumo SS/IRS.
+- As tabelas de retenção de IRS são importadas pelo utilizador (publicadas anualmente em despacho)
+- Simplificações: sem horas extra/trabalho noturno parametrizados (usar "outros abonos"), sem penhoras,
+  sem cálculo de proporcionais de admissão/saída nos subsídios, faltas injustificadas descontadas a 30 dias
+- Falta: ficheiro DMR no formato da SS Direta, SEPA XML, mapas de horário, contratos
 
 ## Transversal
 - Envio de documentos por email, portal do cliente

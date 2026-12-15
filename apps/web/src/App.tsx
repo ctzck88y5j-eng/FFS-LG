@@ -5,11 +5,15 @@ import { useAuth } from './lib/auth';
 import { Agenda, Leads, Tasks } from './pages/Crm';
 import { CustomerList, CustomerView } from './pages/Customers';
 import { Dashboard } from './pages/Dashboard';
+import { Hr } from './pages/Hr';
 import { Products, Stock } from './pages/Inventory';
+import { Deliveries, Guides } from './pages/Logistics';
 import { Login } from './pages/Login';
+import { PurchaseForm, PurchaseList, PurchaseView, Reorder, SupplierList, SupplierPayments, SupplierView } from './pages/Purchases';
 import { Reports } from './pages/Reports';
 import { DocumentForm, DocumentList, DocumentView, Receipts } from './pages/Sales';
 import { Settings } from './pages/Settings';
+import { Treasury } from './pages/Treasury';
 
 export function App() {
   const { user, loading, company } = useAuth();
@@ -31,6 +35,17 @@ export function App() {
         <Route path="crm/agenda" element={<Agenda />} />
         <Route path="crm/prospetos" element={<Leads />} />
         <Route path="crm/pendentes" element={<Tasks />} />
+        <Route path="compras/documentos" element={<PurchaseList />} />
+        <Route path="compras/documentos/:id" element={<PurchaseView />} />
+        <Route path="compras/novo" element={<PurchaseForm key={location.search} />} />
+        <Route path="compras/pagamentos" element={<SupplierPayments />} />
+        <Route path="compras/fornecedores" element={<SupplierList />} />
+        <Route path="compras/fornecedores/:id" element={<SupplierView />} />
+        <Route path="compras/sugestao" element={<Reorder />} />
+        <Route path="logistica/guias" element={<Guides />} />
+        <Route path="logistica/entregas" element={<Deliveries />} />
+        <Route path="tesouraria" element={<Treasury />} />
+        <Route path="rh" element={<Hr />} />
         <Route path="relatorios" element={<Reports />} />
         <Route path="configuracao" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" />} />

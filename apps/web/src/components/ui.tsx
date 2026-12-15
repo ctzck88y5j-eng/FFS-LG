@@ -120,6 +120,13 @@ const STATUS_COLORS: Record<string, string> = {
   N: 'green',
   A: 'red',
   F: 'blue',
+  PENDING: 'orange',
+  IN_TRANSIT: 'blue',
+  DELIVERED: 'green',
+  FAILED: 'red',
+  DRAFT: 'orange',
+  CLOSED: 'blue',
+  PAID: 'green',
   Rutura: 'red',
   'Falta próxima': 'orange',
   'Abaixo do mínimo': 'orange',
@@ -227,6 +234,18 @@ export interface CustomerRef {
 }
 export function CustomerPicker(p: ComboProps<CustomerRef>) {
   return <Combo<CustomerRef> {...p} endpoint="/customers" label={(c) => `${c.name}`} extra={(c) => `${c.taxId === '999999990' ? 'Consumidor final' : c.taxId} · ${c.city}`} />;
+}
+
+export interface SupplierRef {
+  id: string;
+  code: string;
+  name: string;
+  taxId: string;
+  city: string;
+  paymentTermsDays: number;
+}
+export function SupplierPicker(p: ComboProps<SupplierRef>) {
+  return <Combo<SupplierRef> {...p} endpoint="/suppliers" label={(c) => c.name} extra={(c) => `${c.taxId || 'sem NIF'} · ${c.city}`} />;
 }
 
 export interface ProductRef {

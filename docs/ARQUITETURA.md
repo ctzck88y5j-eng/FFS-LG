@@ -24,6 +24,10 @@ src/
     sales/                  séries, documentos, recibos, PDF, SAF-T, relatórios
       fiscal/               funções puras e testadas: NIF, totais, assinatura, ATCUD, QR
     crm/                    prospetos, visitas, pendentes, agenda
+    purchases/              fornecedores, documentos de compra (ECF/VGR/VFT/VNC), pagamentos, sugestão
+    treasury/               contas, movimentos, extratos e conciliação, previsão (serviço global)
+    hr/                     colaboradores, ausências, IRS, processamento salarial
+      payroll-calc.ts       cálculo puro e testado: feriados, dias úteis, subsídios, SS, IRS
 ```
 
 ### Convenções
@@ -37,13 +41,19 @@ src/
 - **Imutabilidade fiscal**: documentos emitidos nunca são alterados nem apagados; só mudam o estado
   (`A` anulado, `F` faturado) e o valor em aberto. A série é bloqueada (`SELECT … FOR UPDATE`) na emissão.
 - **Auditoria**: `AuditService.log()` em todas as operações relevantes.
+- **Tesouraria**: quem mexe em dinheiro chama `TreasuryService.record(tx, …)` dentro da mesma transação e
+  `reverse(tx, …)` na anulação (apaga o movimento se não estiver conciliado; senão lança um estorno).
+- **Guias de transporte** vivem na tabela `documents` (categoria `movement`), partilhando séries, assinatura,
+  ATCUD, QR e SAF-T com as vendas. Uma fatura criada a partir de uma guia não movimenta stock.
+- **Subconsultas correlacionadas** em Drizzle: escrever a coluna exterior por extenso (`"products"."id"`);
+  `${tabela.id}` é gerado sem qualificação e liga-se à tabela interior.
 
-### Acrescentar um módulo (ex.: Compras)
+### Acrescentar um módulo (ex.: Contabilidade)
 
 1. Tabelas em `database/schema.ts` numa secção nova; `pnpm --filter @erp/api db:generate` cria a migração.
-2. Pasta `src/modules/purchases/` com serviço(s), controlador(es) e `purchases.module.ts`.
+2. Pasta `src/modules/<modulo>/` com serviço(s), controlador(es) e `<modulo>.module.ts`.
 3. Registar o módulo em `app.module.ts`.
-4. Reutilizar serviços existentes: `InventoryService` (entradas de stock com custo → custo médio), `AuditService`.
+4. Reutilizar serviços existentes: `InventoryService`, `TreasuryService`, `AuditService`.
 5. Na web: página em `src/pages/`, rota em `App.tsx` e item no menu (`components/Layout.tsx`, retirar "brevemente").
 
 ## Web

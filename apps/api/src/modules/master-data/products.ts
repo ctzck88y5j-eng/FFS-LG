@@ -45,7 +45,7 @@ export class ProductsService {
         taxPercentage: taxRates.percentage,
         taxCode: taxRates.code,
         brandName: brands.name,
-        stock: sql<string>`coalesce((select sum(${stockLevels.quantity}) from ${stockLevels} where ${stockLevels.productId} = ${products.id}), 0)`,
+        stock: sql<string>`coalesce((select sum(${stockLevels.quantity}) from ${stockLevels} where ${stockLevels.productId} = "products"."id"), 0)`,
       })
       .from(products)
       .leftJoin(taxRates, eq(taxRates.id, products.taxRateId))

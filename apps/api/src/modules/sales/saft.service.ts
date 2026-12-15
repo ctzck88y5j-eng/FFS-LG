@@ -8,7 +8,7 @@ import { bad } from '../../common/errors';
 import { dec, todayIso } from '../../common/util';
 import { config } from '../../config';
 import { type Database, InjectDb } from '../../database/database.module';
-import { companies, customers, documentLines, documents, products, receiptLines, receipts, taxRates, users } from '../../database/schema';
+import { companies, customers, documentLines, documents, products, receiptLines, receipts, suppliers, taxRates, users } from '../../database/schema';
 import { DOCUMENT_TYPES, type DocumentType } from './fiscal/document-types';
 import { formatSystemEntryDate } from './fiscal/signature';
 
@@ -51,9 +51,16 @@ export class SaftService {
           .where(inArray(receiptLines.receiptId, rcs.map((r) => r.id)))
       : [];
 
-    const customerIds = [...new Set([...docs.map((d) => d.customerId), ...rcs.map((r) => r.customerId)])];
+    const customerIds = [...new Set([...docs.map((d) => d.customerId), ...rcs.map((r) => r.customerId)].filter((x): x is string => !!x))];
     const custRows = customerIds.length ? await this.db.select().from(customers).where(inArray(customers.id, customerIds)) : [];
     const custCode = new Map(custRows.map((c) => [c.id, c.code]));
+    const supplierIds = [...new Set(docs.map((d) => d.supplierId).filter((x): x is string => !!x))];
+    const supRows = supplierIds.length ? await this.db.select().from(suppliers).where(inArray(suppliers.id, supplierIds)) : [];
+    const supCode = new Map(supRows.map((x) => [x.id, x.code]));
+    /** GA sem cliente: a própria empresa como destinatário */
+    const OWN = 'EMPRESA';
+    const needsOwn = docs.some((d) => !d.customerId && !d.supplierId);
+    const customerIdOf = (id: string | null) => (id ? (custCode.get(id) ?? 'CF') : OWN);
     const productIds = [...new Set(lines.map((l) => l.productId).filter((x): x is string => !!x))];
     const prodRows = productIds.length ? await this.db.select().from(products).where(inArray(products.id, productIds)) : [];
     const rates = await this.db.select().from(taxRates).where(eq(taxRates.companyId, companyId));
@@ -98,6 +105,26 @@ export class SaftService {
       if (c.email) ce.ele('Email').txt(c.email);
       ce.ele('SelfBillingIndicator').txt('0');
     }
+    if (needsOwn) {
+      const ce = mf.ele('Customer');
+      ce.ele('CustomerID').txt(OWN);
+      ce.ele('AccountID').txt('Desconhecido');
+      ce.ele('CustomerTaxID').txt(company.taxId);
+      ce.ele('CompanyName').txt(company.name);
+      this.address(ce.ele('BillingAddress'), company.address, company.city, company.postalCode, company.country, true);
+      ce.ele('SelfBillingIndicator').txt('0');
+    }
+    for (const x of supRows.sort((a, b) => a.code.localeCompare(b.code))) {
+      const se = mf.ele('Supplier');
+      se.ele('SupplierID').txt(x.code);
+      se.ele('AccountID').txt('Desconhecido');
+      se.ele('SupplierTaxID').txt(x.taxId || '999999990');
+      se.ele('CompanyName').txt(x.name);
+      this.address(se.ele('BillingAddress'), x.address, x.city, x.postalCode, x.country, true);
+      if (x.phone) se.ele('Telephone').txt(x.phone.slice(0, 20));
+      if (x.email) se.ele('Email').txt(x.email);
+      se.ele('SelfBillingIndicator').txt('0');
+    }
     for (const p of prodRows.sort((a, b) => a.code.localeCompare(b.code))) {
       const pe = mf.ele('Product');
       pe.ele('ProductType').txt(p.type);
@@ -121,6 +148,7 @@ export class SaftService {
     // SalesInvoices
     const invoices = docs.filter((d) => DOCUMENT_TYPES[d.documentType as DocumentType]?.category === 'invoice');
     const working = docs.filter((d) => DOCUMENT_TYPES[d.documentType as DocumentType]?.category === 'working');
+    const movements = docs.filter((d) => DOCUMENT_TYPES[d.documentType as DocumentType]?.category === 'movement');
     const sums = (list: typeof docs) => {
       let debit = new Decimal(0);
       let credit = new Decimal(0);
@@ -167,7 +195,7 @@ export class SaftService {
         sr.ele('ThirdPartiesBillingIndicator').txt('0');
         inv.ele('SourceID').txt(sourceId(d.createdBy));
         inv.ele('SystemEntryDate').txt(dt(d.systemEntryDate));
-        inv.ele('CustomerID').txt(custCode.get(d.customerId) ?? 'CF');
+        inv.ele('CustomerID').txt(customerIdOf(d.customerId));
         const origin = await originOf(d.originDocumentId);
         for (const l of linesByDoc.get(d.id) ?? []) {
           this.line(inv, d, l, origin, d.documentType === 'NC' ? 'DebitAmount' : 'CreditAmount', true);
@@ -182,6 +210,51 @@ export class SaftService {
           pay.ele('PaymentAmount').txt(a2(d.grossTotal));
           pay.ele('PaymentDate').txt(d.date);
         }
+      }
+    }
+
+    // MovementOfGoods (documentos de transporte)
+    if (movements.length) {
+      const mg = sd.ele('MovementOfGoods');
+      const valid = movements.filter((d) => d.status !== 'A');
+      const validLines = valid.flatMap((d) => linesByDoc.get(d.id) ?? []);
+      mg.ele('NumberOfMovementLines').txt(String(validLines.length));
+      mg.ele('TotalQuantityIssued').txt(validLines.reduce((acc, l) => acc.plus(l.quantity), new Decimal(0)).toString());
+      for (const d of movements) {
+        const m = mg.ele('StockMovement');
+        m.ele('DocumentNumber').txt(d.fullNumber);
+        m.ele('ATCUD').txt(d.atcud);
+        const st = m.ele('DocumentStatus');
+        st.ele('MovementStatus').txt(d.status === 'F' ? 'F' : d.status);
+        st.ele('MovementStatusDate').txt(dt(d.cancelledAt ?? d.systemEntryDate));
+        if (d.status === 'A' && d.cancelReason) st.ele('Reason').txt(d.cancelReason.slice(0, 50));
+        st.ele('SourceID').txt(sourceId(d.cancelledBy ?? d.createdBy));
+        st.ele('SourceBilling').txt('P');
+        m.ele('Hash').txt(d.hash);
+        m.ele('HashControl').txt(d.hashControl);
+        m.ele('Period').txt(String(Number(d.date.slice(5, 7))));
+        m.ele('MovementDate').txt(d.date);
+        m.ele('MovementType').txt(d.documentType);
+        m.ele('SystemEntryDate').txt(dt(d.systemEntryDate));
+        if (d.supplierId) m.ele('SupplierID').txt(supCode.get(d.supplierId) ?? 'Desconhecido');
+        else m.ele('CustomerID').txt(customerIdOf(d.customerId));
+        m.ele('SourceID').txt(sourceId(d.createdBy));
+        if (d.notes) m.ele('MovementComments').txt(d.notes.slice(0, 60));
+        const addr = (el: XMLBuilder, a: unknown) => {
+          const x = (a ?? {}) as { address?: string; city?: string; postalCode?: string; country?: string };
+          this.address(el.ele('Address'), x.address ?? '', x.city ?? '', x.postalCode ?? '', x.country ?? 'PT', true);
+        };
+        addr(m.ele('ShipTo'), d.shipTo);
+        addr(m.ele('ShipFrom'), d.shipFrom);
+        if (d.movementEndTime) m.ele('MovementEndTime').txt(dt(d.movementEndTime));
+        m.ele('MovementStartTime').txt(dt(d.movementStartTime ?? d.systemEntryDate));
+        if (d.atDocCodeId) m.ele('ATDocCodeID').txt(d.atDocCodeId);
+        const origin = await originOf(d.originDocumentId);
+        for (const l of linesByDoc.get(d.id) ?? []) this.line(m, d, l, origin, 'CreditAmount', false, true);
+        const tot = m.ele('DocumentTotals');
+        tot.ele('TaxPayable').txt(a2(d.taxTotal));
+        tot.ele('NetTotal').txt(a2(d.netTotal));
+        tot.ele('GrossTotal').txt(a2(d.grossTotal));
       }
     }
 
@@ -209,7 +282,7 @@ export class SaftService {
         w.ele('WorkType').txt(d.documentType);
         w.ele('SourceID').txt(sourceId(d.createdBy));
         w.ele('SystemEntryDate').txt(dt(d.systemEntryDate));
-        w.ele('CustomerID').txt(custCode.get(d.customerId) ?? 'CF');
+        w.ele('CustomerID').txt(customerIdOf(d.customerId));
         for (const l of linesByDoc.get(d.id) ?? []) this.line(w, d, l, null, 'CreditAmount', false);
         const tot = w.ele('DocumentTotals');
         tot.ele('TaxPayable').txt(a2(d.taxTotal));
@@ -252,7 +325,7 @@ export class SaftService {
         meth.ele('PaymentDate').txt(r.date);
         p.ele('SourceID').txt(sourceId(r.createdBy));
         p.ele('SystemEntryDate').txt(dt(r.systemEntryDate));
-        p.ele('CustomerID').txt(custCode.get(r.customerId) ?? 'CF');
+        p.ele('CustomerID').txt(customerIdOf(r.customerId));
         rcLines
           .filter((x) => x.receiptId === r.id)
           .forEach((l, i) => {
@@ -291,6 +364,7 @@ export class SaftService {
     origin: typeof documents.$inferSelect | null,
     amountTag: 'DebitAmount' | 'CreditAmount',
     withReferences: boolean,
+    isMovement = false,
   ) {
     const le = parent.ele('Line');
     le.ele('LineNumber').txt(String(l.lineNumber));
@@ -305,7 +379,7 @@ export class SaftService {
     le.ele('UnitOfMeasure').txt(l.unit);
     // Preço unitário líquido de descontos de linha
     le.ele('UnitPrice').txt(a6(new Decimal(l.netAmount).div(l.quantity)));
-    le.ele('TaxPointDate').txt(d.date);
+    if (!isMovement) le.ele('TaxPointDate').txt(d.date);
     if (withReferences && origin && ['NC', 'ND'].includes(d.documentType)) {
       const ref = le.ele('References');
       ref.ele('Reference').txt(origin.fullNumber);
