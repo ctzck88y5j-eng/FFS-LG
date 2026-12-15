@@ -1,0 +1,292 @@
+import { Injectable } from '@nestjs/common';
+import Decimal from 'decimal.js';
+import { and, desc, eq, gte, lte, sql, type SQL } from 'drizzle-orm';
+import { bad, notFound } from '../../common/errors';
+import { addDays, dec, s4, s6, todayIso } from '../../common/util';
+import { type Database, InjectDb, type Tx } from '../../database/database.module';
+import { brands, companies, products, stockLevels, stockMovements, warehouses } from '../../database/schema';
+
+export type MovementType = 'IN' | 'OUT' | 'ADJUST' | 'TRANSFER' | 'SALE' | 'RETURN' | 'CANCEL';
+
+export interface MovementInput {
+  companyId: string;
+  productId: string;
+  warehouseId: string;
+  date: string;
+  type: MovementType;
+  /** Com sinal: positivo entra, negativo sai */
+  quantity: Decimal.Value;
+  unitCost?: Decimal.Value | null;
+  documentId?: string | null;
+  transferId?: string | null;
+  reference?: string;
+  notes?: string;
+  userId?: string | null;
+  /** Atualiza o custo médio ponderado (entradas com custo) */
+  updateCost?: boolean;
+}
+
+export const STOCK_STATUS = ['Rutura', 'Falta próxima', 'Abaixo do mínimo', 'Excesso', 'Parado', 'OK'] as const;
+
+@Injectable()
+export class InventoryService {
+  constructor(@InjectDb() private readonly db: Database) {}
+
+  // ───── armazéns ─────
+  listWarehouses(companyId: string) {
+    return this.db.select().from(warehouses).where(eq(warehouses.companyId, companyId)).orderBy(warehouses.code);
+  }
+
+  async defaultWarehouse(companyId: string, tx: Tx = this.db) {
+    const [w] = await tx
+      .select()
+      .from(warehouses)
+      .where(and(eq(warehouses.companyId, companyId), eq(warehouses.active, true)))
+      .orderBy(desc(warehouses.isDefault), warehouses.code)
+      .limit(1);
+    if (!w) throw bad('Não existe nenhum armazém ativo');
+    return w;
+  }
+
+  async getWarehouse(companyId: string, id: string, tx: Tx = this.db) {
+    const [w] = await tx.select().from(warehouses).where(and(eq(warehouses.companyId, companyId), eq(warehouses.id, id)));
+    if (!w) throw notFound('Armazém');
+    return w;
+  }
+
+  async saveWarehouse(companyId: string, id: string | null, dto: { code: string; name: string; address?: string; isDefault?: boolean; active?: boolean }) {
+    return this.db.transaction(async (tx) => {
+      if (dto.isDefault) await tx.update(warehouses).set({ isDefault: false }).where(eq(warehouses.companyId, companyId));
+      if (id) {
+        await this.getWarehouse(companyId, id, tx);
+        const [w] = await tx.update(warehouses).set(dto).where(eq(warehouses.id, id)).returning();
+        return w;
+      }
+      const [w] = await tx.insert(warehouses).values({ ...dto, companyId }).returning();
+      return w;
+    });
+  }
+
+  // ───── movimentos ─────
+
+  /** Regista um movimento e atualiza o saldo do armazém (deve correr dentro de uma transação). */
+  async applyMovement(tx: Tx, m: MovementInput) {
+    const q = dec(m.quantity);
+    if (q.isZero()) return;
+    const [product] = await tx.select().from(products).where(eq(products.id, m.productId)).for('update');
+    if (!product) throw notFound('Artigo');
+    if (!product.trackStock) return;
+
+    // custo médio ponderado (sobre o stock total da empresa)
+    if (m.updateCost && q.gt(0) && m.unitCost != null) {
+      const [{ total }] = await tx
+        .select({ total: sql<string>`coalesce(sum(${stockLevels.quantity}), 0)` })
+        .from(stockLevels)
+        .where(eq(stockLevels.productId, m.productId));
+      const oldQty = Decimal.max(dec(total), 0);
+      const cost = dec(m.unitCost);
+      const avg = oldQty.isZero() ? cost : oldQty.mul(dec(product.averageCost)).plus(q.mul(cost)).div(oldQty.plus(q));
+      await tx.update(products).set({ averageCost: s6(avg), lastCost: s6(cost) }).where(eq(products.id, m.productId));
+    }
+
+    const [level] = await tx
+      .insert(stockLevels)
+      .values({ companyId: m.companyId, productId: m.productId, warehouseId: m.warehouseId, quantity: s4(q) })
+      .onConflictDoUpdate({
+        target: [stockLevels.productId, stockLevels.warehouseId],
+        set: { quantity: sql`${stockLevels.quantity} + ${s4(q)}::numeric`, updatedAt: new Date() },
+      })
+      .returning();
+
+    if (q.lt(0) && dec(level.quantity).lt(0)) {
+      const [c] = await tx.select({ allow: companies.allowNegativeStock }).from(companies).where(eq(companies.id, m.companyId));
+      if (!c?.allow) throw bad(`Stock insuficiente de ${product.code} (${product.description}): ficaria ${dec(level.quantity).toString()}`);
+    }
+
+    await tx.insert(stockMovements).values({
+      companyId: m.companyId,
+      productId: m.productId,
+      warehouseId: m.warehouseId,
+      date: m.date,
+      type: m.type,
+      quantity: s4(q),
+      unitCost: s6(m.unitCost ?? product.averageCost),
+      documentId: m.documentId ?? null,
+      transferId: m.transferId ?? null,
+      reference: m.reference ?? '',
+      notes: m.notes ?? '',
+      userId: m.userId ?? null,
+    });
+  }
+
+  /** Estorna todos os movimentos de um documento (anulação). */
+  async reverseDocument(tx: Tx, companyId: string, documentId: string, reference: string, userId: string | null) {
+    const moves = await tx.select().from(stockMovements).where(and(eq(stockMovements.companyId, companyId), eq(stockMovements.documentId, documentId)));
+    for (const mv of moves) {
+      if (mv.type === 'CANCEL') continue;
+      await this.applyMovement(tx, {
+        companyId,
+        productId: mv.productId,
+        warehouseId: mv.warehouseId,
+        date: todayIso(),
+        type: 'CANCEL',
+        quantity: dec(mv.quantity).neg(),
+        unitCost: mv.unitCost,
+        documentId,
+        reference: `Anulação ${reference}`,
+        userId,
+      });
+    }
+  }
+
+  async manualMovement(
+    companyId: string,
+    userId: string,
+    dto: { productId: string; warehouseId: string; type: 'IN' | 'OUT' | 'ADJUST'; quantity: string; unitCost?: string; date?: string; reference?: string; notes?: string },
+  ) {
+    return this.db.transaction(async (tx) => {
+      await this.getWarehouse(companyId, dto.warehouseId, tx);
+      let q = dec(dto.quantity);
+      if (dto.type === 'ADJUST') {
+        // quantidade contada → diferença face ao saldo atual
+        const [lvl] = await tx.select().from(stockLevels).where(and(eq(stockLevels.productId, dto.productId), eq(stockLevels.warehouseId, dto.warehouseId)));
+        q = q.minus(dec(lvl?.quantity));
+        if (q.isZero()) return { quantity: '0' };
+      } else {
+        if (q.lte(0)) throw bad('A quantidade tem de ser positiva');
+        if (dto.type === 'OUT') q = q.neg();
+      }
+      await this.applyMovement(tx, {
+        companyId,
+        productId: dto.productId,
+        warehouseId: dto.warehouseId,
+        date: dto.date || todayIso(),
+        type: dto.type,
+        quantity: q,
+        unitCost: dto.unitCost ?? null,
+        reference: dto.reference,
+        notes: dto.notes,
+        userId,
+        updateCost: dto.type === 'IN' && !!dto.unitCost,
+      });
+      return { quantity: q.toString() };
+    });
+  }
+
+  async transfer(companyId: string, userId: string, dto: { productId: string; fromWarehouseId: string; toWarehouseId: string; quantity: string; date?: string; notes?: string }) {
+    if (dto.fromWarehouseId === dto.toWarehouseId) throw bad('Armazéns de origem e destino iguais');
+    const q = dec(dto.quantity);
+    if (q.lte(0)) throw bad('A quantidade tem de ser positiva');
+    return this.db.transaction(async (tx) => {
+      const from = await this.getWarehouse(companyId, dto.fromWarehouseId, tx);
+      const to = await this.getWarehouse(companyId, dto.toWarehouseId, tx);
+      const transferId = crypto.randomUUID();
+      const base = { companyId, productId: dto.productId, date: dto.date || todayIso(), type: 'TRANSFER' as const, transferId, notes: dto.notes, userId };
+      await this.applyMovement(tx, { ...base, warehouseId: from.id, quantity: q.neg(), reference: `Transf. para ${to.code}` });
+      await this.applyMovement(tx, { ...base, warehouseId: to.id, quantity: q, reference: `Transf. de ${from.code}` });
+      return { transferId };
+    });
+  }
+
+  // ───── consultas ─────
+
+  async levels(companyId: string, warehouseId?: string) {
+    const conds: SQL[] = [eq(stockLevels.companyId, companyId)];
+    if (warehouseId) conds.push(eq(stockLevels.warehouseId, warehouseId));
+    return this.db
+      .select({
+        productId: products.id,
+        code: products.code,
+        description: products.description,
+        unit: products.unit,
+        warehouseId: warehouses.id,
+        warehouse: warehouses.code,
+        quantity: stockLevels.quantity,
+        minStock: products.minStock,
+        averageCost: products.averageCost,
+        value: sql<string>`round(${stockLevels.quantity} * ${products.averageCost}, 2)`,
+      })
+      .from(stockLevels)
+      .innerJoin(products, eq(products.id, stockLevels.productId))
+      .innerJoin(warehouses, eq(warehouses.id, stockLevels.warehouseId))
+      .where(and(...conds))
+      .orderBy(products.code, warehouses.code);
+  }
+
+  movements(companyId: string, f: { productId?: string; warehouseId?: string; from?: string; to?: string; documentId?: string }) {
+    const conds: SQL[] = [eq(stockMovements.companyId, companyId)];
+    if (f.productId) conds.push(eq(stockMovements.productId, f.productId));
+    if (f.warehouseId) conds.push(eq(stockMovements.warehouseId, f.warehouseId));
+    if (f.documentId) conds.push(eq(stockMovements.documentId, f.documentId));
+    if (f.from) conds.push(gte(stockMovements.date, f.from));
+    if (f.to) conds.push(lte(stockMovements.date, f.to));
+    return this.db
+      .select({
+        id: stockMovements.id,
+        date: stockMovements.date,
+        type: stockMovements.type,
+        quantity: stockMovements.quantity,
+        unitCost: stockMovements.unitCost,
+        reference: stockMovements.reference,
+        notes: stockMovements.notes,
+        documentId: stockMovements.documentId,
+        productId: products.id,
+        code: products.code,
+        description: products.description,
+        warehouse: warehouses.code,
+        createdAt: stockMovements.createdAt,
+      })
+      .from(stockMovements)
+      .innerJoin(products, eq(products.id, stockMovements.productId))
+      .innerJoin(warehouses, eq(warehouses.id, stockMovements.warehouseId))
+      .where(and(...conds))
+      .orderBy(desc(stockMovements.createdAt))
+      .limit(1000);
+  }
+
+  /**
+   * Análise de stock por artigo: valor, vendas dos últimos 90 dias, cobertura em dias e estado
+   * (Rutura, Falta próxima ≤15 dias, Abaixo do mínimo, Excesso >180 dias, Parado sem vendas há 90 dias, OK).
+   */
+  async analysis(companyId: string, days = 90) {
+    const since = addDays(todayIso(), -days);
+    const rows = await this.db
+      .select({
+        productId: products.id,
+        code: products.code,
+        description: products.description,
+        unit: products.unit,
+        brand: brands.name,
+        minStock: products.minStock,
+        averageCost: products.averageCost,
+        stock: sql<string>`coalesce((select sum(quantity) from stock_levels sl where sl.product_id = ${products.id}), 0)`,
+        sold: sql<string>`coalesce((select -sum(quantity) from stock_movements sm where sm.product_id = ${products.id} and sm.type in ('SALE','RETURN','CANCEL') and sm.document_id is not null and sm.date > ${since}), 0)`,
+        lastSale: sql<string | null>`(select max(date) from stock_movements sm where sm.product_id = ${products.id} and sm.type = 'SALE')`,
+      })
+      .from(products)
+      .leftJoin(brands, eq(brands.id, products.brandId))
+      .where(and(eq(products.companyId, companyId), eq(products.trackStock, true), eq(products.active, true)))
+      .orderBy(products.code);
+
+    return rows.map((r) => {
+      const stock = dec(r.stock);
+      const sold = Decimal.max(dec(r.sold), 0);
+      const perDay = sold.div(days);
+      const coverage = perDay.gt(0) ? Math.round(stock.div(perDay).toNumber()) : null;
+      let status: (typeof STOCK_STATUS)[number] = 'OK';
+      if (stock.lte(0)) status = sold.gt(0) ? 'Rutura' : stock.lt(dec(r.minStock)) ? 'Abaixo do mínimo' : 'OK';
+      else if (sold.isZero()) status = 'Parado';
+      else if (coverage != null && coverage <= 15) status = 'Falta próxima';
+      else if (stock.lt(dec(r.minStock))) status = 'Abaixo do mínimo';
+      else if (coverage != null && coverage > 180) status = 'Excesso';
+      return {
+        ...r,
+        stock: stock.toString(),
+        sold: sold.toString(),
+        value: Decimal.max(stock, 0).mul(dec(r.averageCost)).toFixed(2),
+        coverageDays: coverage,
+        status,
+      };
+    });
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "ffs-erp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ERP modular: faturação certificável (PT), vendas, compras, logística, RH, CRM, contabilidade",
+  "scripts": {
+    "dev:api": "pnpm --filter @erp/api dev",
+    "dev:web": "pnpm --filter @erp/web dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "db:migrate": "pnpm --filter @erp/api db:migrate",
+    "db:seed": "pnpm --filter @erp/api db:seed"
+  },
+  "packageManager": "pnpm@10.28.0"
+}

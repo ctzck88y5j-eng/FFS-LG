@@ -1,0 +1,39 @@
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { createPublicKey } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from '../../config';
+import { generateKeyPair, signMessage } from './fiscal/signature';
+
+/**
+ * Gere a chave privada de assinatura. Em produção a chave deve ser a mesma cuja chave
+ * pública foi entregue à AT no processo de certificação — nunca a gere de novo.
+ */
+@Injectable()
+export class SigningService implements OnModuleInit {
+  private readonly logger = new Logger(SigningService.name);
+  private privateKey = '';
+  publicKey = '';
+
+  onModuleInit() {
+    const file = path.resolve(config.signingKeyPath);
+    if (!fs.existsSync(file)) {
+      if (config.fiscalStrict) throw new Error(`Chave de assinatura não encontrada em ${file}`);
+      this.logger.warn(`Chave de assinatura não encontrada: a gerar chave de DESENVOLVIMENTO em ${file}`);
+      const kp = generateKeyPair();
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, kp.privateKey, { mode: 0o600 });
+      fs.writeFileSync(file.replace(/\.pem$/, '') + '.pub.pem', kp.publicKey);
+    }
+    this.privateKey = fs.readFileSync(file, 'utf8');
+    this.publicKey = createPublicKey(this.privateKey).export({ type: 'spki', format: 'pem' }).toString();
+  }
+
+  sign(message: string) {
+    return signMessage(message, this.privateKey);
+  }
+
+  get keyVersion() {
+    return config.signingKeyVersion;
+  }
+}

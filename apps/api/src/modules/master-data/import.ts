@@ -1,0 +1,198 @@
+import { Body, Controller, Injectable, Post } from '@nestjs/common';
+import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
+import { and, eq } from 'drizzle-orm';
+import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
+import { bad } from '../../common/errors';
+import { dec, todayIso } from '../../common/util';
+import { type Database, InjectDb } from '../../database/database.module';
+import { brands, customers, products, stockLevels, taxRates } from '../../database/schema';
+import { InventoryService } from '../inventory/inventory.service';
+import { isValidTaxId } from '../sales/fiscal/nif';
+
+class ImportDto {
+  @IsString() @MaxLength(20_000_000) csv: string;
+  /** Produtos: acertar o stock do armazém principal para a quantidade do ficheiro */
+  @IsOptional() @IsBoolean() setStock?: boolean;
+}
+
+/** Leitura de CSV com deteção do separador (; , ou tab) e aspas. */
+export function parseCsv(text: string): Array<Record<string, string>> {
+  const clean = text.replace(/^﻿/, '');
+  const firstLine = clean.split(/\r?\n/, 1)[0] ?? '';
+  const sep = [';', '\t', ','].sort((a, b) => firstLine.split(b).length - firstLine.split(a).length)[0];
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (quoted) {
+      if (ch === '"' && clean[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === sep) {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && clean[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else cell += ch;
+  }
+  if (cell || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const header = (rows.shift() ?? []).map(norm);
+  return rows.filter((r) => r.some((c) => c.trim())).map((r) => Object.fromEntries(header.map((h, i) => [h, (r[i] ?? '').trim()])));
+}
+
+const pick = (r: Record<string, string>, ...keys: string[]) => {
+  for (const k of keys) if (r[k] != null && r[k] !== '') return r[k];
+  return '';
+};
+/** Número em formato PT (1.234,56) ou internacional (1234.56) */
+export const parseNumber = (v: string) => {
+  if (!v) return '0';
+  const s = v.replace(/[€\s]/g, '');
+  const n = s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s;
+  return isFinite(Number(n)) ? n : '0';
+};
+
+@Injectable()
+export class ImportService {
+  constructor(
+    @InjectDb() private readonly db: Database,
+    private readonly inventory: InventoryService,
+  ) {}
+
+  /** Clientes: atualiza por NIF ou código; cria os que não existem. */
+  async customers(companyId: string, csv: string) {
+    const rows = parseCsv(csv);
+    if (!rows.length) throw bad('Ficheiro vazio');
+    const errors: string[] = [];
+    let created = 0;
+    let updated = 0;
+    for (const [i, r] of rows.entries()) {
+      const taxId = pick(r, 'nif', 'contribuinte', 'ncontribuinte', 'taxid', 'numerocontribuinte').replace(/\D/g, '').slice(0, 9);
+      const name = pick(r, 'nome', 'name', 'cliente', 'designacao', 'razaosocial');
+      const code = pick(r, 'codigo', 'cod', 'code', 'numero', 'ncliente');
+      if (!name && !taxId) continue;
+      const country = (pick(r, 'pais', 'country') || 'PT').slice(0, 2).toUpperCase();
+      if (taxId && !isValidTaxId(taxId, country)) {
+        errors.push(`Linha ${i + 2}: NIF inválido (${taxId})`);
+        continue;
+      }
+      const data = {
+        name: name || taxId,
+        address: pick(r, 'morada', 'endereco', 'address').slice(0, 200),
+        postalCode: pick(r, 'codigopostal', 'cp', 'postalcode').slice(0, 20),
+        city: pick(r, 'localidade', 'cidade', 'city').slice(0, 100),
+        country,
+        email: pick(r, 'email', 'mail').slice(0, 200),
+        phone: pick(r, 'telefone', 'telemovel', 'phone', 'tel').slice(0, 50),
+      };
+      const [existing] = taxId
+        ? await this.db.select().from(customers).where(and(eq(customers.companyId, companyId), eq(customers.taxId, taxId)))
+        : code
+          ? await this.db.select().from(customers).where(and(eq(customers.companyId, companyId), eq(customers.code, code)))
+          : [];
+      if (existing) {
+        // não altera o nome de clientes existentes (pode ter documentos emitidos)
+        const { name: _n, ...rest } = data;
+        await this.db.update(customers).set({ ...rest, updatedAt: new Date() }).where(eq(customers.id, existing.id));
+        updated++;
+      } else {
+        await this.db.insert(customers).values({ ...data, companyId, code: code || taxId || `IMP${i + 1}`, taxId: taxId || '999999990' });
+        created++;
+      }
+    }
+    return { rows: rows.length, created, updated, errors };
+  }
+
+  /** Artigos (e opcionalmente stock e custo): por código. */
+  async products(ctx: CompanyContext, user: AuthUser, csv: string, setStock = false) {
+    const rows = parseCsv(csv);
+    if (!rows.length) throw bad('Ficheiro vazio');
+    const rates = await this.db.select().from(taxRates).where(eq(taxRates.companyId, ctx.companyId));
+    const brandRows = await this.db.select().from(brands).where(eq(brands.companyId, ctx.companyId));
+    const defaultRate = rates.find((r) => r.code === 'NOR' && r.region === 'PT');
+    const wh = await this.inventory.defaultWarehouse(ctx.companyId);
+    const errors: string[] = [];
+    let created = 0;
+    let updated = 0;
+    let stockSet = 0;
+    for (const [i, r] of rows.entries()) {
+      const code = pick(r, 'codigo', 'cod', 'code', 'referencia', 'ref', 'artigo').slice(0, 60);
+      const description = pick(r, 'descricao', 'designacao', 'description', 'nome', 'artigo').slice(0, 200);
+      if (!code) continue;
+      const ivaPct = pick(r, 'iva', 'taxaiva', 'taxa');
+      const rate = ivaPct ? rates.find((t) => t.region === 'PT' && dec(t.percentage).eq(dec(parseNumber(ivaPct)))) : defaultRate;
+      const brand = brandRows.find((b) => b.productCodePrefix && code.toUpperCase().startsWith(b.productCodePrefix.toUpperCase()));
+      const cost = parseNumber(pick(r, 'custo', 'customedio', 'pcm', 'cost'));
+      const data = {
+        description: description || code,
+        unit: (pick(r, 'unidade', 'uni', 'un', 'unit') || 'UN').slice(0, 10),
+        barcode: pick(r, 'ean', 'codigobarras', 'barcode').slice(0, 60),
+        family: pick(r, 'familia', 'family').slice(0, 60),
+        ...(pick(r, 'preco', 'pvp', 'price', 'precovenda') ? { price: parseNumber(pick(r, 'preco', 'pvp', 'price', 'precovenda')) } : {}),
+        ...(rate ? { taxRateId: rate.id } : {}),
+        ...(brand ? { brandId: brand.id } : {}),
+        ...(dec(cost).gt(0) ? { averageCost: cost, lastCost: cost } : {}),
+      };
+      try {
+        let [p] = await this.db.select().from(products).where(and(eq(products.companyId, ctx.companyId), eq(products.code, code)));
+        if (p) {
+          [p] = await this.db.update(products).set({ ...data, updatedAt: new Date() }).where(eq(products.id, p.id)).returning();
+          updated++;
+        } else {
+          [p] = await this.db.insert(products).values({ ...data, companyId: ctx.companyId, code }).returning();
+          created++;
+        }
+        const qty = pick(r, 'stock', 'quantidade', 'qtd', 'existencia', 'qty');
+        if (setStock && qty !== '' && p.trackStock) {
+          await this.db.transaction(async (tx) => {
+            const [lvl] = await tx.select().from(stockLevels).where(and(eq(stockLevels.productId, p.id), eq(stockLevels.warehouseId, wh.id)));
+            const delta = dec(parseNumber(qty)).minus(dec(lvl?.quantity));
+            if (!delta.isZero()) {
+              await this.inventory.applyMovement(tx, {
+                companyId: ctx.companyId,
+                productId: p.id,
+                warehouseId: wh.id,
+                date: todayIso(),
+                type: 'ADJUST',
+                quantity: delta,
+                unitCost: dec(cost).gt(0) ? cost : null,
+                reference: 'Importação de stock',
+                userId: user.id,
+              });
+              stockSet++;
+            }
+          });
+        }
+      } catch (e) {
+        errors.push(`Linha ${i + 2} (${code}): ${(e as Error).message}`);
+      }
+    }
+    return { rows: rows.length, created, updated, stockSet, errors };
+  }
+}
+
+@Controller('import')
+export class ImportController {
+  constructor(private readonly svc: ImportService) {}
+
+  @Roles('MANAGER') @Post('customers') customers(@Company() c: CompanyContext, @Body() dto: ImportDto) {
+    return this.svc.customers(c.companyId, dto.csv);
+  }
+
+  @Roles('MANAGER') @Post('products') products(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: ImportDto) {
+    return this.svc.products(c, u, dto.csv, dto.setStock);
+  }
+}

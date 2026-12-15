@@ -1,0 +1,538 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { del, get, post, put, qs } from '../lib/api';
+import { DOC_NAMES, dmy, eur, n2, SEGMENTS, today, WEEK_DAYS } from '../lib/format';
+import { Badge, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, Tabs, useAction, useForm } from '../components/ui';
+
+const blank = {
+  code: '',
+  name: '',
+  taxId: '',
+  country: 'PT',
+  address: '',
+  postalCode: '',
+  city: '',
+  email: '',
+  phone: '',
+  paymentTermsDays: '30',
+  defaultDiscountPct: '0',
+  creditLimit: '0',
+  salespersonId: '',
+  segment: '',
+  subsegment: '',
+  visitDay: '',
+  visitOrder: '',
+  notes: '',
+  active: true,
+  contacts: [] as Array<{ role: string; name: string; phone?: string; email?: string; birthday?: string }>,
+};
+
+export function CustomerForm({ initial, onClose, onSaved }: { initial?: any; onClose: () => void; onSaved?: (c: any) => void }) {
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const f = useForm({
+    ...blank,
+    ...(initial ?? {}),
+    paymentTermsDays: String(initial?.paymentTermsDays ?? 30),
+    visitOrder: initial?.visitOrder != null ? String(initial.visitOrder) : '',
+    salespersonId: initial?.salespersonId ?? '',
+    taxId: initial?.taxId === '999999990' ? '' : (initial?.taxId ?? ''),
+  });
+  const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get('/salespeople') });
+  const contacts = f.values.contacts as typeof blank.contacts;
+  const setContact = (i: number, k: string, v: string) => f.set('contacts', contacts.map((c, j) => (j === i ? { ...c, [k]: v } : c)));
+  const save = () =>
+    run(async () => {
+      const v = f.values;
+      const body = {
+        ...v,
+        paymentTermsDays: Number(v.paymentTermsDays || 0),
+        visitOrder: v.visitOrder ? Number(v.visitOrder) : null,
+        salespersonId: v.salespersonId || null,
+        code: v.code || undefined,
+      };
+      ['id', 'companyId', 'createdAt', 'updatedAt'].forEach((k) => delete (body as any)[k]);
+      const c = initial?.id ? await put(`/customers/${initial.id}`, body) : await post('/customers', body);
+      qc.invalidateQueries({ queryKey: ['customers'] });
+      qc.invalidateQueries({ queryKey: ['customer', c.id] });
+      onSaved?.(c);
+      onClose();
+    }, 'Cliente guardado');
+  return (
+    <Modal
+      wide
+      title={initial?.id ? `Editar ${initial.name}` : 'Novo cliente'}
+      onClose={onClose}
+      footer={
+        <button className="btn primary" disabled={busy || !f.values.name} onClick={save}>
+          Guardar
+        </button>
+      }
+    >
+      <h3>Identificação</h3>
+      <div className="form-grid">
+        <Field label="Código (automático se vazio)">
+          <input {...f.bind('code')} />
+        </Field>
+        <Field label="Nome" className="span-2">
+          <input autoFocus {...f.bind('name')} />
+        </Field>
+        <Field label="NIF (vazio = consumidor final)">
+          <input inputMode="numeric" {...f.bind('taxId')} />
+        </Field>
+        <Field label="País">
+          <input maxLength={2} {...f.bind('country')} />
+        </Field>
+        <Field label="Morada" className="span-2">
+          <input {...f.bind('address')} />
+        </Field>
+        <Field label="Código postal">
+          <input {...f.bind('postalCode')} />
+        </Field>
+        <Field label="Localidade">
+          <input {...f.bind('city')} />
+        </Field>
+        <Field label="Email">
+          <input type="email" {...f.bind('email')} />
+        </Field>
+        <Field label="Telefone">
+          <input {...f.bind('phone')} />
+        </Field>
+      </div>
+      <h3 className="mt">Condições comerciais</h3>
+      <div className="form-grid">
+        <Field label="Prazo de pagamento (dias)">
+          <input type="number" min={0} {...f.bind('paymentTermsDays')} />
+        </Field>
+        <Field label="Desconto habitual %">
+          <input inputMode="decimal" {...f.bind('defaultDiscountPct')} />
+        </Field>
+        <Field label="Limite de crédito €">
+          <input inputMode="decimal" {...f.bind('creditLimit')} />
+        </Field>
+        <Field label="Vendedor">
+          <select {...f.bind('salespersonId')}>
+            <option value="">—</option>
+            {salespeople.map((s: any) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Tipo de espaço">
+          <select {...f.bind('segment')}>
+            <option value="">—</option>
+            {SEGMENTS.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Subtipo">
+          <input placeholder="Ex.: marisqueira, tasca" {...f.bind('subsegment')} />
+        </Field>
+        <Field label="Dia de visita">
+          <select {...f.bind('visitDay')}>
+            <option value="">—</option>
+            {WEEK_DAYS.map((d) => (
+              <option key={d}>{d}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Ordem na rota">
+          <input type="number" min={1} {...f.bind('visitOrder')} />
+        </Field>
+      </div>
+      <h3 className="mt">Contactos (dono e compradores)</h3>
+      {contacts.map((c, i) => (
+        <div className="form-grid" key={i} style={{ marginBottom: 8 }}>
+          <Field label="Função">
+            <select value={c.role} onChange={(e) => setContact(i, 'role', e.target.value)}>
+              {['Dono', 'Comprador', 'Gerente', 'Chefe de sala', 'Contabilidade', 'Outro'].map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Nome">
+            <input value={c.name} onChange={(e) => setContact(i, 'name', e.target.value)} />
+          </Field>
+          <Field label="Telefone">
+            <input value={c.phone ?? ''} onChange={(e) => setContact(i, 'phone', e.target.value)} />
+          </Field>
+          <Field label="Aniversário">
+            <input type="date" value={c.birthday ?? ''} onChange={(e) => setContact(i, 'birthday', e.target.value)} />
+          </Field>
+          <div style={{ alignSelf: 'end' }}>
+            <button className="btn danger small" onClick={() => f.set('contacts', contacts.filter((_, j) => j !== i))}>
+              Remover
+            </button>
+          </div>
+        </div>
+      ))}
+      <button className="btn small" onClick={() => f.set('contacts', [...contacts, { role: contacts.length ? 'Comprador' : 'Dono', name: '' }])}>
+        + Contacto
+      </button>
+      <Field label="Notas">
+        <textarea {...f.bind('notes')} />
+      </Field>
+      <label className="field check mt">
+        <input type="checkbox" {...f.check('active')} /> Ativo
+      </label>
+    </Modal>
+  );
+}
+
+export function CustomerList() {
+  const nav = useNavigate();
+  const [q, setQ] = useState('');
+  const [all, setAll] = useState(false);
+  const [edit, setEdit] = useState<any>(null);
+  const { data } = useQuery({ queryKey: ['customers', q, all], queryFn: () => get('/customers' + qs({ q, all: all ? 1 : undefined })) });
+  return (
+    <>
+      <PageHead title="Clientes" sub="Ficha comercial, conta corrente e histórico">
+        <button className="btn primary" onClick={() => setEdit({})}>
+          + Novo cliente
+        </button>
+      </PageHead>
+      <div className="card row" style={{ marginBottom: 16 }}>
+        <input className="grow" style={{ maxWidth: 400 }} placeholder="Pesquisar por nome, NIF, código ou localidade" value={q} onChange={(e) => setQ(e.target.value)} />
+        <label className="field check">
+          <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Incluir inativos
+        </label>
+      </div>
+      <div className="card flush">
+        <DataTable
+          rows={data}
+          onRow={(c: any) => nav(`/clientes/${c.id}`)}
+          columns={[
+            { h: 'Código', r: (c: any) => c.code },
+            { h: 'Nome', r: (c: any) => <strong>{c.name}</strong> },
+            { h: 'NIF', r: (c: any) => (c.taxId === '999999990' ? <span className="muted">Consumidor final</span> : c.taxId) },
+            { h: 'Localidade', r: (c: any) => c.city },
+            { h: 'Tipo', r: (c: any) => c.segment },
+            { h: 'Visita', r: (c: any) => c.visitDay },
+            { h: 'Estado', r: (c: any) => (c.active ? <Badge color="green" label="Ativo" /> : <Badge label="Inativo" />) },
+          ]}
+        />
+      </div>
+      {edit && <CustomerForm initial={edit.id ? edit : undefined} onClose={() => setEdit(null)} onSaved={(c) => nav(`/clientes/${c.id}`)} />}
+    </>
+  );
+}
+
+type Tab = 'resumo' | 'conta' | 'artigos' | 'visitas' | 'pendentes' | 'precos';
+
+export function CustomerView() {
+  const { id } = useParams();
+  const [tab, setTab] = useState<Tab>('resumo');
+  const [edit, setEdit] = useState(false);
+  const { data: c } = useQuery({ queryKey: ['customer', id], queryFn: () => get(`/customers/${id}`) });
+  const { data: st } = useQuery({ queryKey: ['statement', id], queryFn: () => get(`/documents/statement/${id}`) });
+  const { data: sum } = useQuery({ queryKey: ['summary', id], queryFn: () => get(`/crm/customers/${id}/summary`) });
+  const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get('/salespeople') });
+  if (!c) return <Loading />;
+  const sp = salespeople.find((s: any) => s.id === c.salespersonId);
+  const last12 = (sum?.monthly ?? []).slice(-12).reduce((s: number, m: any) => s + Number(m.net), 0);
+  return (
+    <>
+      <PageHead title={c.name} sub={`${c.code} · NIF ${c.taxId} · ${[c.address, c.postalCode, c.city].filter(Boolean).join(', ')}`}>
+        <button className="btn" onClick={() => setEdit(true)}>
+          Editar
+        </button>
+        <Link className="btn" to={`/vendas/novo?type=OR&customer=${c.id}`}>
+          Orçamento
+        </Link>
+        <Link className="btn primary" to={`/vendas/novo?type=FT&customer=${c.id}`}>
+          Faturar
+        </Link>
+      </PageHead>
+      <div className="grid grid-kpi">
+        <div className="card kpi">
+          <div className="label">Saldo</div>
+          <div className="value">{eur(st?.balance)}</div>
+          <div className={`delta ${Number(st?.overdue) > 0 ? 'down' : ''}`}>{eur(st?.overdue)} vencido</div>
+        </div>
+        <div className="card kpi">
+          <div className="label">Vendas 12 meses</div>
+          <div className="value">{eur(last12)}</div>
+        </div>
+        <div className="card kpi">
+          <div className="label">Condições</div>
+          <div className="value" style={{ fontSize: 16 }}>
+            {c.paymentTermsDays} dias · {n2(c.defaultDiscountPct)}% desc.
+          </div>
+          <div className="delta">Vendedor: {sp?.name ?? '—'}</div>
+        </div>
+        <div className="card kpi">
+          <div className="label">Visita</div>
+          <div className="value" style={{ fontSize: 16 }}>
+            {c.visitDay || '—'}
+            {c.visitOrder ? ` · ${c.visitOrder}.º` : ''}
+          </div>
+          <div className="delta">{[c.segment, c.subsegment].filter(Boolean).join(' · ')}</div>
+        </div>
+      </div>
+      <div className="mt">
+        <Tabs<Tab>
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            ['resumo', 'Resumo'],
+            ['conta', 'Conta corrente'],
+            ['artigos', 'Artigos comprados'],
+            ['visitas', 'Visitas'],
+            ['pendentes', 'Pendentes'],
+            ['precos', 'Preços especiais'],
+          ]}
+        />
+      </div>
+      {tab === 'resumo' && (
+        <div className="grid grid-2">
+          <div className="card">
+            <h2>Contactos</h2>
+            {(c.contacts ?? []).length === 0 && <p className="muted">Sem contactos registados.</p>}
+            {(c.contacts ?? []).map((p: any, i: number) => (
+              <div key={i} style={{ marginBottom: 8 }}>
+                <Badge color="blue" label={p.role} /> <strong>{p.name}</strong> {p.phone && <a href={`tel:${p.phone}`}>{p.phone}</a>}
+                {p.birthday && <span className="muted small"> · aniversário {dmy(p.birthday).slice(0, 5)}</span>}
+              </div>
+            ))}
+            <div className="muted small mt">
+              {c.email} {c.phone}
+            </div>
+            {c.notes && <p>{c.notes}</p>}
+          </div>
+          <div className="card flush">
+            <h2>Vendas por mês (24 meses)</h2>
+            <DataTable
+              rows={[...(sum?.monthly ?? [])].reverse()}
+              columns={[
+                { h: 'Mês', r: (m: any) => m.month },
+                { h: 'Vendas s/ IVA', num: true, r: (m: any) => eur(m.net) },
+              ]}
+            />
+          </div>
+        </div>
+      )}
+      {tab === 'conta' && (
+        <div className="card flush">
+          <DataTable
+            rows={st?.movements}
+            columns={[
+              { h: 'Data', r: (m: any) => dmy(m.date) },
+              { h: 'Documento', r: (m: any) => (m.type === 'RC' ? m.fullNumber : <Link to={`/vendas/documentos/${m.id}`}>{m.fullNumber}</Link>) },
+              { h: 'Tipo', r: (m: any) => DOC_NAMES[m.type] },
+              { h: 'Vencimento', r: (m: any) => (m.dueDate ? <span style={{ color: m.dueDate < today() && Number(m.openAmount) > 0 ? 'var(--red)' : undefined }}>{dmy(m.dueDate)}</span> : '') },
+              { h: 'Débito', num: true, r: (m: any) => (Number(m.debit) ? eur(m.debit) : '') },
+              { h: 'Crédito', num: true, r: (m: any) => (Number(m.credit) ? eur(m.credit) : '') },
+              { h: 'Pendente', num: true, r: (m: any) => (m.openAmount && Number(m.openAmount) ? eur(m.openAmount) : '') },
+              { h: 'Saldo', num: true, r: (m: any) => eur(m.balance) },
+            ]}
+          />
+        </div>
+      )}
+      {tab === 'artigos' && (
+        <div className="card flush">
+          <DataTable
+            rows={sum?.products}
+            columns={[
+              { h: 'Código', r: (p: any) => p.code },
+              { h: 'Artigo', r: (p: any) => p.description },
+              { h: 'Faturas', num: true, r: (p: any) => p.invoices },
+              { h: 'Última compra', r: (p: any) => dmy(p.last_date) },
+              { h: 'Último preço', num: true, r: (p: any) => eur(p.last_price) },
+              { h: 'Último desc.', num: true, r: (p: any) => (Number(p.last_discount) ? `${n2(p.last_discount)}%` : '') },
+            ]}
+          />
+        </div>
+      )}
+      {tab === 'visitas' && <CustomerVisits customerId={c.id} />}
+      {tab === 'pendentes' && <TaskList customerId={c.id} />}
+      {tab === 'precos' && <CustomerPrices customerId={c.id} />}
+      {edit && <CustomerForm initial={c} onClose={() => setEdit(false)} />}
+    </>
+  );
+}
+
+function CustomerVisits({ customerId }: { customerId: string }) {
+  const qc = useQueryClient();
+  const { run } = useAction();
+  const { data } = useQuery({ queryKey: ['visits', customerId], queryFn: () => get('/crm/visits' + qs({ customerId })) });
+  const f = useForm({ date: today(), ordered: true, reason: '', notes: '' });
+  return (
+    <div className="grid grid-2">
+      <div className="card">
+        <h2>Registar visita</h2>
+        <div className="form-grid">
+          <Field label="Data">
+            <input type="date" {...f.bind('date')} />
+          </Field>
+          <label className="field check">
+            <input type="checkbox" {...f.check('ordered')} /> Fez encomenda
+          </label>
+          {!f.values.ordered && (
+            <Field label="Motivo">
+              <select {...f.bind('reason')}>
+                <option value="">—</option>
+                {['Tem stock', 'Dono ausente', 'Fechado', 'Preço', 'Comprou à concorrência', 'Outro'].map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <Field label="Nota" className="span-2">
+            <input {...f.bind('notes')} />
+          </Field>
+        </div>
+        <button
+          className="btn primary mt"
+          onClick={() =>
+            run(async () => {
+              await post('/crm/visits', { ...f.values, customerId });
+              qc.invalidateQueries({ queryKey: ['visits'] });
+            }, 'Visita registada')
+          }
+        >
+          Guardar visita
+        </button>
+      </div>
+      <div className="card flush">
+        <DataTable
+          rows={data}
+          columns={[
+            { h: 'Data', r: (v: any) => dmy(v.date) },
+            { h: 'Resultado', r: (v: any) => (v.ordered ? <Badge color="green" label="Encomendou" /> : <Badge color="orange" label={v.reason || 'Sem encomenda'} />) },
+            { h: 'Nota', r: (v: any) => v.notes },
+            {
+              h: '',
+              r: (v: any) => (
+                <button className="btn icon danger" aria-label="Apagar" onClick={() => run(async () => { await del(`/crm/visits/${v.id}`); qc.invalidateQueries({ queryKey: ['visits'] }); })}>
+                  ✕
+                </button>
+              ),
+            },
+          ]}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function TaskList({ customerId, leadId, showWho }: { customerId?: string; leadId?: string; showWho?: boolean }) {
+  const qc = useQueryClient();
+  const { run } = useAction();
+  const [title, setTitle] = useState('');
+  const [due, setDue] = useState('');
+  const { data } = useQuery({ queryKey: ['tasks', customerId, leadId], queryFn: () => get('/crm/tasks' + qs({ customerId, leadId })) });
+  const refresh = () => qc.invalidateQueries({ queryKey: ['tasks'] });
+  return (
+    <div className="card flush">
+      {(customerId || leadId) && (
+        <div className="row" style={{ padding: 12 }}>
+          <input className="grow" placeholder="Novo pendente…" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input type="date" style={{ width: 160 }} value={due} onChange={(e) => setDue(e.target.value)} />
+          <button
+            className="btn primary"
+            disabled={!title}
+            onClick={() =>
+              run(async () => {
+                await post('/crm/tasks', { title, dueDate: due || null, customerId, leadId });
+                setTitle('');
+                setDue('');
+                refresh();
+              })
+            }
+          >
+            Adicionar
+          </button>
+        </div>
+      )}
+      <DataTable
+        rows={data}
+        empty="Sem pendentes."
+        columns={[
+          {
+            h: '',
+            w: 40,
+            r: (t: any) => (
+              <input type="checkbox" aria-label="Concluído" checked={t.done} onChange={(e) => run(async () => { await put(`/crm/tasks/${t.id}`, { title: t.title, done: e.target.checked }); refresh(); })} />
+            ),
+          },
+          { h: 'Pendente', r: (t: any) => <span style={{ textDecoration: t.done ? 'line-through' : undefined }}>{t.title}</span> },
+          ...(showWho ? [{ h: 'Cliente / prospeto', r: (t: any) => (t.customerId ? <Link to={`/clientes/${t.customerId}`}>{t.customerName}</Link> : t.leadName) }] : []),
+          { h: 'Prazo', r: (t: any) => (t.dueDate ? <span style={{ color: !t.done && t.dueDate < today() ? 'var(--red)' : undefined }}>{dmy(t.dueDate)}</span> : '') },
+          {
+            h: '',
+            r: (t: any) => (
+              <button className="btn icon danger" aria-label="Apagar" onClick={() => run(async () => { await del(`/crm/tasks/${t.id}`); refresh(); })}>
+                ✕
+              </button>
+            ),
+          },
+        ]}
+      />
+    </div>
+  );
+}
+
+function CustomerPrices({ customerId }: { customerId: string }) {
+  const qc = useQueryClient();
+  const { run } = useAction();
+  const [product, setProduct] = useState<ProductRef | null>(null);
+  const [price, setPrice] = useState('');
+  const [disc, setDisc] = useState('0');
+  const { data } = useQuery({ queryKey: ['cprices', customerId], queryFn: () => get(`/customers/${customerId}/prices`) });
+  const refresh = () => qc.invalidateQueries({ queryKey: ['cprices', customerId] });
+  return (
+    <div className="card flush">
+      <div className="row" style={{ padding: 12 }}>
+        <div className="grow">
+          <ProductPicker
+            value={product}
+            onChange={(p) => {
+              setProduct(p);
+              if (p) setPrice(String(Number(p.price)));
+            }}
+            placeholder="Artigo"
+          />
+        </div>
+        <input style={{ width: 120 }} placeholder="Preço" value={price} onChange={(e) => setPrice(e.target.value.replace(',', '.'))} />
+        <input style={{ width: 90 }} placeholder="Desc. %" value={disc} onChange={(e) => setDisc(e.target.value.replace(',', '.'))} />
+        <button
+          className="btn primary"
+          disabled={!product || !price}
+          onClick={() =>
+            run(async () => {
+              await post(`/customers/${customerId}/prices`, { productId: product!.id, price, discountPct: disc || '0' });
+              setProduct(null);
+              refresh();
+            }, 'Preço guardado')
+          }
+        >
+          Fixar preço
+        </button>
+      </div>
+      <DataTable
+        rows={data}
+        empty="Sem preços especiais: aplica-se o preço do artigo com o desconto habitual do cliente."
+        columns={[
+          { h: 'Código', r: (p: any) => p.code },
+          { h: 'Artigo', r: (p: any) => p.description },
+          { h: 'Preço base', num: true, r: (p: any) => eur(p.basePrice) },
+          { h: 'Preço especial', num: true, r: (p: any) => <strong>{eur(p.price)}</strong> },
+          { h: 'Desc.', num: true, r: (p: any) => `${n2(p.discountPct)}%` },
+          {
+            h: '',
+            r: (p: any) => (
+              <button className="btn icon danger" aria-label="Remover" onClick={() => run(async () => { await del(`/customers/${customerId}/prices/${p.id}`); refresh(); })}>
+                ✕
+              </button>
+            ),
+          },
+        ]}
+      />
+    </div>
+  );
+}

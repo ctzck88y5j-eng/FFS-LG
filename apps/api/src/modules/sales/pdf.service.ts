@@ -1,0 +1,255 @@
+import { Injectable } from '@nestjs/common';
+import Decimal from 'decimal.js';
+import PDFDocument from 'pdfkit';
+import QRCode from 'qrcode';
+import { config } from '../../config';
+import type { companies } from '../../database/schema';
+import { DOCUMENT_TYPES, type DocumentType, PAYMENT_METHODS } from './fiscal/document-types';
+import { hashExcerpt } from './fiscal/signature';
+import type { DocumentsService } from './documents.service';
+import type { ReceiptsService } from './receipts.service';
+
+type Company = typeof companies.$inferSelect;
+type Doc = Awaited<ReturnType<DocumentsService['get']>>;
+type Receipt = Awaited<ReturnType<ReceiptsService['get']>>;
+
+const BLUE = '#0176d3';
+const NAVY = '#032d60';
+const GREY = '#5c6670';
+const LIGHT = '#eef4fb';
+
+const eur = (v: Decimal.Value) =>
+  new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(new Decimal(v).toNumber()) + ' €';
+const num = (v: Decimal.Value, d = 2) => new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: d }).format(new Decimal(v).toNumber());
+const price = (v: Decimal.Value) =>
+  new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(new Decimal(v).toNumber());
+const dmy = (iso?: string | null) => (iso ? `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}` : '');
+
+export function certificationText(hash: string) {
+  const excerpt = hashExcerpt(hash);
+  const cert = config.software.certificateNumber;
+  return cert && cert !== '0'
+    ? `${excerpt}-Processado por programa certificado n.º ${cert}/AT`
+    : `${excerpt}-Processado por programa não certificado (${config.software.name})`;
+}
+
+@Injectable()
+export class PdfService {
+  private toBuffer(build: (doc: PDFKit.PDFDocument) => Promise<void> | void): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      const doc = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Producer: config.software.name, Creator: config.software.name } });
+      const chunks: Buffer[] = [];
+      doc.on('data', (c) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+      Promise.resolve(build(doc))
+        .then(() => doc.end())
+        .catch(reject);
+    });
+  }
+
+  private header(doc: PDFKit.PDFDocument, c: Company, title: string, fullNumber: string, copy: string, atcud: string, status: string) {
+    doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(16).text(c.name, 40, 40, { width: 300 });
+    doc.font('Helvetica').fontSize(8.5).fillColor(GREY);
+    const lines = [c.address, [c.postalCode, c.city].filter(Boolean).join(' '), `NIF ${c.taxId}`, [c.phone, c.email].filter(Boolean).join(' · '), c.website].filter(Boolean);
+    doc.text(lines.join('\n'), 40, doc.y + 4, { width: 300 });
+
+    doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(15).text(title, 330, 40, { width: 225, align: 'right' });
+    doc.fillColor(NAVY).fontSize(11).text(fullNumber, 330, doc.y + 2, { width: 225, align: 'right' });
+    doc.font('Helvetica').fontSize(8.5).fillColor(GREY).text(`ATCUD: ${atcud}`, 330, doc.y + 2, { width: 225, align: 'right' });
+    doc.text(copy, 330, doc.y + 2, { width: 225, align: 'right' });
+    if (status === 'A') {
+      doc.save().rotate(-30, { origin: [300, 420] }).fillColor('#e3066a').opacity(0.18).font('Helvetica-Bold').fontSize(90).text('ANULADO', 60, 380).restore();
+      doc.opacity(1);
+    }
+  }
+
+  private customerBox(doc: PDFKit.PDFDocument, y: number, d: { customerName: string; customerTaxId: string; customerAddress?: string; customerPostalCode?: string; customerCity?: string; customerCountry?: string }) {
+    doc.roundedRect(330, y, 225, 78, 4).fillAndStroke(LIGHT, LIGHT);
+    doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text('CLIENTE', 340, y + 8);
+    doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(10).text(d.customerName, 340, y + 19, { width: 205 });
+    doc.font('Helvetica').fontSize(8.5).fillColor('#222');
+    const addr = [d.customerAddress, [d.customerPostalCode, d.customerCity].filter(Boolean).join(' '), `NIF ${d.customerTaxId === '999999990' ? 'Consumidor final' : d.customerTaxId}`]
+      .filter(Boolean)
+      .join('\n');
+    doc.text(addr, 340, doc.y + 2, { width: 205 });
+  }
+
+  private meta(doc: PDFKit.PDFDocument, y: number, items: Array<[string, string]>) {
+    let x = 40;
+    const w = 280 / Math.max(items.length, 1);
+    for (const [k, v] of items) {
+      doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text(k.toUpperCase(), x, y, { width: w - 6 });
+      doc.fillColor('#222').font('Helvetica-Bold').fontSize(9).text(v || '—', x, y + 11, { width: w - 6 });
+      x += w;
+    }
+  }
+
+  private footer(doc: PDFKit.PDFDocument, hashText: string) {
+    const range = doc.bufferedPageRange();
+    for (let i = range.start; i < range.start + range.count; i++) {
+      doc.switchToPage(i);
+      const bottom = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0; // escrever no rodapé sem criar página nova
+      doc.font('Helvetica').fontSize(7.5).fillColor(GREY);
+      doc.text(hashText, 40, 800, { width: 380, lineBreak: false });
+      doc.text(`Página ${i + 1} de ${range.count}`, 455, 800, { width: 100, align: 'right', lineBreak: false });
+      doc.page.margins.bottom = bottom;
+    }
+  }
+
+  async document(company: Company, d: Doc, copy = 'Original') {
+    const info = DOCUMENT_TYPES[d.documentType as DocumentType];
+    const qr = await QRCode.toBuffer(d.qrCode, { errorCorrectionLevel: 'M', margin: 0, width: 260 });
+
+    return this.toBuffer((doc) => {
+      this.header(doc, company, info?.name ?? d.documentType, d.fullNumber, copy, d.atcud, d.status);
+      this.customerBox(doc, 130, d);
+      const meta: Array<[string, string]> = [['Data', dmy(d.date)]];
+      if (d.dueDate) meta.push(['Vencimento', dmy(d.dueDate)]);
+      if (d.paymentMethod) meta.push(['Pagamento', PAYMENT_METHODS[d.paymentMethod] ?? d.paymentMethod]);
+      if (d.origin) meta.push(['Referência', d.origin.fullNumber]);
+      this.meta(doc, 140, meta);
+      if (d.reason) doc.fillColor(GREY).font('Helvetica').fontSize(8.5).text(`Motivo: ${d.reason}`, 40, 175, { width: 280 });
+
+      // Tabela de linhas
+      const cols = [
+        { k: 'Código', x: 40, w: 62, a: 'left' as const },
+        { k: 'Descrição', x: 104, w: 196, a: 'left' as const },
+        { k: 'Qtd.', x: 300, w: 45, a: 'right' as const },
+        { k: 'Preço', x: 347, w: 60, a: 'right' as const },
+        { k: 'Desc.', x: 409, w: 36, a: 'right' as const },
+        { k: 'IVA', x: 447, w: 36, a: 'right' as const },
+        { k: 'Total', x: 485, w: 70, a: 'right' as const },
+      ];
+      const drawHead = (y: number) => {
+        doc.rect(40, y, 515, 18).fill(NAVY);
+        doc.fillColor('#fff').font('Helvetica-Bold').fontSize(8);
+        cols.forEach((c) => doc.text(c.k, c.x + 2, y + 5, { width: c.w - 4, align: c.a }));
+        return y + 22;
+      };
+      let y = drawHead(220);
+      doc.font('Helvetica').fontSize(8.5);
+      d.lines.forEach((l, i) => {
+        const h = Math.max(doc.heightOfString(l.description, { width: cols[1].w - 4 }), 10) + 6;
+        if (y + h > 640) {
+          doc.addPage();
+          y = drawHead(40);
+          doc.font('Helvetica').fontSize(8.5);
+        }
+        if (i % 2 === 1) doc.rect(40, y - 3, 515, h).fill('#f7f9fb');
+        doc.fillColor('#222');
+        const vals = [
+          l.productCode,
+          l.description,
+          `${num(l.quantity, 3)} ${l.unit}`,
+          price(l.unitPrice),
+          new Decimal(l.discountPct).isZero() ? '' : `${num(l.discountPct)}%`,
+          l.exemptionCode ? l.exemptionCode : `${num(l.taxPercentage)}%`,
+          eur(l.netAmount),
+        ];
+        cols.forEach((c, j) => doc.text(vals[j], c.x + 2, y, { width: c.w - 4, align: c.a }));
+        y += h;
+      });
+
+      // Resumo de IVA e totais
+      if (y > 600) {
+        doc.addPage();
+        y = 40;
+      }
+      y += 10;
+      doc.moveTo(40, y).lineTo(555, y).strokeColor('#d8dde6').stroke();
+      y += 10;
+      const taxGroups = new Map<string, { pct: string; base: Decimal; tax: Decimal; ex: string | null }>();
+      for (const l of d.lines) {
+        const k = `${l.taxCode}|${l.taxRegion}|${l.taxPercentage}|${l.exemptionCode ?? ''}`;
+        const g = taxGroups.get(k) ?? { pct: l.taxPercentage, base: new Decimal(0), tax: new Decimal(0), ex: l.exemptionCode ? `${l.exemptionCode} — ${l.exemptionReason}` : null };
+        g.base = g.base.plus(l.netAmount);
+        taxGroups.set(k, g);
+      }
+      doc.fillColor(GREY).font('Helvetica-Bold').fontSize(7.5);
+      doc.text('TAXA', 40, y).text('INCIDÊNCIA', 90, y, { width: 80, align: 'right' }).text('IVA', 175, y, { width: 70, align: 'right' });
+      y += 12;
+      doc.font('Helvetica').fontSize(8.5).fillColor('#222');
+      const exemptions: string[] = [];
+      for (const g of taxGroups.values()) {
+        const tax = g.base.mul(g.pct).div(100).toDecimalPlaces(2);
+        doc.text(`${num(g.pct)}%`, 40, y).text(eur(g.base), 90, y, { width: 80, align: 'right' }).text(eur(tax), 175, y, { width: 70, align: 'right' });
+        if (g.ex) exemptions.push(g.ex);
+        y += 12;
+      }
+      if (exemptions.length) {
+        doc.fontSize(7.5).fillColor(GREY).text(`Isenção: ${[...new Set(exemptions)].join('; ')}`, 40, y + 4, { width: 270 });
+      }
+
+      const ty = y - 12 * taxGroups.size - 12;
+      const totals: Array<[string, string, boolean]> = [
+        ['Total ilíquido', eur(new Decimal(d.netTotal).plus(d.discountTotal)), false],
+        ['Descontos', eur(d.discountTotal), false],
+        ['Total sem IVA', eur(d.netTotal), false],
+        ['IVA', eur(d.taxTotal), false],
+        ['Total', eur(d.grossTotal), true],
+      ];
+      let yy = ty;
+      for (const [k, v, strong] of totals) {
+        if (strong) {
+          doc.rect(355, yy - 4, 200, 22).fill(BLUE);
+          doc.fillColor('#fff').font('Helvetica-Bold').fontSize(11);
+          doc.text(k, 362, yy + 1).text(v, 420, yy + 1, { width: 128, align: 'right' });
+          yy += 24;
+        } else {
+          doc.fillColor('#222').font('Helvetica').fontSize(9);
+          doc.text(k, 362, yy).text(v, 420, yy, { width: 128, align: 'right' });
+          yy += 14;
+        }
+      }
+
+      // QR code e notas
+      const qy = Math.max(yy, y) + 20 > 690 ? (doc.addPage(), 40) : Math.max(yy, y) + 20;
+      doc.image(qr, 40, qy, { width: 90 });
+      doc.fillColor(GREY).font('Helvetica').fontSize(8);
+      let ny = qy;
+      if (d.notes) {
+        doc.text(d.notes, 145, ny, { width: 410 });
+        ny = doc.y + 6;
+      }
+      if (company.iban && DOCUMENT_TYPES[d.documentType as DocumentType]?.receivable) {
+        doc.text(`IBAN: ${company.iban}`, 145, ny, { width: 410 });
+        ny = doc.y + 4;
+      }
+      if (d.status === 'A') doc.fillColor('#e3066a').text(`Documento anulado: ${d.cancelReason ?? ''}`, 145, ny, { width: 410 });
+      if (info?.category === 'working') doc.fillColor(GREY).text('Este documento não serve de fatura.', 145, doc.y + 4, { width: 410 });
+      const legal = [company.shareCapital && `Capital social: ${company.shareCapital}`, company.commercialRegistry].filter(Boolean).join(' · ');
+      if (legal) doc.fillColor(GREY).text(legal, 145, doc.y + 4, { width: 410 });
+
+      this.footer(doc, certificationText(d.hash));
+    });
+  }
+
+  async receipt(company: Company, r: Receipt, copy = 'Original') {
+    return this.toBuffer((doc) => {
+      this.header(doc, company, 'Recibo', r.fullNumber, copy, r.atcud, r.status);
+      this.customerBox(doc, 130, r);
+      this.meta(doc, 140, [
+        ['Data', dmy(r.date)],
+        ['Pagamento', PAYMENT_METHODS[r.paymentMethod] ?? r.paymentMethod],
+      ]);
+      let y = 225;
+      doc.rect(40, y, 515, 18).fill(NAVY);
+      doc.fillColor('#fff').font('Helvetica-Bold').fontSize(8);
+      doc.text('Documento', 44, y + 5).text('Data', 200, y + 5).text('Valor do documento', 300, y + 5, { width: 120, align: 'right' }).text('Valor liquidado', 430, y + 5, { width: 120, align: 'right' });
+      y += 24;
+      doc.font('Helvetica').fontSize(9).fillColor('#222');
+      for (const l of r.lines) {
+        doc.text(l.fullNumber, 44, y).text(dmy(l.date), 200, y).text(eur(l.grossTotal), 300, y, { width: 120, align: 'right' }).text(eur(l.amount), 430, y, { width: 120, align: 'right' });
+        y += 15;
+      }
+      y += 10;
+      doc.rect(355, y, 200, 22).fill(BLUE);
+      doc.fillColor('#fff').font('Helvetica-Bold').fontSize(11).text('Total recebido', 362, y + 5).text(eur(r.amount), 420, y + 5, { width: 128, align: 'right' });
+      if (r.status === 'A') doc.fillColor('#e3066a').font('Helvetica').fontSize(9).text(`Recibo anulado: ${r.cancelReason ?? ''}`, 40, y + 40);
+      if (r.notes) doc.fillColor(GREY).font('Helvetica').fontSize(8.5).text(r.notes, 40, y + 55, { width: 515 });
+      this.footer(doc, `Processado por ${config.software.name}`);
+    });
+  }
+}

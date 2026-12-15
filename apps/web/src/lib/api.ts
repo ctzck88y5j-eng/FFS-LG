@@ -1,0 +1,84 @@
+/** Cliente HTTP da API (token e empresa ativa guardados no navegador). */
+const BASE = '/api';
+
+export const session = {
+  get token() {
+    return localStorage.getItem('erp.token');
+  },
+  set token(v: string | null) {
+    if (v) localStorage.setItem('erp.token', v);
+    else localStorage.removeItem('erp.token');
+  },
+  get companyId() {
+    return localStorage.getItem('erp.company');
+  },
+  set companyId(v: string | null) {
+    if (v) localStorage.setItem('erp.company', v);
+    else localStorage.removeItem('erp.company');
+  },
+};
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+
+function headers(json = true): Record<string, string> {
+  const h: Record<string, string> = {};
+  if (json) h['Content-Type'] = 'application/json';
+  if (session.token) h.Authorization = `Bearer ${session.token}`;
+  if (session.companyId) h['X-Company-Id'] = session.companyId;
+  return h;
+}
+
+export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch(BASE + path, { method: opts.method ?? 'GET', headers: headers(), body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    if (res.status === 401) {
+      session.token = null;
+      window.dispatchEvent(new Event('erp:logout'));
+    }
+    const msg = Array.isArray(data?.message) ? data.message.join('; ') : (data?.message ?? res.statusText);
+    throw new ApiError(msg, res.status);
+  }
+  return data as T;
+}
+
+export const get = <T = any>(path: string) => api<T>(path);
+export const post = <T = any>(path: string, body?: unknown) => api<T>(path, { method: 'POST', body: body ?? {} });
+export const put = <T = any>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body });
+export const del = <T = any>(path: string) => api<T>(path, { method: 'DELETE' });
+
+/** Abre (PDF) ou descarrega (SAF-T) um ficheiro autenticado. */
+export async function openFile(path: string, download?: string) {
+  const res = await fetch(BASE + path, { headers: headers(false) });
+  if (!res.ok) {
+    const t = await res.text();
+    let msg = res.statusText;
+    try {
+      msg = JSON.parse(t).message;
+    } catch {
+      /* texto simples */
+    }
+    throw new ApiError(msg, res.status);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  if (download) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = download;
+    a.click();
+  } else window.open(url, '_blank');
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export const qs = (o: Record<string, string | number | boolean | undefined | null>) => {
+  const p = Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '');
+  return p.length ? '?' + p.map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+};

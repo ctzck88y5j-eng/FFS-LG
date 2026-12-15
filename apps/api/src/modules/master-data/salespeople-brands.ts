@@ -1,0 +1,85 @@
+import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import { IsBoolean, IsEmail, IsNumberString, IsOptional, IsString, Length, ValidateIf } from 'class-validator';
+import { and, eq } from 'drizzle-orm';
+import { Company, type CompanyContext, Roles } from '../../common/auth.decorators';
+import { notFound } from '../../common/errors';
+import { type Database, InjectDb } from '../../database/database.module';
+import { brands, salespeople } from '../../database/schema';
+
+class SalespersonDto {
+  @IsString() @Length(1, 20) code: string;
+  @IsString() @Length(1, 200) name: string;
+  @IsOptional() @ValidateIf((o) => o.email) @IsEmail() email?: string;
+  @IsOptional() @IsString() phone?: string;
+  @IsOptional() @IsNumberString() commissionPct?: string;
+  @IsOptional() @IsBoolean() active?: boolean;
+}
+
+class BrandDto {
+  @IsString() @Length(1, 20) code: string;
+  @IsString() @Length(1, 200) name: string;
+  @IsOptional() @IsString() productCodePrefix?: string;
+  @IsOptional() @IsBoolean() active?: boolean;
+}
+
+@Injectable()
+export class SalespeopleService {
+  constructor(@InjectDb() private readonly db: Database) {}
+  list(companyId: string) {
+    return this.db.select().from(salespeople).where(eq(salespeople.companyId, companyId)).orderBy(salespeople.name);
+  }
+  async create(companyId: string, dto: SalespersonDto) {
+    const [r] = await this.db.insert(salespeople).values({ ...dto, companyId }).returning();
+    return r;
+  }
+  async update(companyId: string, id: string, dto: SalespersonDto) {
+    const [r] = await this.db.update(salespeople).set(dto).where(and(eq(salespeople.companyId, companyId), eq(salespeople.id, id))).returning();
+    if (!r) throw notFound('Vendedor');
+    return r;
+  }
+}
+
+@Injectable()
+export class BrandsService {
+  constructor(@InjectDb() private readonly db: Database) {}
+  list(companyId: string) {
+    return this.db.select().from(brands).where(eq(brands.companyId, companyId)).orderBy(brands.name);
+  }
+  async create(companyId: string, dto: BrandDto) {
+    const [r] = await this.db.insert(brands).values({ ...dto, companyId }).returning();
+    return r;
+  }
+  async update(companyId: string, id: string, dto: BrandDto) {
+    const [r] = await this.db.update(brands).set(dto).where(and(eq(brands.companyId, companyId), eq(brands.id, id))).returning();
+    if (!r) throw notFound('Marca');
+    return r;
+  }
+}
+
+@Controller('salespeople')
+export class SalespeopleController {
+  constructor(private readonly svc: SalespeopleService) {}
+  @Get() list(@Company() c: CompanyContext) {
+    return this.svc.list(c.companyId);
+  }
+  @Roles('MANAGER') @Post() create(@Company() c: CompanyContext, @Body() dto: SalespersonDto) {
+    return this.svc.create(c.companyId, dto);
+  }
+  @Roles('MANAGER') @Put(':id') update(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SalespersonDto) {
+    return this.svc.update(c.companyId, id, dto);
+  }
+}
+
+@Controller('brands')
+export class BrandsController {
+  constructor(private readonly svc: BrandsService) {}
+  @Get() list(@Company() c: CompanyContext) {
+    return this.svc.list(c.companyId);
+  }
+  @Roles('MANAGER') @Post() create(@Company() c: CompanyContext, @Body() dto: BrandDto) {
+    return this.svc.create(c.companyId, dto);
+  }
+  @Roles('MANAGER') @Put(':id') update(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: BrandDto) {
+    return this.svc.update(c.companyId, id, dto);
+  }
+}

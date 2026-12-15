@@ -1,0 +1,399 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { get, post, put, qs } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { dmy, eur, n2, qty, today } from '../lib/format';
+import { Badge, DataTable, Field, Modal, PageHead, ProductPicker, type ProductRef, Tabs, useAction, useForm } from '../components/ui';
+
+const PRODUCT_TYPES: Record<string, string> = { P: 'Produto', S: 'Serviço', O: 'Outro', E: 'Imposto especial', I: 'Imposto/taxa' };
+const MOVE_TYPES: Record<string, string> = { IN: 'Entrada', OUT: 'Saída', ADJUST: 'Inventário', TRANSFER: 'Transferência', SALE: 'Venda', RETURN: 'Devolução', CANCEL: 'Estorno' };
+
+function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void }) {
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const { data: rates = [] } = useQuery({ queryKey: ['taxes'], queryFn: () => get('/taxes') });
+  const { data: exemptions = [] } = useQuery({ queryKey: ['exemptions'], queryFn: () => get('/taxes/exemptions') });
+  const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: () => get('/brands') });
+  const f = useForm({
+    code: '',
+    description: '',
+    type: 'P',
+    unit: 'UN',
+    barcode: '',
+    family: '',
+    brandId: '',
+    price: '0',
+    taxRateId: '',
+    exemptionCode: '',
+    trackStock: true,
+    minStock: '0',
+    averageCost: '0',
+    active: true,
+    ...(initial ?? {}),
+  });
+  const rate = rates.find((r: any) => r.id === f.values.taxRateId);
+  const exempt = rate && (rate.code === 'ISE' || rate.code === 'OUT');
+  return (
+    <Modal
+      title={initial?.id ? `Artigo ${initial.code}` : 'Novo artigo'}
+      onClose={onClose}
+      footer={
+        <button
+          className="btn primary"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              const v = f.values;
+              const body = {
+                code: v.code,
+                description: v.description,
+                type: v.type,
+                unit: v.unit,
+                barcode: v.barcode,
+                family: v.family,
+                brandId: v.brandId || null,
+                price: String(v.price).replace(',', '.'),
+                taxRateId: v.taxRateId,
+                exemptionCode: exempt ? v.exemptionCode || null : null,
+                trackStock: v.type === 'P' && v.trackStock,
+                minStock: String(v.minStock).replace(',', '.'),
+                averageCost: String(v.averageCost).replace(',', '.'),
+                active: v.active,
+              };
+              if (initial?.id) await put(`/products/${initial.id}`, body);
+              else await post('/products', body);
+              qc.invalidateQueries({ queryKey: ['/products'] });
+              qc.invalidateQueries({ queryKey: ['products'] });
+              onClose();
+            }, 'Artigo guardado')
+          }
+        >
+          Guardar
+        </button>
+      }
+    >
+      <div className="form-grid">
+        <Field label="Código">
+          <input autoFocus {...f.bind('code')} />
+        </Field>
+        <Field label="Descrição" className="span-2">
+          <input {...f.bind('description')} />
+        </Field>
+        <Field label="Tipo">
+          <select {...f.bind('type')}>
+            {Object.entries(PRODUCT_TYPES).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Unidade">
+          <input {...f.bind('unit')} />
+        </Field>
+        <Field label="Preço de venda s/ IVA">
+          <input inputMode="decimal" {...f.bind('price')} />
+        </Field>
+        <Field label="Taxa de IVA">
+          <select {...f.bind('taxRateId')}>
+            <option value="">—</option>
+            {rates
+              .filter((r: any) => r.active)
+              .map((r: any) => (
+                <option key={r.id} value={r.id}>
+                  {r.description} ({n2(r.percentage)}% · {r.region})
+                </option>
+              ))}
+          </select>
+        </Field>
+        {exempt && (
+          <Field label="Motivo de isenção" className="span-2">
+            <select {...f.bind('exemptionCode')}>
+              <option value="">—</option>
+              {exemptions.map((x: any) => (
+                <option key={x.code} value={x.code}>
+                  {x.code} · {x.description} ({x.legalReference})
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        <Field label="Marca / parceiro">
+          <select {...f.bind('brandId')}>
+            <option value="">—</option>
+            {brands.map((b: any) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Família">
+          <input {...f.bind('family')} />
+        </Field>
+        <Field label="Código de barras">
+          <input {...f.bind('barcode')} />
+        </Field>
+        <Field label="Stock mínimo">
+          <input inputMode="decimal" {...f.bind('minStock')} />
+        </Field>
+        <Field label="Custo médio">
+          <input inputMode="decimal" {...f.bind('averageCost')} />
+        </Field>
+      </div>
+      <div className="row mt">
+        <label className="field check">
+          <input type="checkbox" {...f.check('trackStock')} disabled={f.values.type !== 'P'} /> Controla stock
+        </label>
+        <label className="field check">
+          <input type="checkbox" {...f.check('active')} /> Ativo
+        </label>
+      </div>
+    </Modal>
+  );
+}
+
+export function Products() {
+  const { can } = useAuth();
+  const [q, setQ] = useState('');
+  const [edit, setEdit] = useState<any>(null);
+  const { data } = useQuery({ queryKey: ['products', q], queryFn: () => get('/products' + qs({ q, all: 1 })) });
+  return (
+    <>
+      <PageHead title="Artigos" sub="Produtos e serviços, preços, IVA e stock">
+        {can('MANAGER') && (
+          <button className="btn primary" onClick={() => setEdit({})}>
+            + Novo artigo
+          </button>
+        )}
+      </PageHead>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <input style={{ maxWidth: 400 }} placeholder="Pesquisar por código, descrição ou código de barras" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      <div className="card flush">
+        <DataTable
+          rows={data}
+          onRow={can('MANAGER') ? (p: any) => setEdit({ ...p, price: String(Number(p.price)), minStock: String(Number(p.minStock)), averageCost: String(Number(p.averageCost)), brandId: p.brandId ?? '', exemptionCode: p.exemptionCode ?? '' }) : undefined}
+          rowClass={(p: any) => (p.active ? '' : 'cancelled')}
+          columns={[
+            { h: 'Código', r: (p: any) => <strong>{p.code}</strong> },
+            { h: 'Descrição', r: (p: any) => p.description },
+            { h: 'Tipo', r: (p: any) => PRODUCT_TYPES[p.type] },
+            { h: 'Marca', r: (p: any) => p.brandName ?? '' },
+            { h: 'Preço', num: true, r: (p: any) => eur(p.price) },
+            { h: 'IVA', num: true, r: (p: any) => `${n2(p.taxPercentage)}%` },
+            { h: 'Custo médio', num: true, r: (p: any) => (p.trackStock ? eur(p.averageCost) : '') },
+            { h: 'Stock', num: true, r: (p: any) => (p.trackStock ? `${qty(p.stock)} ${p.unit}` : '—') },
+          ]}
+        />
+      </div>
+      {edit && <ProductForm initial={edit.id ? edit : undefined} onClose={() => setEdit(null)} />}
+    </>
+  );
+}
+
+type StockTab = 'analise' | 'saldos' | 'movimentos';
+
+export function Stock() {
+  const { can } = useAuth();
+  const [tab, setTab] = useState<StockTab>('analise');
+  const [status, setStatus] = useState('');
+  const [move, setMove] = useState<'move' | 'transfer' | null>(null);
+  const { data: analysis } = useQuery({ queryKey: ['stock-analysis'], queryFn: () => get('/inventory/analysis'), enabled: tab === 'analise' });
+  const { data: levels } = useQuery({ queryKey: ['stock-levels'], queryFn: () => get('/inventory/levels'), enabled: tab === 'saldos' });
+  const { data: moves } = useQuery({ queryKey: ['stock-moves'], queryFn: () => get('/inventory/movements'), enabled: tab === 'movimentos' });
+  const rows = (analysis ?? []).filter((r: any) => !status || r.status === status);
+  const total = rows.reduce((s: number, r: any) => s + Number(r.value), 0);
+  return (
+    <>
+      <PageHead title="Stocks" sub="Saldos por armazém, valorização ao custo médio ponderado e cobertura de vendas">
+        {can('MANAGER') && (
+          <>
+            <button className="btn" onClick={() => setMove('transfer')}>
+              Transferência
+            </button>
+            <button className="btn primary" onClick={() => setMove('move')}>
+              + Movimento
+            </button>
+          </>
+        )}
+      </PageHead>
+      <Tabs<StockTab>
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          ['analise', 'Análise e alertas'],
+          ['saldos', 'Saldos por armazém'],
+          ['movimentos', 'Movimentos'],
+        ]}
+      />
+      {tab === 'analise' && (
+        <>
+          <div className="card row" style={{ marginBottom: 16 }}>
+            {['', 'Rutura', 'Falta próxima', 'Abaixo do mínimo', 'Excesso', 'Parado', 'OK'].map((s) => (
+              <button key={s} className={`btn small ${status === s ? 'primary' : ''}`} onClick={() => setStatus(s)}>
+                {s || 'Todos'} {s && `(${(analysis ?? []).filter((r: any) => r.status === s).length})`}
+              </button>
+            ))}
+            <span className="grow" />
+            <span className="muted">
+              Valor: <strong>{eur(total)}</strong>
+            </span>
+          </div>
+          <div className="card flush">
+            <DataTable
+              rows={analysis ? rows : undefined}
+              columns={[
+                { h: 'Código', r: (r: any) => <strong>{r.code}</strong> },
+                { h: 'Artigo', r: (r: any) => r.description },
+                { h: 'Marca', r: (r: any) => r.brand ?? '' },
+                { h: 'Stock', num: true, r: (r: any) => `${qty(r.stock)} ${r.unit}` },
+                { h: 'Custo médio', num: true, r: (r: any) => eur(r.averageCost) },
+                { h: 'Valor', num: true, r: (r: any) => eur(r.value) },
+                { h: 'Vendido 90 d.', num: true, r: (r: any) => qty(r.sold) },
+                { h: 'Última venda', r: (r: any) => dmy(r.lastSale) },
+                { h: 'Cobertura', num: true, r: (r: any) => (r.coverageDays == null ? '—' : `${r.coverageDays} d.`) },
+                { h: 'Estado', r: (r: any) => <Badge value={r.status} /> },
+              ]}
+            />
+          </div>
+          <p className="muted small">
+            Rutura: sem stock e com vendas · Falta próxima: cobertura até 15 dias · Excesso: mais de 180 dias · Parado: com stock e sem vendas em 90 dias.
+          </p>
+        </>
+      )}
+      {tab === 'saldos' && (
+        <div className="card flush">
+          <DataTable
+            rows={levels}
+            columns={[
+              { h: 'Código', r: (r: any) => r.code },
+              { h: 'Artigo', r: (r: any) => r.description },
+              { h: 'Armazém', r: (r: any) => r.warehouse },
+              { h: 'Quantidade', num: true, r: (r: any) => `${qty(r.quantity)} ${r.unit}` },
+              { h: 'Valor', num: true, r: (r: any) => eur(r.value) },
+            ]}
+          />
+        </div>
+      )}
+      {tab === 'movimentos' && (
+        <div className="card flush">
+          <DataTable
+            rows={moves}
+            columns={[
+              { h: 'Data', r: (m: any) => dmy(m.date) },
+              { h: 'Tipo', r: (m: any) => <Badge color={Number(m.quantity) > 0 ? 'green' : 'orange'} label={MOVE_TYPES[m.type] ?? m.type} /> },
+              { h: 'Artigo', r: (m: any) => `${m.code} · ${m.description}` },
+              { h: 'Armazém', r: (m: any) => m.warehouse },
+              { h: 'Qtd.', num: true, r: (m: any) => qty(m.quantity) },
+              { h: 'Custo', num: true, r: (m: any) => eur(m.unitCost) },
+              { h: 'Referência', r: (m: any) => m.reference },
+              { h: 'Notas', r: (m: any) => m.notes },
+            ]}
+          />
+        </div>
+      )}
+      {move && <MovementForm kind={move} onClose={() => setMove(null)} />}
+    </>
+  );
+}
+
+function MovementForm({ kind, onClose }: { kind: 'move' | 'transfer'; onClose: () => void }) {
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const { data: warehouses = [] } = useQuery({ queryKey: ['warehouses'], queryFn: () => get('/inventory/warehouses') });
+  const [product, setProduct] = useState<ProductRef | null>(null);
+  const def = warehouses.find((w: any) => w.isDefault)?.id ?? warehouses[0]?.id ?? '';
+  const f = useForm({ type: 'IN', warehouseId: '', toWarehouseId: '', quantity: '', unitCost: '', date: today(), reference: '', notes: '' });
+  const wh = f.values.warehouseId || def;
+  return (
+    <Modal
+      title={kind === 'transfer' ? 'Transferência entre armazéns' : 'Movimento de stock'}
+      onClose={onClose}
+      footer={
+        <button
+          className="btn primary"
+          disabled={busy || !product || !f.values.quantity}
+          onClick={() =>
+            run(async () => {
+              const v = f.values;
+              if (kind === 'transfer') await post('/inventory/transfers', { productId: product!.id, fromWarehouseId: wh, toWarehouseId: v.toWarehouseId, quantity: v.quantity.replace(',', '.'), date: v.date, notes: v.notes });
+              else
+                await post('/inventory/movements', {
+                  productId: product!.id,
+                  warehouseId: wh,
+                  type: v.type,
+                  quantity: v.quantity.replace(',', '.'),
+                  unitCost: v.unitCost ? v.unitCost.replace(',', '.') : undefined,
+                  date: v.date,
+                  reference: v.reference,
+                  notes: v.notes,
+                });
+              qc.invalidateQueries();
+              onClose();
+            }, 'Movimento registado')
+          }
+        >
+          Registar
+        </button>
+      }
+    >
+      <div className="form-grid">
+        <Field label="Artigo" className="span-2">
+          <ProductPicker value={product} onChange={setProduct} autoFocus />
+        </Field>
+        {kind === 'move' && (
+          <Field label="Tipo">
+            <select {...f.bind('type')}>
+              <option value="IN">Entrada</option>
+              <option value="OUT">Saída</option>
+              <option value="ADJUST">Inventário (quantidade contada)</option>
+            </select>
+          </Field>
+        )}
+        <Field label={kind === 'transfer' ? 'Do armazém' : 'Armazém'}>
+          <select value={wh} onChange={(e) => f.set('warehouseId', e.target.value)}>
+            {warehouses.map((w: any) => (
+              <option key={w.id} value={w.id}>
+                {w.code} · {w.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {kind === 'transfer' && (
+          <Field label="Para o armazém">
+            <select {...f.bind('toWarehouseId')}>
+              <option value="">—</option>
+              {warehouses
+                .filter((w: any) => w.id !== wh)
+                .map((w: any) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} · {w.name}
+                  </option>
+                ))}
+            </select>
+          </Field>
+        )}
+        <Field label={f.values.type === 'ADJUST' && kind === 'move' ? 'Quantidade contada' : 'Quantidade'}>
+          <input inputMode="decimal" {...f.bind('quantity')} />
+        </Field>
+        {kind === 'move' && f.values.type === 'IN' && (
+          <Field label="Custo unitário (atualiza o custo médio)">
+            <input inputMode="decimal" {...f.bind('unitCost')} />
+          </Field>
+        )}
+        <Field label="Data">
+          <input type="date" {...f.bind('date')} />
+        </Field>
+        {kind === 'move' && (
+          <Field label="Referência (ex.: guia do fornecedor)">
+            <input {...f.bind('reference')} />
+          </Field>
+        )}
+        <Field label="Notas" className="span-2">
+          <input {...f.bind('notes')} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}

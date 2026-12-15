@@ -1,0 +1,69 @@
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { IsBoolean, IsDateString, IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length } from 'class-validator';
+import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
+import { InventoryService } from './inventory.service';
+
+class WarehouseDto {
+  @IsString() @Length(1, 20) code: string;
+  @IsString() @Length(1, 200) name: string;
+  @IsOptional() @IsString() address?: string;
+  @IsOptional() @IsBoolean() isDefault?: boolean;
+  @IsOptional() @IsBoolean() active?: boolean;
+}
+
+class MovementDto {
+  @IsUUID() productId: string;
+  @IsUUID() warehouseId: string;
+  @IsIn(['IN', 'OUT', 'ADJUST']) type: 'IN' | 'OUT' | 'ADJUST';
+  @IsNumberString() quantity: string;
+  @IsOptional() @IsNumberString() unitCost?: string;
+  @IsOptional() @IsDateString() date?: string;
+  @IsOptional() @IsString() reference?: string;
+  @IsOptional() @IsString() notes?: string;
+}
+
+class TransferDto {
+  @IsUUID() productId: string;
+  @IsUUID() fromWarehouseId: string;
+  @IsUUID() toWarehouseId: string;
+  @IsNumberString() quantity: string;
+  @IsOptional() @IsDateString() date?: string;
+  @IsOptional() @IsString() notes?: string;
+}
+
+@Controller('inventory')
+export class InventoryController {
+  constructor(private readonly svc: InventoryService) {}
+
+  @Get('warehouses') warehouses(@Company() c: CompanyContext) {
+    return this.svc.listWarehouses(c.companyId);
+  }
+  @Roles('MANAGER') @Post('warehouses') createWarehouse(@Company() c: CompanyContext, @Body() dto: WarehouseDto) {
+    return this.svc.saveWarehouse(c.companyId, null, dto);
+  }
+  @Roles('MANAGER') @Put('warehouses/:id') updateWarehouse(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: WarehouseDto) {
+    return this.svc.saveWarehouse(c.companyId, id, dto);
+  }
+
+  @Get('levels') levels(@Company() c: CompanyContext, @Query('warehouseId') w?: string) {
+    return this.svc.levels(c.companyId, w || undefined);
+  }
+  @Get('analysis') analysis(@Company() c: CompanyContext) {
+    return this.svc.analysis(c.companyId);
+  }
+  @Get('movements') movements(
+    @Company() c: CompanyContext,
+    @Query('productId') productId?: string,
+    @Query('warehouseId') warehouseId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.svc.movements(c.companyId, { productId: productId || undefined, warehouseId: warehouseId || undefined, from: from || undefined, to: to || undefined });
+  }
+  @Roles('MANAGER') @Post('movements') movement(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: MovementDto) {
+    return this.svc.manualMovement(c.companyId, u.id, dto);
+  }
+  @Roles('MANAGER') @Post('transfers') transfer(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: TransferDto) {
+    return this.svc.transfer(c.companyId, u.id, dto);
+  }
+}

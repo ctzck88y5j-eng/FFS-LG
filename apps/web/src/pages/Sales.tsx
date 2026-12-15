@@ -1,0 +1,831 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { get, openFile, post, qs } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { DOC_NAMES, dmy, eur, n2, PAYMENT, qty, STATUS, today } from '../lib/format';
+import {
+  Badge,
+  CustomerPicker,
+  type CustomerRef,
+  DataTable,
+  Field,
+  Loading,
+  Modal,
+  PageHead,
+  ProductPicker,
+  type ProductRef,
+  useAction,
+} from '../components/ui';
+
+const TYPES = ['FT', 'FR', 'FS', 'NC', 'ND', 'OR', 'NE'];
+
+// ───────────────────────── Lista de documentos ─────────────────────────
+export function DocumentList() {
+  const nav = useNavigate();
+  const [f, setF] = useState({ type: '', q: '', from: '', to: '', status: '', open: '' });
+  const { data } = useQuery({ queryKey: ['documents', f], queryFn: () => get('/documents' + qs(f)) });
+  const totals = useMemo(() => {
+    const ok = (data ?? []).filter((d: any) => d.status !== 'A');
+    const sign = (d: any) => (d.documentType === 'NC' ? -1 : ['OR', 'NE'].includes(d.documentType) ? 0 : 1);
+    return {
+      net: ok.reduce((s: number, d: any) => s + sign(d) * Number(d.netTotal), 0),
+      gross: ok.reduce((s: number, d: any) => s + sign(d) * Number(d.grossTotal), 0),
+      open: ok.reduce((s: number, d: any) => s + Number(d.openAmount), 0),
+    };
+  }, [data]);
+  return (
+    <>
+      <PageHead title="Documentos de venda" sub="Faturas, notas de crédito/débito, orçamentos e encomendas">
+        <Link className="btn primary" to="/vendas/novo">
+          + Novo documento
+        </Link>
+      </PageHead>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="form-grid">
+          <Field label="Pesquisar">
+            <input placeholder="Número, cliente ou NIF" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
+          </Field>
+          <Field label="Tipo">
+            <select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
+              <option value="">Todos</option>
+              <option value="FT,FS,FR,ND,NC">Só faturação</option>
+              {TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t} · {DOC_NAMES[t]}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="De">
+            <input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />
+          </Field>
+          <Field label="Até">
+            <input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} />
+          </Field>
+          <Field label="Estado">
+            <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>
+              <option value="">Todos</option>
+              <option value="N">Normal</option>
+              <option value="A">Anulado</option>
+              <option value="F">Faturado</option>
+            </select>
+          </Field>
+          <Field label="Pagamento">
+            <select value={f.open} onChange={(e) => setF({ ...f, open: e.target.value })}>
+              <option value="">Todos</option>
+              <option value="1">Só em aberto</option>
+            </select>
+          </Field>
+        </div>
+      </div>
+      <div className="card flush">
+        <DataTable
+          rows={data}
+          onRow={(d: any) => nav(`/vendas/documentos/${d.id}`)}
+          rowClass={(d: any) => (d.status === 'A' ? 'cancelled' : '')}
+          columns={[
+            { h: 'Número', r: (d: any) => <strong>{d.fullNumber}</strong> },
+            { h: 'Data', r: (d: any) => dmy(d.date) },
+            { h: 'Cliente', r: (d: any) => d.customerName },
+            { h: 'NIF', r: (d: any) => d.customerTaxId },
+            { h: 'Sem IVA', num: true, r: (d: any) => eur(d.netTotal) },
+            { h: 'Total', num: true, r: (d: any) => eur(d.grossTotal) },
+            { h: 'Em aberto', num: true, r: (d: any) => (Number(d.openAmount) ? eur(d.openAmount) : '') },
+            { h: 'Estado', r: (d: any) => <Badge value={d.status} label={STATUS[d.status]} /> },
+          ]}
+          footer={
+            data?.length ? (
+              <tr className="total">
+                <td colSpan={4}>{data.length} documentos (anulados e orçamentos/encomendas excluídos dos totais; notas de crédito a subtrair)</td>
+                <td className="num">{eur(totals.net)}</td>
+                <td className="num">{eur(totals.gross)}</td>
+                <td className="num">{eur(totals.open)}</td>
+                <td />
+              </tr>
+            ) : undefined
+          }
+        />
+      </div>
+    </>
+  );
+}
+
+// ───────────────────────── Novo documento ─────────────────────────
+interface Line {
+  key: number;
+  product: ProductRef | null;
+  productId: string;
+  description: string;
+  quantity: string;
+  unitPrice: string;
+  discountPct: string;
+  taxPercentage: string;
+  exemptionCode: string | null;
+  originLineId?: string | null;
+  needsExemption?: boolean;
+}
+
+let lineKey = 1;
+const emptyLine = (): Line => ({ key: lineKey++, product: null, productId: '', description: '', quantity: '1', unitPrice: '0', discountPct: '0', taxPercentage: '0', exemptionCode: null });
+
+export function DocumentForm() {
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const [params] = useSearchParams();
+  const { run, busy } = useAction();
+  const [type, setType] = useState(params.get('type') ?? 'FT');
+  const [customer, setCustomer] = useState<CustomerRef | null>(null);
+  const [date, setDate] = useState(today());
+  const [seriesId, setSeriesId] = useState('');
+  const [salespersonId, setSalespersonId] = useState('');
+  const [warehouseId, setWarehouseId] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('NU');
+  const [reason, setReason] = useState('');
+  const [notes, setNotes] = useState('');
+  const [returnToStock, setReturnToStock] = useState(true);
+  const [origin, setOrigin] = useState<{ id: string; fullNumber: string } | null>(null);
+  const [lines, setLines] = useState<Line[]>([emptyLine()]);
+
+  const { data: series = [] } = useQuery({ queryKey: ['series'], queryFn: () => get('/series') });
+  const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get('/salespeople') });
+  const { data: warehouses = [] } = useQuery({ queryKey: ['warehouses'], queryFn: () => get('/inventory/warehouses') });
+  const { data: exemptions = [] } = useQuery({ queryKey: ['exemptions'], queryFn: () => get('/taxes/exemptions') });
+  const typeSeries = series.filter((s: any) => s.documentType === type && s.active);
+
+  useEffect(() => {
+    const def = typeSeries.find((s: any) => s.isDefault) ?? typeSeries[0];
+    setSeriesId(def?.id ?? '');
+  }, [type, series.length]); // eslint-disable-line
+
+  // Cliente pré-escolhido (ficha do cliente, agenda)
+  useEffect(() => {
+    const cid = params.get('customer');
+    if (cid && !params.get('from')) get(`/customers/${cid}`).then((c) => { setCustomer(c); if (c.salespersonId) setSalespersonId(c.salespersonId); });
+  }, []); // eslint-disable-line
+
+  // Criar a partir de outro documento (converter, creditar, duplicar)
+  useEffect(() => {
+    const from = params.get('from');
+    if (!from) return;
+    (async () => {
+      const tpl = await get(`/documents/${from}/template/${type}`);
+      const src = await get(`/documents/${from}`);
+      const c = await get(`/customers/${tpl.customerId}`);
+      setCustomer(c);
+      setSalespersonId(tpl.salespersonId ?? '');
+      if (tpl.originDocumentId) setOrigin({ id: src.id, fullNumber: src.fullNumber });
+      setLines(
+        tpl.lines.map((l: any) => {
+          const sl = src.lines.find((x: any) => x.productId === l.productId);
+          return { key: lineKey++, product: null, productId: l.productId, description: l.description, quantity: String(Number(l.quantity)), unitPrice: String(Number(l.unitPrice)), discountPct: String(Number(l.discountPct)), taxPercentage: sl?.taxPercentage ?? '0', exemptionCode: l.exemptionCode, originLineId: l.originLineId };
+        }),
+      );
+    })().catch(() => {});
+  }, []); // eslint-disable-line
+
+  const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+
+  const pickProduct = async (key: number, p: ProductRef | null) => {
+    if (!p) return;
+    const price = await get(`/products/${p.id}/price` + qs({ customerId: customer?.id }));
+    setLine(key, {
+      product: p,
+      productId: p.id,
+      description: p.description,
+      unitPrice: String(Number(price.price)),
+      discountPct: price.discountPct != null ? String(Number(price.discountPct)) : String(Number(customer?.defaultDiscountPct ?? 0)),
+      taxPercentage: p.taxPercentage,
+      exemptionCode: p.exemptionCode,
+      needsExemption: Number(p.taxPercentage) === 0,
+    });
+    setLines((ls) => (ls[ls.length - 1].productId ? [...ls, emptyLine()] : ls));
+  };
+
+  const calc = lines
+    .filter((l) => l.productId)
+    .map((l) => {
+      const gross = Math.round(Number(l.quantity) * Number(l.unitPrice) * 100) / 100;
+      const disc = Math.round(((gross * Number(l.discountPct)) / 100) * 100) / 100;
+      return { ...l, net: gross - disc, disc };
+    });
+  const byRate = new Map<string, number>();
+  calc.forEach((l) => byRate.set(l.taxPercentage, (byRate.get(l.taxPercentage) ?? 0) + l.net));
+  const net = calc.reduce((s, l) => s + l.net, 0);
+  const tax = [...byRate.entries()].reduce((s, [p, b]) => s + Math.round(b * Number(p)) / 100, 0);
+  const discount = calc.reduce((s, l) => s + l.disc, 0);
+
+  const needsOrigin = type === 'NC' || type === 'ND';
+  const paid = type === 'FR' || type === 'FS';
+
+  const submit = () =>
+    run(async () => {
+      if (!customer) throw new Error('Escolha o cliente');
+      const doc = await post('/documents', {
+        documentType: type,
+        seriesId: seriesId || undefined,
+        customerId: customer.id,
+        date,
+        salespersonId: salespersonId || undefined,
+        warehouseId: warehouseId || undefined,
+        originDocumentId: origin?.id,
+        reason: reason || undefined,
+        paymentMethod: paid ? paymentMethod : undefined,
+        notes: notes || undefined,
+        returnToStock: type === 'NC' ? returnToStock : undefined,
+        lines: calc.map((l) => ({
+          productId: l.productId,
+          description: l.description,
+          quantity: l.quantity,
+          unitPrice: l.unitPrice,
+          discountPct: l.discountPct,
+          exemptionCode: l.exemptionCode || undefined,
+          originLineId: l.originLineId || undefined,
+        })),
+      });
+      qc.invalidateQueries();
+      nav(`/vendas/documentos/${doc.id}`);
+      return doc;
+    }, 'Documento emitido');
+
+  return (
+    <>
+      <PageHead title={`Novo documento · ${DOC_NAMES[type]}`} sub="Depois de emitido, o documento fica assinado e não pode ser alterado — apenas anulado.">
+        <button className="btn" onClick={() => nav(-1)}>
+          Cancelar
+        </button>
+        <button className="btn primary" disabled={busy || !customer || !calc.length} onClick={submit}>
+          Emitir {type}
+        </button>
+      </PageHead>
+      <div className="card">
+        <div className="form-grid">
+          <Field label="Tipo de documento">
+            <select value={type} onChange={(e) => setType(e.target.value)}>
+              {TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t} · {DOC_NAMES[t]}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Série">
+            <select value={seriesId} onChange={(e) => setSeriesId(e.target.value)}>
+              {typeSeries.map((s: any) => (
+                <option key={s.id} value={s.id}>
+                  {s.code} — próximo n.º {s.nextNumber}
+                  {s.validationCode ? '' : ' (sem código AT)'}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Cliente" className="span-2">
+            <CustomerPicker value={customer} onChange={(c) => { setCustomer(c); if (c?.salespersonId) setSalespersonId(c.salespersonId); }} placeholder="Nome, NIF ou código" autoFocus />
+          </Field>
+          <Field label="Data">
+            <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
+          </Field>
+          <Field label="Vendedor">
+            <select value={salespersonId} onChange={(e) => setSalespersonId(e.target.value)}>
+              <option value="">—</option>
+              {salespeople.map((s: any) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Armazém">
+            <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+              <option value="">Por omissão</option>
+              {warehouses.map((w: any) => (
+                <option key={w.id} value={w.id}>
+                  {w.code} · {w.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {paid && (
+            <Field label="Meio de pagamento">
+              <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+                {Object.entries(PAYMENT).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {(needsOrigin || origin) && (
+            <Field label="Documento de origem">
+              <OriginPicker customerId={customer?.id} type={type} value={origin} onChange={setOrigin} />
+            </Field>
+          )}
+          {needsOrigin && (
+            <Field label="Motivo (obrigatório)" className="span-2">
+              <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ex.: devolução de mercadoria, acerto de preço" />
+            </Field>
+          )}
+          {type === 'NC' && (
+            <label className="field check">
+              <input type="checkbox" checked={returnToStock} onChange={(e) => setReturnToStock(e.target.checked)} /> Devolver as quantidades ao stock
+            </label>
+          )}
+        </div>
+      </div>
+
+      <div className="card mt">
+        <h2>Linhas</h2>
+        <div className="table-wrap">
+          <table className="lines">
+            <thead>
+              <tr>
+                <th style={{ minWidth: 260 }}>Artigo</th>
+                <th>Descrição</th>
+                <th className="num" style={{ width: 90 }}>
+                  Qtd.
+                </th>
+                <th className="num" style={{ width: 110 }}>
+                  Preço s/ IVA
+                </th>
+                <th className="num" style={{ width: 80 }}>
+                  Desc. %
+                </th>
+                <th className="num" style={{ width: 70 }}>
+                  IVA
+                </th>
+                <th className="num" style={{ width: 110 }}>
+                  Total s/ IVA
+                </th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((l) => {
+                const c = calc.find((x) => x.key === l.key);
+                const lowStock = l.product?.trackStock && ['FT', 'FR', 'FS'].includes(type) && Number(l.product.stock) < Number(l.quantity);
+                return (
+                  <tr key={l.key}>
+                    <td>
+                      {l.product || !l.productId ? (
+                        <ProductPicker value={l.product} onChange={(p) => pickProduct(l.key, p)} placeholder="Código ou descrição" />
+                      ) : (
+                        <span className="muted">{l.description}</span>
+                      )}
+                      {lowStock && <div className="small" style={{ color: 'var(--red)' }}>Stock disponível: {qty(l.product!.stock)}</div>}
+                    </td>
+                    <td>
+                      <input value={l.description} onChange={(e) => setLine(l.key, { description: e.target.value })} />
+                      {Number(l.taxPercentage) === 0 && l.productId && (
+                        <select value={l.exemptionCode ?? ''} onChange={(e) => setLine(l.key, { exemptionCode: e.target.value || null })} style={{ marginTop: 4 }}>
+                          <option value="">Motivo de isenção…</option>
+                          {exemptions.map((x: any) => (
+                            <option key={x.code} value={x.code}>
+                              {x.code} · {x.description}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </td>
+                    <td>
+                      <input className="right" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value.replace(',', '.') })} />
+                    </td>
+                    <td>
+                      <input className="right" inputMode="decimal" value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: e.target.value.replace(',', '.') })} />
+                    </td>
+                    <td>
+                      <input className="right" inputMode="decimal" value={l.discountPct} onChange={(e) => setLine(l.key, { discountPct: e.target.value.replace(',', '.') })} />
+                    </td>
+                    <td className="num">{l.productId ? `${n2(l.taxPercentage)}%` : ''}</td>
+                    <td className="num">{c ? eur(c.net) : ''}</td>
+                    <td>
+                      {lines.length > 1 && (
+                        <button className="btn icon danger" aria-label="Remover linha" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>
+                          ✕
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="row mt" style={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+          <div className="grow" style={{ maxWidth: 520 }}>
+            <button className="btn small" onClick={() => setLines((ls) => [...ls, emptyLine()])}>
+              + Linha
+            </button>
+            <Field label="Observações (impressas no documento)">
+              <textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
+            </Field>
+          </div>
+          <div className="totals-box">
+            <div>
+              <span>Descontos</span>
+              <span>{eur(discount)}</span>
+            </div>
+            <div>
+              <span>Total sem IVA</span>
+              <span>{eur(net)}</span>
+            </div>
+            {[...byRate.entries()].map(([p, b]) => (
+              <div key={p} className="muted small">
+                <span>
+                  IVA {n2(p)}% s/ {eur(b)}
+                </span>
+                <span>{eur(Math.round(b * Number(p)) / 100)}</span>
+              </div>
+            ))}
+            <div>
+              <span>IVA</span>
+              <span>{eur(tax)}</span>
+            </div>
+            <div className="grand">
+              <span>Total</span>
+              <span>{eur(net + tax)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function OriginPicker({ customerId, type, value, onChange }: { customerId?: string; type: string; value: { id: string; fullNumber: string } | null; onChange: (v: { id: string; fullNumber: string } | null) => void }) {
+  const types = type === 'NC' || type === 'ND' ? 'FT,FS,FR,ND' : 'OR,NE';
+  const { data = [] } = useQuery({ queryKey: ['origin', customerId, types], queryFn: () => get('/documents' + qs({ customerId, type: types, status: 'N' })), enabled: !!customerId });
+  return (
+    <select value={value?.id ?? ''} onChange={(e) => onChange(data.find((d: any) => d.id === e.target.value) ?? null)} disabled={!customerId}>
+      <option value="">{customerId ? 'Escolha o documento' : 'Escolha primeiro o cliente'}</option>
+      {data.map((d: any) => (
+        <option key={d.id} value={d.id}>
+          {d.fullNumber} · {dmy(d.date)} · {eur(d.grossTotal)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+// ───────────────────────── Ver documento ─────────────────────────
+export function DocumentView() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const { can } = useAuth();
+  const { run, busy } = useAction();
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const { data: d } = useQuery({ queryKey: ['document', id], queryFn: () => get(`/documents/${id}`) });
+  if (!d) return <Loading />;
+  const isInvoice = ['FT', 'FS', 'FR', 'ND'].includes(d.documentType);
+  const pdf = (copy: number) => run(() => openFile(`/documents/${d.id}/pdf?copy=${copy}`));
+
+  return (
+    <>
+      <PageHead
+        title={`${DOC_NAMES[d.documentType]} ${d.fullNumber}`}
+        sub={
+          <span className="row">
+            <Badge value={d.status} label={STATUS[d.status]} /> ATCUD {d.atcud} · emitido em {new Date(d.systemEntryDate).toLocaleString('pt-PT')}
+          </span>
+        }
+      >
+        <button className="btn" onClick={() => pdf(1)}>
+          PDF original
+        </button>
+        <button className="btn" onClick={() => pdf(2)}>
+          Duplicado
+        </button>
+        {d.status === 'N' && isInvoice && (
+          <Link className="btn" to={`/vendas/novo?type=NC&from=${d.id}`}>
+            Nota de crédito
+          </Link>
+        )}
+        {d.status === 'N' && ['OR', 'NE'].includes(d.documentType) && (
+          <>
+            {d.documentType === 'OR' && (
+              <Link className="btn" to={`/vendas/novo?type=NE&from=${d.id}`}>
+                Converter em encomenda
+              </Link>
+            )}
+            <Link className="btn primary" to={`/vendas/novo?type=FT&from=${d.id}`}>
+              Faturar
+            </Link>
+          </>
+        )}
+        {d.documentType === 'FT' && d.status === 'N' && Number(d.openAmount) > 0 && (
+          <Link className="btn primary" to={`/vendas/recibos?customer=${d.customerId}`}>
+            Receber
+          </Link>
+        )}
+        {d.status !== 'A' && can('MANAGER') && (
+          <button className="btn danger" onClick={() => setCancelOpen(true)}>
+            Anular
+          </button>
+        )}
+      </PageHead>
+
+      <div className="grid grid-3">
+        <div className="card">
+          <h3>Cliente</h3>
+          <Link to={`/clientes/${d.customerId}`}>
+            <strong>{d.customerName}</strong>
+          </Link>
+          <div className="muted">NIF {d.customerTaxId}</div>
+          <div className="muted small">
+            {d.customerAddress} {d.customerPostalCode} {d.customerCity}
+          </div>
+        </div>
+        <div className="card">
+          <h3>Datas</h3>
+          <div>Data: {dmy(d.date)}</div>
+          {d.dueDate && <div>Vencimento: {dmy(d.dueDate)}</div>}
+          {d.paymentMethod && <div>Pagamento: {PAYMENT[d.paymentMethod]}</div>}
+          {d.origin && (
+            <div>
+              Origem: <Link to={`/vendas/documentos/${d.origin.id}`}>{d.origin.fullNumber}</Link>
+            </div>
+          )}
+          {d.reason && <div className="muted">Motivo: {d.reason}</div>}
+        </div>
+        <div className="card">
+          <h3>Totais</h3>
+          <div className="totals-box">
+            <div>
+              <span>Sem IVA</span>
+              <span>{eur(d.netTotal)}</span>
+            </div>
+            <div>
+              <span>IVA</span>
+              <span>{eur(d.taxTotal)}</span>
+            </div>
+            <div className="grand">
+              <span>Total</span>
+              <span>{eur(d.grossTotal)}</span>
+            </div>
+            {isInvoice && d.documentType !== 'FR' && d.documentType !== 'FS' && (
+              <div>
+                <span>Em aberto</span>
+                <strong>{eur(d.openAmount)}</strong>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {d.status === 'A' && <div className="alert error mt">Anulado em {new Date(d.cancelledAt).toLocaleString('pt-PT')}: {d.cancelReason}</div>}
+
+      <div className="card flush mt">
+        <DataTable
+          rows={d.lines}
+          columns={[
+            { h: '#', r: (l: any) => l.lineNumber },
+            { h: 'Código', r: (l: any) => l.productCode },
+            { h: 'Descrição', r: (l: any) => <>{l.description}{l.exemptionCode && <div className="muted small">{l.exemptionCode} · {l.exemptionReason}</div>}</> },
+            { h: 'Qtd.', num: true, r: (l: any) => `${qty(l.quantity)} ${l.unit}` },
+            { h: 'Preço', num: true, r: (l: any) => eur(l.unitPrice) },
+            { h: 'Desc.', num: true, r: (l: any) => (Number(l.discountPct) ? `${n2(l.discountPct)}%` : '') },
+            { h: 'IVA', num: true, r: (l: any) => `${n2(l.taxPercentage)}%` },
+            { h: 'Total s/ IVA', num: true, r: (l: any) => eur(l.netAmount) },
+          ]}
+        />
+      </div>
+
+      {(d.related.length > 0 || d.payments.length > 0) && (
+        <div className="card mt">
+          <h3>Documentos relacionados</h3>
+          {d.related.map((r: any) => (
+            <div key={r.id}>
+              <Link to={`/vendas/documentos/${r.id}`}>{r.fullNumber}</Link> · {dmy(r.date)} · {eur(r.grossTotal)} <Badge value={r.status} label={STATUS[r.status]} />
+            </div>
+          ))}
+          {d.payments.map((p: any) => (
+            <div key={p.id}>
+              {p.fullNumber} · {dmy(p.date)} · {eur(p.amount)} <Badge value={p.status} label={STATUS[p.status]} />
+            </div>
+          ))}
+        </div>
+      )}
+      {d.notes && <div className="card mt">{d.notes}</div>}
+      <div className="muted small mt">Hash (assinatura): {d.hash.slice(0, 40)}… · versão da chave {d.hashControl}</div>
+
+      {cancelOpen && (
+        <Modal
+          title={`Anular ${d.fullNumber}`}
+          onClose={() => setCancelOpen(false)}
+          footer={
+            <button
+              className="btn primary"
+              disabled={busy || !cancelReason.trim()}
+              onClick={() =>
+                run(async () => {
+                  await post(`/documents/${d.id}/cancel`, { reason: cancelReason });
+                  qc.invalidateQueries();
+                  setCancelOpen(false);
+                }, 'Documento anulado')
+              }
+            >
+              Confirmar anulação
+            </button>
+          }
+        >
+          <p>O documento fica com estado "Anulado", mantém a numeração e é exportado no SAF-T. Os movimentos de stock são estornados.</p>
+          <Field label="Motivo da anulação">
+            <input autoFocus value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+          </Field>
+        </Modal>
+      )}
+      <button className="btn mt" onClick={() => nav('/vendas/documentos')}>
+        ← Voltar à lista
+      </button>
+    </>
+  );
+}
+
+// ───────────────────────── Recibos ─────────────────────────
+export function Receipts() {
+  const qc = useQueryClient();
+  const [params] = useSearchParams();
+  const { can } = useAuth();
+  const { run, busy } = useAction();
+  const [open, setOpen] = useState(!!params.get('customer'));
+  const { data } = useQuery({ queryKey: ['receipts'], queryFn: () => get('/receipts') });
+  const [view, setView] = useState<any>(null);
+  return (
+    <>
+      <PageHead title="Recibos" sub="Liquidação de faturas e notas de débito, com utilização de créditos de notas de crédito">
+        <button className="btn primary" onClick={() => setOpen(true)}>
+          + Novo recibo
+        </button>
+      </PageHead>
+      <div className="card flush">
+        <DataTable
+          rows={data}
+          onRow={(r: any) => get(`/receipts/${r.id}`).then(setView)}
+          rowClass={(r: any) => (r.status === 'A' ? 'cancelled' : '')}
+          columns={[
+            { h: 'Número', r: (r: any) => <strong>{r.fullNumber}</strong> },
+            { h: 'Data', r: (r: any) => dmy(r.date) },
+            { h: 'Cliente', r: (r: any) => r.customerName },
+            { h: 'Pagamento', r: (r: any) => PAYMENT[r.paymentMethod] },
+            { h: 'Valor', num: true, r: (r: any) => eur(r.amount) },
+            { h: 'Estado', r: (r: any) => <Badge value={r.status} label={STATUS[r.status]} /> },
+          ]}
+        />
+      </div>
+      {open && <ReceiptForm initialCustomer={params.get('customer')} onClose={() => setOpen(false)} />}
+      {view && (
+        <Modal
+          title={`Recibo ${view.fullNumber}`}
+          onClose={() => setView(null)}
+          footer={
+            <>
+              <button className="btn" onClick={() => run(() => openFile(`/receipts/${view.id}/pdf`))}>
+                PDF
+              </button>
+              {view.status === 'N' && can('MANAGER') && (
+                <button
+                  className="btn danger"
+                  disabled={busy}
+                  onClick={() => {
+                    const reason = prompt('Motivo da anulação do recibo');
+                    if (reason)
+                      run(async () => {
+                        await post(`/receipts/${view.id}/cancel`, { reason });
+                        qc.invalidateQueries();
+                        setView(null);
+                      }, 'Recibo anulado');
+                  }}
+                >
+                  Anular
+                </button>
+              )}
+            </>
+          }
+        >
+          <p>
+            {view.customerName} · {dmy(view.date)} · {PAYMENT[view.paymentMethod]} · ATCUD {view.atcud}
+          </p>
+          <DataTable
+            rows={view.lines}
+            columns={[
+              { h: 'Documento', r: (l: any) => l.fullNumber },
+              { h: 'Data', r: (l: any) => dmy(l.date) },
+              { h: 'Total doc.', num: true, r: (l: any) => eur(l.grossTotal) },
+              { h: 'Liquidado', num: true, r: (l: any) => eur(l.amount) },
+            ]}
+          />
+          <p className="right">
+            <strong>Total: {eur(view.amount)}</strong>
+          </p>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const [customer, setCustomer] = useState<CustomerRef | null>(null);
+  const [method, setMethod] = useState('TB');
+  const [date, setDate] = useState(today());
+  const [amounts, setAmounts] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (initialCustomer) get(`/customers/${initialCustomer}`).then(setCustomer);
+  }, [initialCustomer]);
+  const { data: docs } = useQuery({ queryKey: ['open', customer?.id], queryFn: () => get(`/receipts/open/${customer!.id}`), enabled: !!customer });
+  useEffect(() => {
+    if (docs) setAmounts(Object.fromEntries(docs.filter((d: any) => Number(d.openAmount) > 0).map((d: any) => [d.id, String(Number(d.openAmount))])));
+  }, [docs]);
+  const total = Object.entries(amounts).reduce((s, [id, v]) => {
+    const d = docs?.find((x: any) => x.id === id);
+    return s + (d?.documentType === 'NC' ? -Math.abs(Number(v)) : Number(v || 0));
+  }, 0);
+  return (
+    <Modal
+      wide
+      title="Novo recibo"
+      onClose={onClose}
+      footer={
+        <button
+          className="btn primary"
+          disabled={busy || !customer || total <= 0}
+          onClick={() =>
+            run(async () => {
+              await post('/receipts', {
+                customerId: customer!.id,
+                paymentMethod: method,
+                date,
+                lines: Object.entries(amounts)
+                  .filter(([, v]) => Number(v) !== 0)
+                  .map(([documentId, amount]) => ({ documentId, amount: String(Math.abs(Number(amount))) })),
+              });
+              qc.invalidateQueries();
+              onClose();
+            }, 'Recibo emitido')
+          }
+        >
+          Emitir recibo de {eur(total)}
+        </button>
+      }
+    >
+      <div className="form-grid">
+        <Field label="Cliente" className="span-2">
+          <CustomerPicker value={customer} onChange={setCustomer} autoFocus={!initialCustomer} />
+        </Field>
+        <Field label="Data">
+          <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+        <Field label="Meio de pagamento">
+          <select value={method} onChange={(e) => setMethod(e.target.value)}>
+            {Object.entries(PAYMENT).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      {customer && (
+        <div className="mt">
+          <DataTable
+            rows={docs}
+            empty="Este cliente não tem documentos em aberto."
+            columns={[
+              {
+                h: '',
+                r: (d: any) => (
+                  <input
+                    type="checkbox"
+                    checked={d.id in amounts}
+                    onChange={(e) =>
+                      setAmounts((a) => {
+                        const n = { ...a };
+                        if (e.target.checked) n[d.id] = String(Math.abs(Number(d.openAmount)));
+                        else delete n[d.id];
+                        return n;
+                      })
+                    }
+                  />
+                ),
+              },
+              { h: 'Documento', r: (d: any) => d.fullNumber },
+              { h: 'Data', r: (d: any) => dmy(d.date) },
+              { h: 'Vencimento', r: (d: any) => (d.dueDate ? <span style={{ color: d.dueDate < today() ? 'var(--red)' : undefined }}>{dmy(d.dueDate)}</span> : '') },
+              { h: 'Total', num: true, r: (d: any) => eur(d.grossTotal) },
+              { h: 'Em aberto', num: true, r: (d: any) => eur(d.openAmount) },
+              {
+                h: 'A liquidar',
+                num: true,
+                r: (d: any) =>
+                  d.id in amounts ? <input className="right" style={{ width: 110 }} value={amounts[d.id]} onChange={(e) => setAmounts((a) => ({ ...a, [d.id]: e.target.value.replace(',', '.') }))} /> : '',
+              },
+            ]}
+          />
+        </div>
+      )}
+    </Modal>
+  );
+}
