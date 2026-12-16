@@ -16,6 +16,7 @@ import {
 import type { Response } from 'express';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { CompaniesService } from '../../core/companies';
+import { SimulationService } from '../simulation/simulation.service';
 import { DocumentsService } from './documents.service';
 import { DELIVERY_STATUS, DOCUMENT_TYPES, type DocumentType, PAYMENT_METHODS } from './fiscal/document-types';
 import { PdfService } from './pdf.service';
@@ -100,7 +101,17 @@ export class DocumentsController {
     private readonly svc: DocumentsService,
     private readonly pdf: PdfService,
     private readonly companies: CompaniesService,
+    private readonly sim: SimulationService,
   ) {}
+
+  /** Simula a emissão: valida tudo, devolve o documento provisório e os efeitos, e não grava nada. */
+  @Post('preview') preview(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: IssueDocumentDto) {
+    return this.sim.run(c.companyId, (tx) => this.svc.issue(c, u, dto, tx));
+  }
+
+  @Roles('MANAGER') @Post(':id/cancel-preview') cancelPreview(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CancelDto) {
+    return this.sim.run(c.companyId, (tx) => this.svc.cancel(c, u, id, dto.reason || 'Simulação', tx));
+  }
 
   @Get('types') types() {
     return { documentTypes: Object.values(DOCUMENT_TYPES), paymentMethods: PAYMENT_METHODS, deliveryStatus: DELIVERY_STATUS };
@@ -165,7 +176,12 @@ export class ReceiptsController {
     private readonly svc: ReceiptsService,
     private readonly pdf: PdfService,
     private readonly companies: CompaniesService,
+    private readonly sim: SimulationService,
   ) {}
+
+  @Post('preview') preview(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: IssueReceiptDto) {
+    return this.sim.run(c.companyId, (tx) => this.svc.issue(c, u, dto, tx));
+  }
 
   @Get() list(@Company() c: CompanyContext, @Query('customerId') customerId?: string, @Query('from') from?: string, @Query('to') to?: string) {
     return this.svc.list(c.companyId, { customerId, from, to });

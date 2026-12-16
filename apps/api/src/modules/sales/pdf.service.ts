@@ -33,6 +33,15 @@ export function certificationText(hash: string) {
     : `${excerpt}-Processado por programa não certificado (${config.software.name})`;
 }
 
+export const TRAINING_TEXT = 'Documento emitido para fins de formação — sem valor fiscal';
+
+/** Marca de água das empresas de testes (modo de formação), em todas as páginas. */
+export function trainingMark(doc: PDFKit.PDFDocument) {
+  doc.save().rotate(-30, { origin: [300, 420] }).fillColor('#5f6f2a').opacity(0.13).font('Helvetica-Bold').fontSize(70).text('FORMAÇÃO', 90, 360, { lineBreak: false }).restore();
+  doc.opacity(1);
+  doc.font('Helvetica-Bold').fontSize(8).fillColor('#b3261e').text(TRAINING_TEXT.toUpperCase(), 40, 22, { width: 515, align: 'center', lineBreak: false });
+}
+
 @Injectable()
 export class PdfService {
   private toBuffer(build: (doc: PDFKit.PDFDocument) => Promise<void> | void): Promise<Buffer> {
@@ -85,10 +94,11 @@ export class PdfService {
     }
   }
 
-  private footer(doc: PDFKit.PDFDocument, hashText: string) {
+  private footer(doc: PDFKit.PDFDocument, hashText: string, training = false) {
     const range = doc.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i++) {
       doc.switchToPage(i);
+      if (training) trainingMark(doc);
       const bottom = doc.page.margins.bottom;
       doc.page.margins.bottom = 0; // escrever no rodapé sem criar página nova
       doc.font('Helvetica').fontSize(7.5).fillColor(GREY);
@@ -229,7 +239,7 @@ export class PdfService {
 
       // QR code e notas
       const qy = Math.max(yy, y) + 20 > 690 ? (doc.addPage(), 40) : Math.max(yy, y) + 20;
-      doc.image(qr, 40, qy, { width: 90 });
+      if (!company.isSandbox) doc.image(qr, 40, qy, { width: 90 });
       doc.fillColor(GREY).font('Helvetica').fontSize(8);
       let ny = qy;
       if (d.notes) {
@@ -245,7 +255,7 @@ export class PdfService {
       const legal = [company.shareCapital && `Capital social: ${company.shareCapital}`, company.commercialRegistry].filter(Boolean).join(' · ');
       if (legal) doc.fillColor(GREY).text(legal, 145, doc.y + 4, { width: 410 });
 
-      this.footer(doc, certificationText(d.hash));
+      this.footer(doc, company.isSandbox ? TRAINING_TEXT : certificationText(d.hash), company.isSandbox);
     });
   }
 
@@ -272,7 +282,7 @@ export class PdfService {
       doc.fillColor('#fff').font('Helvetica-Bold').fontSize(11).text('Total recebido', 362, y + 5).text(eur(r.amount), 420, y + 5, { width: 128, align: 'right' });
       if (r.status === 'A') doc.fillColor('#e3066a').font('Helvetica').fontSize(9).text(`Recibo anulado: ${r.cancelReason ?? ''}`, 40, y + 40);
       if (r.notes) doc.fillColor(GREY).font('Helvetica').fontSize(8.5).text(r.notes, 40, y + 55, { width: 515 });
-      this.footer(doc, `Processado por ${config.software.name}`);
+      this.footer(doc, company.isSandbox ? TRAINING_TEXT : `Processado por ${config.software.name}`, company.isSandbox);
     });
   }
 }

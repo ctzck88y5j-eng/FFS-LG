@@ -29,6 +29,7 @@ export class SaftService {
     if (from.slice(0, 4) !== to.slice(0, 4)) throw bad('O período tem de estar dentro do mesmo ano fiscal');
 
     const [company] = await this.db.select().from(companies).where(eq(companies.id, companyId));
+    if (company.isSandbox) throw bad('A empresa de testes não exporta SAF-T: os documentos emitidos nela não têm valor fiscal.');
     const docs = await this.db
       .select()
       .from(documents)

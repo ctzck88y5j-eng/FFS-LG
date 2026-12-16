@@ -13,6 +13,6 @@ import { SigningService } from './signing.service';
   imports: [CompaniesModule],
   controllers: [SeriesController, DocumentsController, ReceiptsController, SaftController, ReportsController],
   providers: [SigningService, SeriesService, DocumentsService, ReceiptsService, PdfService, SaftService, ReportsService],
-  exports: [DocumentsService],
+  exports: [DocumentsService, ReceiptsService],
 })
 export class SalesModule {}

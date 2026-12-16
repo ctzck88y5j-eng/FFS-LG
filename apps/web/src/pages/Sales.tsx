@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { get, openFile, post, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { EffectsView, type Simulation } from '../components/Effects';
 import { DELIVERY, DOC_NAMES, dmy, dmyhm, eur, localDateTime, MOVEMENT_TYPES, n2, PAYMENT, qty, STATUS, today } from '../lib/format';
 import {
   Badge,
@@ -228,37 +229,47 @@ export function DocumentForm() {
   const needsOrigin = type === 'NC' || type === 'ND';
   const paid = type === 'FR' || type === 'FS';
 
+  const payload = () => {
+    if (!customer && type !== 'GA' && type !== 'GD') throw new Error('Escolha o cliente');
+    if (type === 'GD' && !supplier) throw new Error('Escolha o fornecedor');
+    return {
+      documentType: type,
+      seriesId: seriesId || undefined,
+      customerId: type === 'GD' ? undefined : customer?.id,
+      supplierId: type === 'GD' ? supplier?.id : undefined,
+      toWarehouseId: type === 'GA' ? toWarehouseId || undefined : undefined,
+      shipTo: movement && (shipTo.address || shipTo.city) ? shipTo : undefined,
+      movementStartTime: movement ? new Date(startTime).toISOString() : undefined,
+      vehiclePlate: movement ? plate : undefined,
+      date,
+      salespersonId: salespersonId || undefined,
+      warehouseId: warehouseId || undefined,
+      originDocumentId: origin?.id,
+      reason: reason || undefined,
+      paymentMethod: paid ? paymentMethod : undefined,
+      notes: notes || undefined,
+      returnToStock: type === 'NC' ? returnToStock : undefined,
+      lines: calc.map((l) => ({
+        productId: l.productId,
+        description: l.description,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
+        discountPct: l.discountPct,
+        exemptionCode: l.exemptionCode || undefined,
+        originLineId: l.originLineId || undefined,
+      })),
+    };
+  };
+
+  const [preview, setPreview] = useState<Simulation | null>(null);
+  const simulate = () =>
+    run(async () => {
+      setPreview(await post<Simulation>('/documents/preview', payload()));
+    });
+
   const submit = () =>
     run(async () => {
-      if (!customer && type !== 'GA' && type !== 'GD') throw new Error('Escolha o cliente');
-      if (type === 'GD' && !supplier) throw new Error('Escolha o fornecedor');
-      const doc = await post('/documents', {
-        documentType: type,
-        seriesId: seriesId || undefined,
-        customerId: type === 'GD' ? undefined : customer?.id,
-        supplierId: type === 'GD' ? supplier?.id : undefined,
-        toWarehouseId: type === 'GA' ? toWarehouseId || undefined : undefined,
-        shipTo: movement && (shipTo.address || shipTo.city) ? shipTo : undefined,
-        movementStartTime: movement ? new Date(startTime).toISOString() : undefined,
-        vehiclePlate: movement ? plate : undefined,
-        date,
-        salespersonId: salespersonId || undefined,
-        warehouseId: warehouseId || undefined,
-        originDocumentId: origin?.id,
-        reason: reason || undefined,
-        paymentMethod: paid ? paymentMethod : undefined,
-        notes: notes || undefined,
-        returnToStock: type === 'NC' ? returnToStock : undefined,
-        lines: calc.map((l) => ({
-          productId: l.productId,
-          description: l.description,
-          quantity: l.quantity,
-          unitPrice: l.unitPrice,
-          discountPct: l.discountPct,
-          exemptionCode: l.exemptionCode || undefined,
-          originLineId: l.originLineId || undefined,
-        })),
-      });
+      const doc = await post('/documents', payload());
       qc.invalidateQueries();
       nav(`/vendas/documentos/${doc.id}`);
       return doc;
@@ -270,10 +281,33 @@ export function DocumentForm() {
         <button className="btn" onClick={() => nav(-1)}>
           Cancelar
         </button>
+        <button className="btn" disabled={busy || (!customer && type !== 'GA' && !(type === 'GD' && supplier)) || !calc.length} onClick={simulate}>
+          Pré-visualizar
+        </button>
         <button className="btn primary" disabled={busy || (!customer && type !== 'GA' && !(type === 'GD' && supplier)) || !calc.length} onClick={submit}>
           Emitir {type}
         </button>
       </PageHead>
+      {preview && (
+        <Modal
+          wide
+          title={`Pré-visualização · ${DOC_NAMES[type]} ${preview.result.fullNumber}`}
+          onClose={() => setPreview(null)}
+          footer={
+            <>
+              <button className="btn" onClick={() => setPreview(null)}>
+                Voltar e corrigir
+              </button>
+              <button className="btn primary" disabled={busy} onClick={submit}>
+                Emitir {type}
+              </button>
+            </>
+          }
+        >
+          <DocPreview doc={preview.result} />
+          <EffectsView effects={preview.effects} provisional />
+        </Modal>
+      )}
       <div className="card">
         <div className="form-grid">
           <Field label="Tipo de documento">
@@ -956,5 +990,55 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
         </div>
       )}
     </Modal>
+  );
+}
+
+/** Documento provisório devolvido pela pré-visualização */
+export function DocPreview({ doc }: { doc: any }) {
+  return (
+    <div className="doc-preview">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <div>
+          <strong>{doc.customerName}</strong> <span className="muted">NIF {doc.customerTaxId}</span>
+        </div>
+        <div className="muted">
+          {dmy(doc.date)}
+          {doc.dueDate && ` · vence ${dmy(doc.dueDate)}`}
+        </div>
+      </div>
+      <table className="compact">
+        <thead>
+          <tr>
+            <th>Artigo</th>
+            <th className="num">Qtd.</th>
+            <th className="num">Preço</th>
+            <th className="num">Desc.</th>
+            <th className="num">IVA</th>
+            <th className="num">Total s/ IVA</th>
+          </tr>
+        </thead>
+        <tbody>
+          {doc.lines.map((l: any) => (
+            <tr key={l.id}>
+              <td>
+                {l.productCode} <span className="muted">{l.description}</span>
+              </td>
+              <td className="num">
+                {qty(l.quantity)} {l.unit}
+              </td>
+              <td className="num">{eur(l.unitPrice)}</td>
+              <td className="num">{Number(l.discountPct) ? `${n2(l.discountPct)} %` : ''}</td>
+              <td className="num">{n2(l.taxPercentage)} %</td>
+              <td className="num">{eur(l.netAmount)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="row" style={{ justifyContent: 'flex-end', gap: 24 }}>
+        <span>Sem IVA {eur(doc.netTotal)}</span>
+        <span>IVA {eur(doc.taxTotal)}</span>
+        <strong>Total {eur(doc.grossTotal)}</strong>
+      </div>
+    </div>
   );
 }

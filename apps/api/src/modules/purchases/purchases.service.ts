@@ -5,7 +5,7 @@ import { AuditService } from '../../common/audit.service';
 import type { AuthUser, CompanyContext } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { addDays, dec, likePattern, s2, s4, s6, todayIso } from '../../common/util';
-import { type Database, InjectDb, type Tx } from '../../database/database.module';
+import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
 import {
   companies,
   products,
@@ -154,7 +154,7 @@ export class PurchasesService {
     };
   }
 
-  async issue(ctx: CompanyContext, user: AuthUser, input: PurchaseInput) {
+  async issue(ctx: CompanyContext, user: AuthUser, input: PurchaseInput, outer?: Tx) {
     const info = PURCHASE_TYPES[input.documentType];
     if (!info) throw bad('Tipo de documento inválido');
     if (!input.lines?.length) throw bad('O documento tem de ter pelo menos uma linha');
@@ -162,7 +162,7 @@ export class PurchasesService {
     if (date > todayIso() && input.documentType !== 'ECF') throw bad('A data não pode ser futura');
     if (input.documentType === 'VFT' && !input.supplierReference?.trim()) throw bad('Indique o número da fatura do fornecedor');
 
-    return this.db.transaction(async (tx) => {
+    return withTx(this.db, outer, async (tx) => {
       const [company] = await tx.select().from(companies).where(eq(companies.id, ctx.companyId));
       const [supplier] = await tx.select().from(suppliers).where(and(eq(suppliers.companyId, ctx.companyId), eq(suppliers.id, input.supplierId)));
       if (!supplier) throw notFound('Fornecedor');
@@ -332,9 +332,9 @@ export class PurchasesService {
     await tx.update(purchaseDocuments).set({ status: done ? 'F' : 'N' }).where(and(eq(purchaseDocuments.id, orderId), ne(purchaseDocuments.status, 'A')));
   }
 
-  async cancel(ctx: CompanyContext, user: AuthUser, id: string, reason: string) {
+  async cancel(ctx: CompanyContext, user: AuthUser, id: string, reason: string, outer?: Tx) {
     if (!reason?.trim()) throw bad('Indique o motivo da anulação');
-    return this.db.transaction(async (tx) => {
+    return withTx(this.db, outer, async (tx) => {
       const [d] = await tx.select().from(purchaseDocuments).where(and(eq(purchaseDocuments.companyId, ctx.companyId), eq(purchaseDocuments.id, id))).for('update');
       if (!d) throw notFound('Documento de compra');
       if (d.status === 'A') throw bad('O documento já está anulado');
@@ -398,12 +398,12 @@ export class PurchasesService {
     return { ...p, lines };
   }
 
-  async pay(ctx: CompanyContext, user: AuthUser, input: { supplierId: string; date?: string; paymentMethod: string; accountId?: string | null; notes?: string; lines: Array<{ documentId: string; amount: string }> }) {
+  async pay(ctx: CompanyContext, user: AuthUser, input: { supplierId: string; date?: string; paymentMethod: string; accountId?: string | null; notes?: string; lines: Array<{ documentId: string; amount: string }> }, outer?: Tx) {
     if (!input.lines?.length) throw bad('Selecione os documentos a pagar');
     if (!PAYMENT_METHODS[input.paymentMethod]) throw bad('Meio de pagamento inválido');
     const date = input.date || todayIso();
     if (date > todayIso()) throw bad('A data não pode ser futura');
-    return this.db.transaction(async (tx) => {
+    return withTx(this.db, outer, async (tx) => {
       const [supplier] = await tx.select().from(suppliers).where(and(eq(suppliers.companyId, ctx.companyId), eq(suppliers.id, input.supplierId)));
       if (!supplier) throw notFound('Fornecedor');
       const ids = input.lines.map((l) => l.documentId);
@@ -456,9 +456,9 @@ export class PurchasesService {
     });
   }
 
-  async cancelPayment(ctx: CompanyContext, user: AuthUser, id: string, reason: string) {
+  async cancelPayment(ctx: CompanyContext, user: AuthUser, id: string, reason: string, outer?: Tx) {
     if (!reason?.trim()) throw bad('Indique o motivo da anulação');
-    return this.db.transaction(async (tx) => {
+    return withTx(this.db, outer, async (tx) => {
       const [p] = await tx.select().from(supplierPayments).where(and(eq(supplierPayments.companyId, ctx.companyId), eq(supplierPayments.id, id))).for('update');
       if (!p) throw notFound('Pagamento');
       if (p.status === 'A') throw bad('O pagamento já está anulado');

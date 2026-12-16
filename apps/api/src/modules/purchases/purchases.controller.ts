@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import { ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsNumberString, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { PAYMENT_METHODS } from '../sales/fiscal/document-types';
+import { SimulationService } from '../simulation/simulation.service';
 import { PURCHASE_TYPES, PurchasesService, type PurchaseType } from './purchases.service';
 
 class PurchaseLineDto {
@@ -49,7 +50,17 @@ class CancelDto {
 
 @Controller('purchases')
 export class PurchasesController {
-  constructor(private readonly svc: PurchasesService) {}
+  constructor(
+    private readonly svc: PurchasesService,
+    private readonly sim: SimulationService,
+  ) {}
+
+  @Post('preview') preview(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: PurchaseDto) {
+    return this.sim.run(c.companyId, (tx) => this.svc.issue(c, u, dto, tx));
+  }
+  @Roles('MANAGER') @Post('payments/preview') payPreview(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: PaymentDto) {
+    return this.sim.run(c.companyId, (tx) => this.svc.pay(c, u, dto, tx));
+  }
 
   @Get('types') types() {
     return Object.values(PURCHASE_TYPES);

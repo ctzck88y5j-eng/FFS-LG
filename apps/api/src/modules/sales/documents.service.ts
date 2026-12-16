@@ -6,7 +6,7 @@ import type { AuthUser, CompanyContext } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { addDays, dec, likePattern, s2, s4, s6, todayIso } from '../../common/util';
 import { config } from '../../config';
-import { type Database, InjectDb, type Tx } from '../../database/database.module';
+import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
 import {
   companies,
   customers,
@@ -75,6 +75,8 @@ export interface IssueDocumentInput {
   vehiclePlate?: string;
   /** GA: armazém de destino */
   toWarehouseId?: string | null;
+  /** Uso interno (correções): não movimenta stock (ex.: fatura de substituição de uma fatura feita a partir de guia) */
+  noStock?: boolean;
   lines: IssueLineInput[];
 }
 
@@ -148,12 +150,12 @@ export class DocumentsService {
 
   // ───────────────────────── emissão ─────────────────────────
 
-  async issue(ctx: CompanyContext, user: AuthUser, input: IssueDocumentInput) {
+  async issue(ctx: CompanyContext, user: AuthUser, input: IssueDocumentInput, outer?: Tx) {
     const info = DOCUMENT_TYPES[input.documentType];
     if (!info) throw bad('Tipo de documento inválido');
     if (!input.lines?.length) throw bad('O documento tem de ter pelo menos uma linha');
 
-    return this.db.transaction(async (tx) => {
+    return withTx(this.db, outer, async (tx) => {
       const [company] = await tx.select().from(companies).where(eq(companies.id, ctx.companyId));
 
       // Série (bloqueada para numeração sequencial e encadeamento do hash)
@@ -408,7 +410,7 @@ export class DocumentsService {
       }
 
       // Stock
-      const stockSign = (input.documentType === 'NC' && input.returnToStock === false) || fromGuide ? 0 : info.stockEffect;
+      const stockSign = (input.documentType === 'NC' && input.returnToStock === false) || fromGuide || input.noStock ? 0 : info.stockEffect;
       if (toWarehouse && warehouseId) {
         // GA: transferência entre armazéns próprios
         for (const l of prepared) {
@@ -459,9 +461,9 @@ export class DocumentsService {
 
   // ───────────────────────── anulação ─────────────────────────
 
-  async cancel(ctx: CompanyContext, user: AuthUser, id: string, reason: string) {
+  async cancel(ctx: CompanyContext, user: AuthUser, id: string, reason: string, outer?: Tx) {
     if (!reason?.trim()) throw bad('Indique o motivo da anulação');
-    return this.db.transaction(async (tx) => {
+    return withTx(this.db, outer, async (tx) => {
       const [d] = await tx.select().from(documents).where(and(eq(documents.companyId, ctx.companyId), eq(documents.id, id))).for('update');
       if (!d) throw notFound('Documento');
       if (d.status === 'A') throw bad('O documento já está anulado');
@@ -556,16 +558,17 @@ export class DocumentsService {
   // ───────────────────────── logística ─────────────────────────
 
   /** Estado da entrega de uma guia (quadro de entregas). Não altera dados fiscais. */
-  async updateDelivery(ctx: CompanyContext, user: AuthUser, id: string, dto: { status: string; notes?: string; vehiclePlate?: string }) {
+  async updateDelivery(ctx: CompanyContext, user: AuthUser, id: string, dto: { status: string; notes?: string; vehiclePlate?: string }, outer?: Tx) {
+    const db = outer ?? this.db;
     if (!DELIVERY_STATUS[dto.status]) throw bad('Estado de entrega inválido');
-    const [d] = await this.db.select().from(documents).where(and(eq(documents.companyId, ctx.companyId), eq(documents.id, id)));
+    const [d] = await db.select().from(documents).where(and(eq(documents.companyId, ctx.companyId), eq(documents.id, id)));
     if (!d) throw notFound('Documento');
     if (!isMovement(d.documentType)) throw bad('Só as guias têm estado de entrega');
     if (d.status === 'A') throw bad('Guia anulada');
     const now = new Date();
     // a hora de fim nunca é anterior ao início do transporte declarado
     const end = d.movementStartTime && d.movementStartTime > now ? d.movementStartTime : now;
-    await this.db
+    await db
       .update(documents)
       .set({
         deliveryStatus: dto.status,
@@ -575,8 +578,8 @@ export class DocumentsService {
         ...(dto.vehiclePlate != null ? { vehiclePlate: dto.vehiclePlate.toUpperCase().slice(0, 20) } : {}),
       })
       .where(eq(documents.id, id));
-    await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'DELIVERY', entity: 'document', entityId: id, data: dto });
-    return this.get(ctx.companyId, id);
+    await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'DELIVERY', entity: 'document', entityId: id, data: dto }, db);
+    return this.get(ctx.companyId, id, db);
   }
 
   /** Regista o código de identificação devolvido pela AT na comunicação do documento de transporte. */

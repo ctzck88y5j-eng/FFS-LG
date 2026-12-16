@@ -64,7 +64,7 @@ export class AuthService {
   async me(userId: string) {
     const [u] = await this.db.select({ id: users.id, email: users.email, name: users.name }).from(users).where(eq(users.id, userId));
     const list = await this.db
-      .select({ id: companies.id, name: companies.name, taxId: companies.taxId, role: companyUsers.role })
+      .select({ id: companies.id, name: companies.name, taxId: companies.taxId, role: companyUsers.role, isSandbox: companies.isSandbox, sandboxOfId: companies.sandboxOfId })
       .from(companyUsers)
       .innerJoin(companies, eq(companies.id, companyUsers.companyId))
       .where(eq(companyUsers.userId, userId))

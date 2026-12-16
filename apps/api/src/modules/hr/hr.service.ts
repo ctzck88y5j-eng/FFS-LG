@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import { and, asc, desc, eq, gte, ilike, inArray, lte, or } from 'drizzle-orm';
+import { trainingMark } from '../sales/pdf.service';
 import PDFDocument from 'pdfkit';
 import { AuditService } from '../../common/audit.service';
 import type { AuthUser, CompanyContext } from '../../common/auth.decorators';
@@ -21,6 +22,30 @@ export const monthName = (m: number) => MONTHS[m - 1] ?? String(m);
 
 /** Valores por omissão dos limites de isenção do subsídio de refeição — confirmar o valor em vigor. */
 const DEFAULT_SETTINGS = { mealExemptCash: '6.00', mealExemptCard: '10.20', holidaySubsidyMonth: 6, christmasSubsidyMonth: 11, extraHolidays: [] as string[] };
+
+export interface SimulationInput {
+  year: number;
+  month: number;
+  employeeId?: string | null;
+  overrides?: {
+    baseSalary?: string;
+    mealAllowanceDaily?: string;
+    mealAllowanceType?: string;
+    irsTable?: string;
+    irsDependents?: number;
+    irsFixedRate?: string | null;
+    socialSecurityRate?: string;
+    employerSocialSecurityRate?: string;
+    subsidyMode?: string;
+    hireDate?: string;
+  };
+  useRecordedAbsences?: boolean;
+  /** Dias de ausência a simular por tipo (ex.: { FALTA_INJUSTIFICADA: 2 }) */
+  absenceDays?: Record<string, number>;
+  adjustments?: Array<{ description?: string; amount: string; irs?: boolean; ss?: boolean }>;
+  /** Líquido pretendido: calcula o vencimento base necessário */
+  targetNet?: string | null;
+}
 
 @Injectable()
 export class HrService {
@@ -328,6 +353,108 @@ export class HrService {
   }
 
   /** Ficheiro de transferências (CSV) para o homebanking: nome; IBAN; valor; referência. */
+  // ───────────── simulador salarial ─────────────
+
+  /**
+   * Simula um recibo sem gravar nada: a partir de um colaborador (com alterações) ou de valores livres.
+   * Com targetNet, procura o vencimento base que dá esse líquido. Devolve também a projeção anual.
+   */
+  async simulate(companyId: string, dto: SimulationInput) {
+    const year = dto.year;
+    const month = dto.month;
+    if (month < 1 || month > 12) throw bad('Mês inválido');
+    const settingsRow = await this.getSettings(companyId);
+    const settings = { ...settingsRow, extraHolidays: (settingsRow.extraHolidays as string[]) ?? [] };
+    const emp = dto.employeeId ? await this.getEmployee(companyId, dto.employeeId) : null;
+    const o = dto.overrides ?? {};
+    const pick = <T,>(v: T | undefined | null, fallback: T) => (v === undefined || v === null || (v as unknown) === '' ? fallback : v);
+    const employee = {
+      baseSalary: pick(o.baseSalary, emp?.baseSalary ?? '0'),
+      mealAllowanceDaily: pick(o.mealAllowanceDaily, emp?.mealAllowanceDaily ?? '0'),
+      mealAllowanceType: pick(o.mealAllowanceType, emp?.mealAllowanceType ?? 'CARD'),
+      irsTable: pick(o.irsTable, emp?.irsTable ?? 'I'),
+      irsDependents: pick(o.irsDependents, emp?.irsDependents ?? 0),
+      irsFixedRate: o.irsFixedRate !== undefined ? o.irsFixedRate || null : (emp?.irsFixedRate ?? null),
+      socialSecurityRate: pick(o.socialSecurityRate, emp?.socialSecurityRate ?? '11'),
+      employerSocialSecurityRate: pick(o.employerSocialSecurityRate, emp?.employerSocialSecurityRate ?? '23.75'),
+      subsidyMode: pick(o.subsidyMode, emp?.subsidyMode ?? 'FULL'),
+      hireDate: pick(o.hireDate, emp?.hireDate ?? `${year - 1}-01-01`),
+      terminationDate: emp?.terminationDate ?? null,
+    };
+    const brackets = await this.db
+      .select()
+      .from(irsBrackets)
+      .where(and(eq(irsBrackets.companyId, companyId), eq(irsBrackets.year, year), eq(irsBrackets.table, String(employee.irsTable))));
+
+    // ausências: registadas (opcional) + dias simulados, colocados a partir do dia 1
+    const range = { from: `${year}-${String(month).padStart(2, '0')}-01`, to: `${year}-${String(month).padStart(2, '0')}-31` };
+    const absList: Array<{ type: string; startDate: string; endDate: string }> = [];
+    if (emp && dto.useRecordedAbsences !== false) {
+      absList.push(...(await this.db.select().from(absences).where(and(eq(absences.employeeId, emp.id), lte(absences.startDate, range.to), gte(absences.endDate, range.from)))));
+    }
+    const holidays = new Set([...nationalHolidays(year), ...settings.extraHolidays]);
+    const used = new Set<string>();
+    for (const a of absList) for (const d of eachDay(a.startDate, a.endDate)) used.add(d);
+    const monthDays = eachDay(range.from, new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10));
+    for (const [type, n] of Object.entries(dto.absenceDays ?? {})) {
+      if (!ABSENCE_TYPES[type as keyof typeof ABSENCE_TYPES]) throw bad(`Tipo de ausência inválido: ${type}`);
+      let left = Math.max(0, Math.floor(Number(n) || 0));
+      const businessOnly = type !== 'BAIXA' && type !== 'LICENCA_PARENTAL';
+      for (const d of monthDays) {
+        if (!left) break;
+        if (used.has(d) || (businessOnly && !isBusinessDay(d, holidays))) continue;
+        used.add(d);
+        absList.push({ type, startDate: d, endDate: d });
+        left--;
+      }
+    }
+    const adjustments: Adjustment[] = (dto.adjustments ?? []).map((a) => ({ description: a.description || 'Ajuste', amount: a.amount, irs: a.irs ?? true, ss: a.ss ?? true }));
+    const calc = (base: Decimal.Value, m = month, abs = absList, adj = adjustments) =>
+      computePayslip({ year, month: m, employee: { ...employee, baseSalary: base, irsDependents: Number(employee.irsDependents) }, absences: abs, settings, brackets, adjustments: adj });
+
+    // procura do vencimento base para um líquido pretendido
+    let base = new Decimal(employee.baseSalary);
+    let solved: string | null = null;
+    if (dto.targetNet) {
+      const target = new Decimal(dto.targetNet);
+      if (target.lte(0)) throw bad('Líquido pretendido inválido');
+      let lo = new Decimal(0);
+      let hi = target.mul(3).plus(1000);
+      for (let i = 0; i < 60 && hi.minus(lo).gt(0.005); i++) {
+        const mid = lo.plus(hi).div(2);
+        const r = calc(mid);
+        if (r && new Decimal(r.net).lt(target)) lo = mid;
+        else hi = mid;
+      }
+      base = hi.toDecimalPlaces(2, Decimal.ROUND_UP);
+      solved = base.toFixed(2);
+    }
+    const result = calc(base);
+    if (!result) throw bad('O colaborador não tem contrato no mês indicado');
+
+    // projeção anual (sem ausências nem ajustes)
+    const months = Array.from({ length: 12 }, (_, i) => i + 1).map((m) => ({ month: m, r: calc(base, m, [], []) }));
+    const sum = (k: 'grossTotal' | 'irs' | 'ss' | 'net' | 'employerSs') => s2(months.reduce((t, x) => t.plus(x.r ? x.r[k] : 0), new Decimal(0)));
+    const annual = {
+      grossTotal: sum('grossTotal'),
+      irs: sum('irs'),
+      ss: sum('ss'),
+      net: sum('net'),
+      employerSs: sum('employerSs'),
+      companyCost: s2(new Decimal(sum('grossTotal')).plus(sum('employerSs'))),
+      months: months.map((x) => ({ month: x.month, gross: x.r?.grossTotal ?? '0.00', net: x.r?.net ?? '0.00', irs: x.r?.irs ?? '0.00' })),
+    };
+    return {
+      employee: { ...employee, baseSalary: base.toFixed(2), name: emp?.name ?? null },
+      solvedBaseSalary: solved,
+      hasIrsTable: brackets.length > 0,
+      absences: absList,
+      result,
+      companyCost: s2(new Decimal(result.grossTotal).plus(result.employerSs)),
+      annual,
+    };
+  }
+
   async transfersCsv(companyId: string, id: string) {
     const run = await this.getRun(companyId, id);
     const missing = run.payslips.filter((p) => dec(p.net).gt(0) && !p.iban);
@@ -382,6 +509,7 @@ export class HrService {
       doc.on('error', reject);
       list.forEach((p, idx) => {
         if (idx > 0) doc.addPage();
+        if (company.isSandbox) trainingMark(doc);
         const e = empMap.get(p.employeeId)!;
         doc.fillColor(DARK).font('Helvetica-Bold').fontSize(14).text(company.name, 40, 40, { width: 300 });
         doc.font('Helvetica').fontSize(8.5).fillColor(GREY).text([company.address, [company.postalCode, company.city].filter(Boolean).join(' '), `NIF ${company.taxId}`].filter(Boolean).join('\n'), 40, doc.y + 3, { width: 300 });

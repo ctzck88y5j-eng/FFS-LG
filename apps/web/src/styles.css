@@ -169,3 +169,53 @@ textarea { min-height: 64px; resize: vertical; }
   .sidebar, .topbar, .btn { display: none !important; }
   .app { display: block; }
 }
+
+/* ── simulação e correções ── */
+.effects { display: grid; gap: 14px; }
+.effects h3 { margin: 4px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-2); }
+.sim-banner { padding: 8px 12px; border-radius: 6px; background: var(--primary-bg); color: var(--dark); font-weight: 600; font-size: 13px; border-left: 4px solid var(--primary); }
+.sim-banner.done { background: #e3f3e8; color: #1d5c33; border-left-color: var(--green); }
+.alert.warn { border-left: 4px solid #a24e00; }
+.alert ul { margin: 4px 0 0; padding-left: 18px; }
+table.compact { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.compact th, table.compact td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+table.compact th { font-size: 11.5px; text-transform: uppercase; color: var(--text-2); font-weight: 600; }
+table.compact .num { text-align: right; white-space: nowrap; }
+tr.row-warn td { background: #fff1e5; }
+ol.steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.doc-preview { display: grid; gap: 10px; padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.modal.wide { max-width: 980px; }
+
+/* empresa de testes: faixa sempre visível (texto + padrão, não só cor) */
+.sandbox-bar { display: flex; align-items: center; gap: 12px; padding: 8px 20px; background: repeating-linear-gradient(135deg, #fff4d6 0 14px, #ffeab0 14px 28px); color: #5a3d00; font-size: 13.5px; border-bottom: 2px solid #a26b00; }
+.sandbox-bar strong { letter-spacing: .03em; }
+.sandbox-bar .btn { margin-left: auto; }
+
+/* verificação */
+.check-group { display: grid; gap: 10px; }
+.issue { border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.issue > header { display: flex; gap: 10px; align-items: center; padding: 10px 14px; cursor: pointer; }
+.issue > header h3 { margin: 0; font-size: 14.5px; }
+.issue .sev { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; text-transform: uppercase; }
+.issue .sev.high { background: #fde7e9; color: var(--red); }
+.issue .sev.medium { background: #fff1e5; color: #a24e00; }
+.issue .sev.low { background: #eef1f4; color: var(--text-2); }
+.issue .hint { padding: 0 14px 8px; color: var(--text-2); font-size: 13px; }
+.check-items { border-top: 1px solid var(--line); }
+.check-items > div { display: flex; gap: 12px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.check-items > div:last-child { border-bottom: 0; }
+.wizards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.wizard-card { text-align: left; border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 14px; cursor: pointer; font: inherit; color: inherit; }
+.wizard-card:hover, .wizard-card:focus-visible { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-bg); outline: none; }
+.wizard-card strong { display: block; color: var(--dark); margin-bottom: 4px; }
+.wizard-card span { color: var(--text-2); font-size: 13px; }
+fieldset.plain { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; display: grid; gap: 10px; }
+fieldset.plain legend { font-size: 12px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; padding: 0 4px; }
+@media (max-width: 900px) { .grid[style*="minmax(320px"] { grid-template-columns: 1fr !important; } }
+.linklike { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.linklike:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+select[size] { padding: 4px; }
+select[size] option { padding: 4px 6px; }
+input.num { text-align: right; }
+.field.check { display: flex; flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; }
+.field.check input[type='checkbox'], .field.check input[type='radio'] { width: auto; flex: 0 0 auto; margin: 0; }

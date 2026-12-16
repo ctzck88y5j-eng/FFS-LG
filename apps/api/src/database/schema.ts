@@ -61,6 +61,9 @@ export const companies = pgTable('companies', {
   commercialRegistry: varchar('commercial_registry', { length: 200 }).notNull().default(''),
   currency: varchar('currency', { length: 3 }).notNull().default('EUR'),
   allowNegativeStock: boolean('allow_negative_stock').notNull().default(false),
+  /** Empresa de testes (formação): cópia de outra empresa, documentos sem valor fiscal */
+  isSandbox: boolean('is_sandbox').notNull().default(false),
+  sandboxOfId: uuid('sandbox_of_id'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

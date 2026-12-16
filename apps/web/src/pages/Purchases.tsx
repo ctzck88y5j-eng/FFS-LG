@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { get, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { EffectsView, type Simulation } from '../components/Effects';
 import { DOC_NAMES, dmy, eur, n2, PAYMENT, purchaseStatus, qty, today } from '../lib/format';
 import { Badge, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, SupplierPicker, type SupplierRef, useAction, useForm } from '../components/ui';
 
@@ -329,22 +330,28 @@ export function PurchaseForm() {
   const net = calc.reduce((s, l) => s + l.net, 0);
   const tax = calc.reduce((s, l) => s + l.tax, 0);
 
+  const payload = () => {
+    if (!supplier) throw new Error('Escolha o fornecedor');
+    return {
+      documentType: type,
+      supplierId: supplier.id,
+      supplierReference: ref || undefined,
+      date,
+      dueDate: dueDate || undefined,
+      expectedDate: type === 'ECF' && dueDate ? dueDate : undefined,
+      warehouseId: warehouseId || undefined,
+      originId: origin?.id,
+      returnStock: type === 'VNC' ? returnStock : undefined,
+      notes: notes || undefined,
+      lines: calc.map((l) => ({ productId: l.productId, description: l.description, quantity: l.quantity, unitCost: l.unitCost, discountPct: l.discountPct, taxPercentage: l.taxPercentage, originLineId: l.originLineId || undefined })),
+    };
+  };
+  const [preview, setPreview] = useState<Simulation | null>(null);
+  const simulate = () => run(async () => setPreview(await post<Simulation>('/purchases/preview', payload())));
+
   const submit = () =>
     run(async () => {
-      if (!supplier) throw new Error('Escolha o fornecedor');
-      const d = await post('/purchases', {
-        documentType: type,
-        supplierId: supplier.id,
-        supplierReference: ref || undefined,
-        date,
-        dueDate: dueDate || undefined,
-        expectedDate: type === 'ECF' && dueDate ? dueDate : undefined,
-        warehouseId: warehouseId || undefined,
-        originId: origin?.id,
-        returnStock: type === 'VNC' ? returnStock : undefined,
-        notes: notes || undefined,
-        lines: calc.map((l) => ({ productId: l.productId, description: l.description, quantity: l.quantity, unitCost: l.unitCost, discountPct: l.discountPct, taxPercentage: l.taxPercentage, originLineId: l.originLineId || undefined })),
-      });
+      const d = await post('/purchases', payload());
       qc.invalidateQueries();
       nav(`/compras/documentos/${d.id}`);
     }, 'Documento registado');
@@ -355,10 +362,35 @@ export function PurchaseForm() {
         <button className="btn" onClick={() => nav(-1)}>
           Cancelar
         </button>
+        <button className="btn" disabled={busy || !supplier || !calc.length} onClick={simulate}>
+          Pré-visualizar
+        </button>
         <button className="btn primary" disabled={busy || !supplier || !calc.length} onClick={submit}>
           Registar
         </button>
       </PageHead>
+      {preview && (
+        <Modal
+          wide
+          title={`Pré-visualização · ${DOC_NAMES[type]} ${preview.result.fullNumber}`}
+          onClose={() => setPreview(null)}
+          footer={
+            <>
+              <button className="btn" onClick={() => setPreview(null)}>
+                Voltar e corrigir
+              </button>
+              <button className="btn primary" disabled={busy} onClick={submit}>
+                Registar
+              </button>
+            </>
+          }
+        >
+          <p style={{ margin: 0 }}>
+            <strong>{preview.result.supplierName}</strong> · {dmy(preview.result.date)} · total <strong>{eur(preview.result.grossTotal)}</strong>
+          </p>
+          <EffectsView effects={preview.effects} provisional />
+        </Modal>
+      )}
       <div className="card">
         <div className="form-grid">
           <Field label="Tipo">

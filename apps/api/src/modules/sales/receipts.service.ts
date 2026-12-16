@@ -6,7 +6,7 @@ import type { AuthUser, CompanyContext } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { dec, s2, todayIso } from '../../common/util';
 import { config } from '../../config';
-import { type Database, InjectDb, type Tx } from '../../database/database.module';
+import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
 import { customers, documents, documentSeries, receiptLines, receipts } from '../../database/schema';
 import { buildAtcud, buildFullNumber } from './fiscal/atcud';
 import { TreasuryService } from '../treasury/treasury.service';
@@ -60,10 +60,10 @@ export class ReceiptsService {
       .then((rows) => rows.filter((r) => !dec(r.openAmount).isZero()));
   }
 
-  async issue(ctx: CompanyContext, user: AuthUser, input: IssueReceiptInput) {
+  async issue(ctx: CompanyContext, user: AuthUser, input: IssueReceiptInput, outer?: Tx) {
     if (!input.lines?.length) throw bad('Selecione os documentos a liquidar');
     if (!PAYMENT_METHODS[input.paymentMethod]) throw bad('Meio de pagamento inválido');
-    return this.db.transaction(async (tx) => {
+    return withTx(this.db, outer, async (tx) => {
       const seriesCond = input.seriesId
         ? and(eq(documentSeries.id, input.seriesId), eq(documentSeries.companyId, ctx.companyId))
         : and(eq(documentSeries.companyId, ctx.companyId), eq(documentSeries.documentType, 'RC'), eq(documentSeries.active, true));
@@ -151,9 +151,9 @@ export class ReceiptsService {
     });
   }
 
-  async cancel(ctx: CompanyContext, user: AuthUser, id: string, reason: string) {
+  async cancel(ctx: CompanyContext, user: AuthUser, id: string, reason: string, outer?: Tx) {
     if (!reason?.trim()) throw bad('Indique o motivo da anulação');
-    return this.db.transaction(async (tx) => {
+    return withTx(this.db, outer, async (tx) => {
       const [r] = await tx.select().from(receipts).where(and(eq(receipts.companyId, ctx.companyId), eq(receipts.id, id))).for('update');
       if (!r) throw notFound('Recibo');
       if (r.status === 'A') throw bad('O recibo já está anulado');

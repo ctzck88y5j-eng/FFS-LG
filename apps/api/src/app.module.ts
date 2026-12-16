@@ -4,9 +4,12 @@ import { AuditModule } from './common/audit.service';
 import { AuthGuard } from './common/auth.guard';
 import { AuthModule } from './core/auth';
 import { CompaniesModule } from './core/companies';
+import { SandboxModule } from './core/sandbox';
 import { DatabaseModule } from './database/database.module';
+import { CorrectionsModule } from './modules/corrections/corrections.controller';
 import { CrmModule } from './modules/crm/crm.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
+import { SimulationModule } from './modules/simulation/simulation.service';
 import { MasterDataModule } from './modules/master-data/master-data.module';
 import { HrModule } from './modules/hr/hr.module';
 import { PurchasesModule } from './modules/purchases/purchases.module';
@@ -23,6 +26,8 @@ import { TreasuryModule } from './modules/treasury/treasury.module';
     AuditModule,
     AuthModule,
     CompaniesModule,
+    SandboxModule,
+    SimulationModule,
     MasterDataModule,
     InventoryModule,
     TreasuryModule,
@@ -30,6 +35,7 @@ import { TreasuryModule } from './modules/treasury/treasury.module';
     CrmModule,
     PurchasesModule,
     HrModule,
+    CorrectionsModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })

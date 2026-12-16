@@ -1,15 +1,18 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, post, put } from '../lib/api';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { DOC_NAMES, n2 } from '../lib/format';
 import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction, useForm } from '../components/ui';
 
-type Tab = 'empresa' | 'series' | 'iva' | 'vendedores' | 'marcas' | 'armazens' | 'utilizadores' | 'importar' | 'auditoria';
+type Tab = 'testes' | 'empresa' | 'series' | 'iva' | 'vendedores' | 'marcas' | 'armazens' | 'utilizadores' | 'importar' | 'auditoria';
 
 export function Settings() {
   const { can } = useAuth();
-  const [tab, setTab] = useState<Tab>('empresa');
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get('tab') as Tab) || 'empresa';
+  const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
   return (
     <>
       <PageHead title="Configuração" />
@@ -26,10 +29,12 @@ export function Settings() {
           ['utilizadores', 'Utilizadores'],
           ['importar', 'Importar dados'],
           ['auditoria', 'Registo de atividade'],
+          ['testes', 'Empresa de testes'],
         ]}
       />
       {!can('MANAGER') && <div className="alert">Só pode consultar. Alterações exigem perfil de gestor ou administrador.</div>}
       {tab === 'empresa' && <CompanyTab />}
+      {tab === 'testes' && <SandboxTab />}
       {tab === 'series' && <SeriesTab />}
       {tab === 'iva' && <TaxesTab />}
       {tab === 'vendedores' && (
@@ -510,6 +515,101 @@ function AuditTab() {
           { h: 'Detalhe', r: (a: any) => <span className="small muted">{a.data ? JSON.stringify(a.data).slice(0, 120) : ''}</span> },
         ]}
       />
+    </div>
+  );
+}
+
+/** Empresa de testes: cópia da empresa real para experimentar correções sem riscos. */
+function SandboxTab() {
+  const { company, companies, can, reload, selectCompany } = useAuth();
+  const { run, busy } = useAction();
+  const { data, refetch } = useQuery({ queryKey: ['sandbox'], queryFn: () => get('/sandbox') });
+  const [confirm, setConfirm] = useState(false);
+  if (!data) return null;
+  const inSandbox = data.isSandbox;
+  const create = () =>
+    run(async () => {
+      const r = await post('/sandbox');
+      await reload();
+      setConfirm(false);
+      await refetch();
+      selectCompany(r.id);
+      return r;
+    }, 'Empresa de testes pronta');
+  const remove = () =>
+    run(async () => {
+      const r = await del('/sandbox');
+      if (inSandbox) selectCompany(r.realCompanyId);
+      await reload();
+      await refetch();
+    }, 'Empresa de testes apagada');
+  return (
+    <div className="card" style={{ display: 'grid', gap: 14, maxWidth: 820 }}>
+      <h2 style={{ margin: 0 }}>Empresa de testes</h2>
+      <p style={{ margin: 0 }}>
+        Uma cópia completa da empresa — clientes, artigos, documentos, stock, tesouraria e salários — para experimentar correções, treinar
+        colaboradores ou testar um procedimento antes de o fazer na empresa real.
+      </p>
+      <ul style={{ margin: 0 }}>
+        <li>Os documentos emitidos na cópia levam a indicação <strong>"Documento emitido para fins de formação — sem valor fiscal"</strong> e não têm código QR.</li>
+        <li>A cópia não exporta SAF-T e nada do que se faz nela passa para a empresa real.</li>
+        <li>Pode recriá-la quando quiser: a cópia anterior é apagada e substituída pelos dados atuais da empresa real.</li>
+      </ul>
+      {inSandbox ? (
+        <div className="alert info">
+          Está na empresa de testes ({company?.name}).{' '}
+          {data.realCompanyId && companies.some((c) => c.id === data.realCompanyId) && (
+            <button className="btn small" onClick={() => selectCompany(data.realCompanyId)}>
+              Voltar à empresa real
+            </button>
+          )}
+        </div>
+      ) : data.sandbox ? (
+        <div className="alert info">
+          Cópia criada a {new Date(data.sandbox.createdAt).toLocaleString('pt-PT')}: <strong>{data.sandbox.name}</strong>.
+        </div>
+      ) : (
+        <div className="alert info">Ainda não existe empresa de testes.</div>
+      )}
+      {can('ADMIN') ? (
+        <div className="row">
+          {!inSandbox && data.sandbox && companies.some((c) => c.id === data.sandbox.id) && (
+            <button className="btn primary" onClick={() => selectCompany(data.sandbox.id)}>
+              Entrar na empresa de testes
+            </button>
+          )}
+          {!inSandbox && (
+            <button className={`btn ${data.sandbox ? '' : 'primary'}`} disabled={busy} onClick={() => (data.sandbox ? setConfirm(true) : create())}>
+              {data.sandbox ? 'Recriar com os dados atuais' : 'Criar empresa de testes'}
+            </button>
+          )}
+          {(data.sandbox || inSandbox) && (
+            <button className="btn danger" disabled={busy} onClick={remove}>
+              Apagar empresa de testes
+            </button>
+          )}
+        </div>
+      ) : (
+        <p className="muted">Só um administrador pode criar ou apagar a empresa de testes.</p>
+      )}
+      {confirm && (
+        <Modal
+          title="Recriar a empresa de testes?"
+          onClose={() => setConfirm(false)}
+          footer={
+            <>
+              <button className="btn" onClick={() => setConfirm(false)}>
+                Cancelar
+              </button>
+              <button className="btn primary" disabled={busy} onClick={create}>
+                Recriar
+              </button>
+            </>
+          }
+        >
+          Tudo o que foi feito na cópia atual é apagado e substituído por uma cópia nova da empresa real.
+        </Modal>
+      )}
     </div>
   );
 }

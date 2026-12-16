@@ -18,6 +18,11 @@ GT/GR/GA/GD assinadas com ATCUD/QR, código AT registado à mão, quadro de entr
 Contas, movimentos automáticos e manuais, transferências, extratos CSV com conciliação, previsão.
 - Falta: referências MB/MB Way, avisos de vencimento por email, formatos de extrato específicos de cada banco
 
+## Ferramentas de simulação e correção ✅
+Empresa de testes, simulador salarial, pré-visualização de documentos (vendas, compras, guias) e
+verificação com assistentes de correção (vendas, compras, stocks, logística, RH).
+- Falta: correção de documentos de compra, regularização de IVA, assistentes para RH (reprocessar recibo)
+
 ## Fase 5 — Contabilidade (SNC)
 - Plano de contas SNC, diários, lançamentos, integração automática de vendas/compras/tesouraria
 - Balancetes, extratos, demonstrações financeiras, apuramento de IVA e declaração periódica

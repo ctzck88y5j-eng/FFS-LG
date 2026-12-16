@@ -81,6 +81,35 @@ class PayDto {
 }
 
 @Roles('MANAGER')
+class SimOverridesDto {
+  @IsOptional() @IsNumberString() baseSalary?: string;
+  @IsOptional() @IsNumberString() mealAllowanceDaily?: string;
+  @IsOptional() @IsIn(['CASH', 'CARD']) mealAllowanceType?: string;
+  @IsOptional() @IsString() @MaxLength(10) irsTable?: string;
+  @IsOptional() @IsInt() @Min(0) irsDependents?: number;
+  @IsOptional() @IsString() irsFixedRate?: string | null;
+  @IsOptional() @IsNumberString() socialSecurityRate?: string;
+  @IsOptional() @IsNumberString() employerSocialSecurityRate?: string;
+  @IsOptional() @IsIn(['FULL', 'TWELFTHS']) subsidyMode?: string;
+  @IsOptional() @IsDateString() hireDate?: string;
+}
+class SimAdjustmentDto {
+  @IsOptional() @IsString() description?: string;
+  @IsNumberString() amount: string;
+  @IsOptional() @IsBoolean() irs?: boolean;
+  @IsOptional() @IsBoolean() ss?: boolean;
+}
+class SimulationDto {
+  @IsInt() @Min(2000) @Max(2100) year: number;
+  @IsInt() @Min(1) @Max(12) month: number;
+  @IsOptional() @IsUUID() employeeId?: string | null;
+  @IsOptional() @ValidateNested() @Type(() => SimOverridesDto) overrides?: SimOverridesDto;
+  @IsOptional() @IsBoolean() useRecordedAbsences?: boolean;
+  @IsOptional() absenceDays?: Record<string, number>;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => SimAdjustmentDto) adjustments?: SimAdjustmentDto[];
+  @IsOptional() @IsNumberString() targetNet?: string | null;
+}
+
 @Controller('hr')
 export class HrController {
   constructor(private readonly svc: HrService) {}
@@ -113,6 +142,10 @@ export class HrController {
   }
   @Get('vacations/:year') vacations(@Company() c: CompanyContext, @Param('year', ParseIntPipe) year: number) {
     return this.svc.vacationMap(c.companyId, year);
+  }
+
+  @Post('simulate') simulate(@Company() c: CompanyContext, @Body() dto: SimulationDto) {
+    return this.svc.simulate(c.companyId, dto);
   }
 
   @Get('settings') settings(@Company() c: CompanyContext) {

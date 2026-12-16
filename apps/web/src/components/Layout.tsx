@@ -52,6 +52,14 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
     ],
   },
   { title: 'Análise', items: [{ to: '/relatorios', label: 'Relatórios e SAF-T' }] },
+  {
+    title: 'Ferramentas',
+    items: [
+      { to: '/correcoes', label: 'Verificação e correções', role: 'MANAGER' },
+      { to: '/rh?tab=simulador', label: 'Simulador salarial', role: 'MANAGER' },
+      { to: '/configuracao?tab=testes', label: 'Empresa de testes', role: 'ADMIN' },
+    ],
+  },
   { title: 'Próximos módulos', items: [{ label: 'Contabilidade' }] },
   { title: 'Sistema', items: [{ to: '/configuracao', label: 'Configuração' }] },
 ];
@@ -90,7 +98,7 @@ export function Layout() {
             <select value={company?.id} onChange={(e) => selectCompany(e.target.value)} style={{ width: 'auto' }} aria-label="Empresa">
               {companies.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {c.isSandbox ? `🧪 ${c.name}` : c.name}
                 </option>
               ))}
             </select>
@@ -102,6 +110,19 @@ export function Layout() {
             Sair
           </button>
         </header>
+        {company?.isSandbox && (
+          <div className="sandbox-bar" role="status">
+            <span aria-hidden>🧪</span>
+            <span>
+              <strong>EMPRESA DE TESTES</strong> — pode experimentar à vontade: os documentos emitidos aqui são de formação, não têm valor fiscal e não afetam a empresa real.
+            </span>
+            {companies.some((c) => c.id === company.sandboxOfId) && (
+              <button className="btn small" onClick={() => selectCompany(company.sandboxOfId!)}>
+                Voltar à empresa real
+              </button>
+            )}
+          </div>
+        )}
         <main className="content">
           <Outlet />
         </main>

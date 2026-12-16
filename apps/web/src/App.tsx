@@ -5,6 +5,7 @@ import { useAuth } from './lib/auth';
 import { Agenda, Leads, Tasks } from './pages/Crm';
 import { CustomerList, CustomerView } from './pages/Customers';
 import { Dashboard } from './pages/Dashboard';
+import { Corrections } from './pages/Corrections';
 import { Hr } from './pages/Hr';
 import { Products, Stock } from './pages/Inventory';
 import { Deliveries, Guides } from './pages/Logistics';
@@ -46,6 +47,7 @@ export function App() {
         <Route path="logistica/entregas" element={<Deliveries />} />
         <Route path="tesouraria" element={<Treasury />} />
         <Route path="rh" element={<Hr />} />
+        <Route path="correcoes" element={<Corrections />} />
         <Route path="relatorios" element={<Reports />} />
         <Route path="configuracao" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" />} />

@@ -7,6 +7,8 @@ export interface CompanyRef {
   name: string;
   taxId: string;
   role: 'ADMIN' | 'MANAGER' | 'USER';
+  isSandbox?: boolean;
+  sandboxOfId?: string | null;
 }
 interface AuthState {
   user: { id: string; name: string; email: string } | null;

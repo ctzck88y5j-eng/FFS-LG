@@ -48,6 +48,22 @@ src/
 - **Subconsultas correlacionadas** em Drizzle: escrever a coluna exterior por extenso (`"products"."id"`);
   `${tabela.id}` é gerado sem qualificação e liga-se à tabela interior.
 
+- **Composição de transações**: `withTx(db, outer, fn)` (em `database.module.ts`) usa a transação exterior se
+  existir; os serviços de emissão/anulação (`DocumentsService`, `ReceiptsService`, `PurchasesService`,
+  `InventoryService.manualMovement`) aceitam um último parâmetro opcional `outer?: Tx`.
+- **Simulação** (`modules/simulation`): `SimulationService.run(companyId, fn, commit)` corre `fn` numa transação,
+  lê os efeitos (linhas alteradas nesta transação via `xmin = txid_current()`, criadas via `created_at = now()`,
+  estado anterior lido noutra ligação) e desfaz tudo lançando um erro de rollback — ou confirma se `commit`.
+  É a base da pré-visualização (`POST …/preview`) e dos assistentes de correção.
+- **Correções** (`modules/corrections`): `checks()` devolve problemas por código; cada assistente
+  (fatura, recibo, duplicado, stock, guia, entrega, faturar guias) só usa operações fiscais normais —
+  anulação, nota de crédito, novo documento — nunca altera documentos emitidos.
+- **Empresa de testes** (`core/sandbox.ts`): `companies.is_sandbox`/`sandbox_of_id`. A cópia percorre todas as
+  tabelas com `company_id` (e as tabelas-filho listadas) por ordem topológica das chaves estrangeiras, com uma
+  tabela temporária `_idmap` que troca todos os UUID. Apaga-se pela ordem inversa. PDFs levam a marca
+  "FORMAÇÃO" e não têm QR; o SAF-T é recusado. Tabelas novas com `company_id` são copiadas automaticamente;
+  tabelas-filho sem `company_id` têm de entrar em `CHILD_TABLES`.
+
 ### Acrescentar um módulo (ex.: Contabilidade)
 
 1. Tabelas em `database/schema.ts` numa secção nova; `pnpm --filter @erp/api db:generate` cria a migração.

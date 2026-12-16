@@ -3,7 +3,7 @@ import Decimal from 'decimal.js';
 import { and, desc, eq, gte, lte, sql, type SQL } from 'drizzle-orm';
 import { bad, notFound } from '../../common/errors';
 import { addDays, dec, s4, s6, todayIso } from '../../common/util';
-import { type Database, InjectDb, type Tx } from '../../database/database.module';
+import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
 import { brands, companies, products, stockLevels, stockMovements, warehouses } from '../../database/schema';
 
 /**
@@ -147,8 +147,9 @@ export class InventoryService {
     companyId: string,
     userId: string,
     dto: { productId: string; warehouseId: string; type: 'IN' | 'OUT' | 'ADJUST'; quantity: string; unitCost?: string; date?: string; reference?: string; notes?: string },
+    outer?: Tx,
   ) {
-    return this.db.transaction(async (tx) => {
+    return withTx(this.db, outer, async (tx) => {
       await this.getWarehouse(companyId, dto.warehouseId, tx);
       let q = dec(dto.quantity);
       if (dto.type === 'ADJUST') {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, openFile, post, put, qs } from '../lib/api';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { dmy, eur, today } from '../lib/format';
 import { Badge, DataTable, Field, Loading, Modal, PageHead, Tabs, useAction, useForm } from '../components/ui';
@@ -10,7 +11,10 @@ const RUN_STATUS: Record<string, string> = { DRAFT: 'Rascunho', CLOSED: 'Fechado
 const CONTRACTS: Record<string, string> = { SEM_TERMO: 'Sem termo', TERMO_CERTO: 'Termo certo', TERMO_INCERTO: 'Termo incerto', ESTAGIO: 'Estágio', OUTRO: 'Outro' };
 
 export function Hr() {
-  const [tab, setTab] = useState<'colaboradores' | 'ausencias' | 'processamento' | 'parametros'>('processamento');
+  type Tab = 'colaboradores' | 'ausencias' | 'processamento' | 'parametros' | 'simulador';
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get('tab') as Tab) || 'processamento';
+  const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
   return (
     <>
       <PageHead title="Recursos humanos" sub="Colaboradores, férias e faltas, processamento salarial e recibos de vencimento" />
@@ -20,6 +24,7 @@ export function Hr() {
           ['colaboradores', 'Colaboradores'],
           ['ausencias', 'Férias e ausências'],
           ['parametros', 'Parâmetros e tabelas IRS'],
+          ['simulador', 'Simulador salarial'],
         ]}
         value={tab}
         onChange={setTab}
@@ -28,6 +33,7 @@ export function Hr() {
       {tab === 'ausencias' && <Absences />}
       {tab === 'processamento' && <Payroll />}
       {tab === 'parametros' && <HrSettings />}
+      {tab === 'simulador' && <PayrollSimulator />}
     </>
   );
 }
@@ -792,6 +798,275 @@ function SettingsForm({ s, disabled }: { s: any; disabled: boolean }) {
         </button>
       )}
       <p className="muted small">Confirme anualmente os limites de isenção do subsídio de refeição. Os feriados nacionais (incluindo Sexta-feira Santa, Páscoa e Corpo de Deus) são calculados automaticamente.</p>
+    </div>
+  );
+}
+
+// ───────────── simulador salarial ─────────────
+
+const SIM_ABSENCES: Array<[string, string]> = [
+  ['FALTA_INJUSTIFICADA', 'Faltas injustificadas (dias úteis)'],
+  ['FALTA_JUSTIFICADA', 'Faltas justificadas (dias úteis)'],
+  ['BAIXA', 'Baixa médica (dias seguidos)'],
+  ['LICENCA_PARENTAL', 'Licença parental (dias seguidos)'],
+  ['FERIAS', 'Férias (dias úteis)'],
+];
+
+/** Simula recibos sem gravar: para um colaborador (com alterações) ou valores livres; procura o bruto para um líquido. */
+function PayrollSimulator() {
+  const now = new Date();
+  const { data: employees = [] } = useQuery({ queryKey: ['employees-sim'], queryFn: () => get<any[]>('/hr/employees') });
+  const [employeeId, setEmployeeId] = useState('');
+  const [year, setYear] = useState(now.getFullYear());
+  const [month, setMonth] = useState(now.getMonth() + 1);
+  const f = useForm({ baseSalary: '1000', mealAllowanceDaily: '6.00', mealAllowanceType: 'CARD', irsTable: 'I', irsDependents: '0', irsFixedRate: '', subsidyMode: 'FULL', hireDate: `${now.getFullYear() - 1}-01-01` });
+  const [useRecorded, setUseRecorded] = useState(true);
+  const [absenceDays, setAbsenceDays] = useState<Record<string, string>>({});
+  const [adjustments, setAdjustments] = useState<Array<{ description: string; amount: string; irs: boolean; ss: boolean }>>([]);
+  const [targetNet, setTargetNet] = useState('');
+  const [result, setResult] = useState<any>(null);
+  const { run, busy } = useAction();
+
+  const pickEmployee = (id: string) => {
+    setEmployeeId(id);
+    const e = employees.find((x) => x.id === id);
+    if (e)
+      f.setValues({
+        baseSalary: e.baseSalary,
+        mealAllowanceDaily: e.mealAllowanceDaily,
+        mealAllowanceType: e.mealAllowanceType,
+        irsTable: e.irsTable,
+        irsDependents: String(e.irsDependents),
+        irsFixedRate: e.irsFixedRate ?? '',
+        subsidyMode: e.subsidyMode,
+        hireDate: e.hireDate,
+      });
+    setResult(null);
+  };
+
+  const simulate = () =>
+    run(async () => {
+      const v = f.values;
+      const r = await post('/hr/simulate', {
+        year: Number(year),
+        month: Number(month),
+        employeeId: employeeId || undefined,
+        useRecordedAbsences: !!employeeId && useRecorded,
+        overrides: { ...v, irsDependents: Number(v.irsDependents) || 0, irsFixedRate: v.irsFixedRate || null },
+        absenceDays: Object.fromEntries(Object.entries(absenceDays).filter(([, n]) => Number(n) > 0).map(([k, n]) => [k, Number(n)])),
+        adjustments: adjustments.filter((a) => Number(a.amount)),
+        targetNet: targetNet || undefined,
+      });
+      setResult(r);
+    });
+
+  const r = result?.result;
+  return (
+    <div className="grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(320px, 420px) 1fr', gap: 16, alignItems: 'start' }}>
+      <div className="card" style={{ display: 'grid', gap: 12 }}>
+        <div className="alert info">Simulação: nada é gravado. Use-a para confirmar um recibo, preparar uma proposta salarial ou ver o efeito de faltas e prémios.</div>
+        <Field label="Colaborador">
+          <select value={employeeId} onChange={(e) => pickEmployee(e.target.value)}>
+            <option value="">— Valores livres (proposta, novo colaborador) —</option>
+            {employees.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.number} · {e.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <div className="form-grid">
+          <Field label="Mês">
+            <select value={month} onChange={(e) => setMonth(Number(e.target.value))}>
+              {MONTHS.map((m, i) => (
+                <option key={m} value={i + 1}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Ano">
+            <input type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} />
+          </Field>
+          <Field label="Vencimento base (€)">
+            <input inputMode="decimal" {...f.bind('baseSalary')} />
+          </Field>
+          <Field label="Subsídios">
+            <select {...f.bind('subsidyMode')}>
+              <option value="FULL">Por inteiro (jun./nov.)</option>
+              <option value="TWELFTHS">Em duodécimos</option>
+            </select>
+          </Field>
+          <Field label="Sub. refeição / dia (€)">
+            <input inputMode="decimal" {...f.bind('mealAllowanceDaily')} />
+          </Field>
+          <Field label="Pago em">
+            <select {...f.bind('mealAllowanceType')}>
+              <option value="CARD">Cartão</option>
+              <option value="CASH">Dinheiro</option>
+            </select>
+          </Field>
+          <Field label="Tabela IRS">
+            <input {...f.bind('irsTable')} />
+          </Field>
+          <Field label="Dependentes">
+            <input type="number" min={0} {...f.bind('irsDependents')} />
+          </Field>
+          <Field label="Taxa fixa IRS (%)">
+            <input inputMode="decimal" placeholder="vazio = tabela" {...f.bind('irsFixedRate')} />
+          </Field>
+          <Field label="Admissão">
+            <input type="date" {...f.bind('hireDate')} />
+          </Field>
+        </div>
+        <fieldset className="plain">
+          <legend>Ausências a simular</legend>
+          {employeeId && (
+            <label className="field check">
+              <input type="checkbox" checked={useRecorded} onChange={(e) => setUseRecorded(e.target.checked)} /> Incluir as ausências já registadas
+            </label>
+          )}
+          <div className="form-grid">
+            {SIM_ABSENCES.map(([k, label]) => (
+              <Field key={k} label={label}>
+                <input type="number" min={0} value={absenceDays[k] ?? ''} onChange={(e) => setAbsenceDays({ ...absenceDays, [k]: e.target.value })} />
+              </Field>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset className="plain">
+          <legend>Prémios, horas extra e descontos</legend>
+          {adjustments.map((a, i) => (
+            <div key={i} className="row" style={{ alignItems: 'end' }}>
+              <Field label="Descrição">
+                <input value={a.description} onChange={(e) => setAdjustments(adjustments.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} />
+              </Field>
+              <Field label="Valor (€, negativo = desconto)">
+                <input inputMode="decimal" value={a.amount} onChange={(e) => setAdjustments(adjustments.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} />
+              </Field>
+              <label className="field check">
+                <input type="checkbox" checked={a.irs && a.ss} onChange={(e) => setAdjustments(adjustments.map((x, j) => (j === i ? { ...x, irs: e.target.checked, ss: e.target.checked } : x)))} /> IRS/SS
+              </label>
+              <button className="btn icon" aria-label="Remover" onClick={() => setAdjustments(adjustments.filter((_, j) => j !== i))}>
+                ✕
+              </button>
+            </div>
+          ))}
+          <button className="btn small" onClick={() => setAdjustments([...adjustments, { description: 'Prémio', amount: '', irs: true, ss: true }])}>
+            + Adicionar
+          </button>
+        </fieldset>
+        <Field label="Líquido pretendido (opcional: calcula o vencimento base necessário)">
+          <input inputMode="decimal" value={targetNet} onChange={(e) => setTargetNet(e.target.value)} placeholder="ex.: 1200" />
+        </Field>
+        <button className="btn primary" disabled={busy} onClick={simulate}>
+          Simular
+        </button>
+      </div>
+
+      <div style={{ display: 'grid', gap: 16 }}>
+        {!r ? (
+          <div className="card empty">Preencha os dados e carregue em Simular.</div>
+        ) : (
+          <>
+            {result.solvedBaseSalary && (
+              <div className="alert info">
+                Para um líquido de <strong>{eur(targetNet)}</strong> em {MONTHS[month - 1]}, o vencimento base tem de ser <strong>{eur(result.solvedBaseSalary)}</strong>.
+              </div>
+            )}
+            {!result.hasIrsTable && !f.values.irsFixedRate && (
+              <div className="alert">Não há tabela de IRS {f.values.irsTable} para {year}: importe-a em Parâmetros e tabelas IRS (a retenção aparece a zero).</div>
+            )}
+            {r.warnings.map((w: string) => (
+              <div className="alert" key={w}>
+                {w}
+              </div>
+            ))}
+            <div className="kpis" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+              {[
+                ['Ilíquido', r.grossTotal],
+                ['IRS', r.irs],
+                ['Seg. Social', r.ss],
+                ['Líquido', r.net],
+                ['Custo empresa', result.companyCost],
+              ].map(([k, v]) => (
+                <div className="card kpi" key={k}>
+                  <div className="label">{k}</div>
+                  <div className="value">{eur(v)}</div>
+                </div>
+              ))}
+            </div>
+            <div className="card">
+              <h2 style={{ marginTop: 0 }}>
+                Recibo simulado · {MONTHS[month - 1]} {year}
+              </h2>
+              <table className="compact">
+                <thead>
+                  <tr>
+                    <th>Descrição</th>
+                    <th className="num">Qtd.</th>
+                    <th className="num">Abonos</th>
+                    <th className="num">Descontos</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {r.items
+                    .filter((it: any) => it.kind !== 'INFO' || it.code === 'FERIAS' || it.code === 'SREF_TRIB')
+                    .map((it: any, i: number) => (
+                      <tr key={i} className={it.kind === 'INFO' ? 'muted' : ''}>
+                        <td>{it.description}</td>
+                        <td className="num">{it.quantity ?? ''}</td>
+                        <td className="num">{it.kind === 'EARNING' ? eur(it.amount) : it.code === 'SREF_TRIB' ? `(${eur(it.amount)})` : ''}</td>
+                        <td className="num">{it.kind === 'DEDUCTION' ? eur(it.amount) : ''}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+              <p className="muted small">
+                Dias úteis trabalhados: {r.workedDays} · Base TSU {eur(r.ssBase)} · Rendimento sujeito a IRS {eur(r.irsBase)} · TSU da empresa {eur(r.employerSs)}
+              </p>
+            </div>
+            <div className="card">
+              <h2 style={{ marginTop: 0 }}>Projeção anual (sem ausências nem prémios)</h2>
+              <table className="compact">
+                <thead>
+                  <tr>
+                    <th>Mês</th>
+                    <th className="num">Ilíquido</th>
+                    <th className="num">IRS</th>
+                    <th className="num">Líquido</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.annual.months.map((m: any) => (
+                    <tr key={m.month}>
+                      <td>{MONTHS[m.month - 1]}</td>
+                      <td className="num">{eur(m.gross)}</td>
+                      <td className="num">{eur(m.irs)}</td>
+                      <td className="num">{eur(m.net)}</td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td>
+                      <strong>Ano</strong>
+                    </td>
+                    <td className="num">
+                      <strong>{eur(result.annual.grossTotal)}</strong>
+                    </td>
+                    <td className="num">{eur(result.annual.irs)}</td>
+                    <td className="num">
+                      <strong>{eur(result.annual.net)}</strong>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <p className="muted small">
+                Segurança Social do trabalhador {eur(result.annual.ss)} · TSU da empresa {eur(result.annual.employerSs)} · <strong>custo anual para a empresa {eur(result.annual.companyCost)}</strong>
+              </p>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
