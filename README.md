@@ -27,6 +27,13 @@ A interface usa um verde seco (#5f6f2a) com contraste AA e cores de gráfico tes
 
 Parte do modelo comercial (ficha de cliente, agenda, prospetos, estados do stock, marcas por prefixo de código) foi herdada do dashboard *To Mate*.
 
+## Experimentar sem instalar (GitHub Codespaces)
+
+[![Abrir no GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/ctzck88y5j-eng/FFS-LG?ref=claude/charming-wright-bsi07c)
+
+Ambiente privado no browser, com o programa, a base de dados e os dados de demonstração já instalados
+(`demo@ffs.pt` / `demo1234`). Ver `.devcontainer/LEIA-ME.md`.
+
 ## Arranque rápido
 
 Requisitos: Node.js 22+, pnpm 10+, PostgreSQL 16 (ou `docker compose up -d`).

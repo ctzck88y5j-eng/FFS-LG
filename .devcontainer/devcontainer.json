@@ -1,0 +1,17 @@
+{
+  "name": "FFS ERP — simulação e melhorias",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "forwardPorts": [5173, 3000],
+  "portsAttributes": {
+    "5173": { "label": "FFS ERP", "onAutoForward": "openBrowser" },
+    "3000": { "label": "API", "onAutoForward": "silent" }
+  },
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "bash .devcontainer/start.sh",
+  "customizations": {
+    "codespaces": { "openFiles": [".devcontainer/LEIA-ME.md"] },
+    "vscode": { "extensions": ["dbaeumer.vscode-eslint"] }
+  }
+}
