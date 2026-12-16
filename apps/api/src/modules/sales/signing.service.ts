@@ -16,6 +16,13 @@ export class SigningService implements OnModuleInit {
   publicKey = '';
 
   onModuleInit() {
+    // Alternativa ao ficheiro: a chave em PEM numa variável de ambiente (alojamento sem disco persistente).
+    const fromEnv = process.env.SIGNING_KEY?.replace(/\\n/g, '\n').trim();
+    if (fromEnv) {
+      this.privateKey = fromEnv;
+      this.publicKey = createPublicKey(this.privateKey).export({ type: 'spki', format: 'pem' }).toString();
+      return;
+    }
     const file = path.resolve(config.signingKeyPath);
     if (!fs.existsSync(file)) {
       if (config.fiscalStrict) throw new Error(`Chave de assinatura não encontrada em ${file}`);

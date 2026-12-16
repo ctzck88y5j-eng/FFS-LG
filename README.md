@@ -45,6 +45,21 @@ Sem dados de demonstração, o primeiro acesso pede para criar o administrador e
 
 Testes: `pnpm --filter @erp/api test` (núcleo fiscal: NIF, totais, hash, ATCUD, QR).
 
+## Pôr na internet (Render)
+
+O repositório traz um `Dockerfile` (API e interface web no mesmo endereço) e um `render.yaml`.
+
+1. Crie conta em [render.com](https://render.com) e ligue o GitHub.
+2. **New → Blueprint** → escolha este repositório e o ramo → **Apply**. É criada a base de dados e o serviço web.
+3. Ao fim de alguns minutos o endereço `https://ffs-erp-….onrender.com` fica disponível.
+   Com `DEMO_DATA=true` entra com `demo@ffs.pt` / `demo1234` — **mude a palavra-passe ou ponha `DEMO_DATA=false`**,
+   porque o endereço é público.
+
+Plano gratuito: o serviço adormece após 15 min sem uso (o primeiro acesso demora ~1 min) e a base de dados
+gratuita expira ao fim de 30 dias — para uso real escolha planos pagos. Sem disco persistente, defina a chave de
+assinatura na variável `SIGNING_KEY` (PEM, com `\n` nas quebras de linha); senão é gerada uma nova a cada arranque.
+A mesma imagem Docker funciona noutros serviços (Railway, Fly.io, um servidor próprio): basta `DATABASE_URL` e `JWT_SECRET`.
+
 ## Documentação
 
 - [docs/ARQUITETURA.md](docs/ARQUITETURA.md) — estrutura, convenções e como acrescentar um módulo
