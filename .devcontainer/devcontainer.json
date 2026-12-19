@@ -4,17 +4,12 @@
   "service": "app",
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
   "forwardPorts": [
-    5173,
     3000
   ],
   "portsAttributes": {
-    "5173": {
+    "3000": {
       "label": "FFS ERP",
       "onAutoForward": "openBrowser"
-    },
-    "3000": {
-      "label": "API",
-      "onAutoForward": "silent"
     }
   },
   "postCreateCommand": "bash .devcontainer/setup.sh",

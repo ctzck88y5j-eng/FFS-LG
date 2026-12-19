@@ -1,6 +1,7 @@
 #!/bin/bash
 # Corre uma vez, quando o ambiente é criado: dependências, base de dados e dados de demonstração.
 set -e
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 sudo corepack enable
 corepack prepare pnpm@10.28.0 --activate
 pnpm install
