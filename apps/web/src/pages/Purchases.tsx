@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { get, post, put, qs } from '../lib/api';
+import { get, openFile, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { scanInvoiceFile } from '../lib/invoiceScan';
 import { EffectsView, type Simulation } from '../components/Effects';
@@ -278,7 +278,25 @@ export function PurchaseList() {
   );
 }
 
-type PLine = { key: number; product: ProductRef | null; productId: string; description: string; quantity: string; unitCost: string; discountPct: string; taxPercentage: string; originLineId?: string | null; scanned?: boolean };
+type PLine = {
+  key: number;
+  product: ProductRef | null;
+  productId: string;
+  description: string;
+  quantity: string;
+  unitCost: string;
+  discountPct: string;
+  taxPercentage: string;
+  originLineId?: string | null;
+  scanned?: boolean;
+  /** Receção: quantidade que vinha na guia (a recebida é `quantity`) */
+  docQty?: string;
+  reason?: string;
+  note?: string;
+};
+const REASONS = ['Partida', 'Em falta', 'A mais', 'Recusada', 'Outro'];
+/** Há diferença entre a guia e o que foi recebido? */
+const differs = (l: PLine) => l.docQty !== undefined && l.docQty !== '' && Number(l.docQty) !== Number(l.quantity);
 let pKey = 1;
 const emptyPLine = (): PLine => ({ key: pKey++, product: null, productId: '', description: '', quantity: '1', unitCost: '0', discountPct: '0', taxPercentage: '0' });
 
@@ -292,7 +310,18 @@ interface ReadResult {
   reference: string | null;
   date: string | null;
   dueDate: string | null;
-  lines: Array<{ productId: string | null; productCode: string | null; productDescription: string | null; match: string | null; code: string | null; description: string; quantity: string; unitCost: string; discountPct: string; taxPercentage: string }>;
+  lines: Array<{
+    productId: string | null;
+    productCode: string | null;
+    productDescription: string | null;
+    match: string | null;
+    code: string | null;
+    description: string;
+    quantity: string;
+    unitCost: string;
+    discountPct: string;
+    taxPercentage: string;
+  }>;
   expected: { taxes: Array<{ region: string; code: string; base: string; tax: string }>; grossTotal: string } | null;
   warnings: string[];
 }
@@ -320,6 +349,8 @@ export function PurchaseForm() {
   const [lines, setLines] = useState<PLine[]>([emptyPLine()]);
   const [scan, setScan] = useState<ReadResult | null>(null);
   const [scanning, setScanning] = useState('');
+  const [file, setFile] = useState<{ name: string; mimeType: string; data: string } | null>(null);
+  const isVGR = type === 'VGR';
   const fileRef = useRef<HTMLInputElement>(null);
   const { data: warehouses = [] } = useQuery({ queryKey: ['warehouses'], queryFn: () => get('/inventory/warehouses') });
 
@@ -334,7 +365,20 @@ export function PurchaseForm() {
         setSupplier(await get(`/suppliers/${tpl.supplierId}`));
         setOrigin({ id: src.id, fullNumber: src.fullNumber });
         if (tpl.warehouseId) setWarehouseId(tpl.warehouseId);
-        setLines(tpl.lines.map((l: any) => ({ key: pKey++, product: null, productId: l.productId, description: l.description, quantity: String(Number(l.quantity)), unitCost: String(Number(l.unitCost)), discountPct: String(Number(l.discountPct)), taxPercentage: String(Number(l.taxPercentage)), originLineId: l.originLineId })));
+        setLines(
+          tpl.lines.map((l: any) => ({
+            key: pKey++,
+            product: null,
+            productId: l.productId,
+            description: l.description,
+            quantity: String(Number(l.quantity)),
+            unitCost: String(Number(l.unitCost)),
+            discountPct: String(Number(l.discountPct)),
+            taxPercentage: String(Number(l.taxPercentage)),
+            originLineId: l.originLineId,
+            docQty: type === 'VGR' ? String(Number(l.quantity)) : undefined,
+          })),
+        );
       })().catch(() => {});
   }, []); // eslint-disable-line
 
@@ -343,28 +387,36 @@ export function PurchaseForm() {
       try {
         setScanning('A procurar o código QR…');
         const f = await scanInvoiceFile(file);
-        setScanning(f.qr ? 'QR lido. A preparar o lançamento…' : 'A ler a fatura…');
-        const r = await post<ReadResult>('/purchases/read-invoice', f);
+        // o ficheiro fica guardado com o documento (as fotografias vão reduzidas, em JPEG)
+        setFile({ name: f.mediaType === 'application/pdf' ? file.name : file.name.replace(/\.[^.]+$/, '') + '.jpg', mimeType: f.mediaType, data: f.data });
+        setScanning(f.qr ? 'QR lido. A preparar o lançamento…' : isVGR ? 'A ler a guia…' : 'A ler a fatura…');
+        const r = await post<ReadResult>('/purchases/read-invoice', { ...f, kind: isVGR ? 'transport' : 'invoice' });
         setScan(r);
         if (r.reference) setRef(r.reference);
         if (r.date) setDate(r.date);
         if (r.dueDate) setDueDate(r.dueDate);
         if (r.supplier) setSupplier(await get<SupplierRef>(`/suppliers/${r.supplier.id}`));
-        if (r.lines.length)
+        if (r.lines.length) {
+          // sem preço na guia: usa o último custo do artigo
+          const costs = await Promise.all(
+            r.lines.map((l) => (l.productId && (l.unitCost === '' || l.taxPercentage === '') ? get(`/products/${l.productId}`).catch(() => null) : Promise.resolve(null))),
+          );
           setLines([
-            ...r.lines.map((l) => ({
+            ...r.lines.map((l, i) => ({
               key: pKey++,
               product: l.productId ? ({ id: l.productId, code: l.productCode ?? '', description: l.productDescription ?? l.description } as ProductRef) : null,
               productId: l.productId ?? '',
               description: l.productDescription ?? l.description,
               quantity: String(Number(l.quantity)),
-              unitCost: String(Number(l.unitCost)),
+              unitCost: l.unitCost === '' ? String(Number(costs[i]?.lastCost ?? 0)) : String(Number(l.unitCost)),
               discountPct: String(Number(l.discountPct)),
-              taxPercentage: String(Number(l.taxPercentage)),
+              taxPercentage: l.taxPercentage === '' ? String(Number(costs[i]?.taxPercentage ?? 0)) : String(Number(l.taxPercentage)),
               scanned: true,
+              docQty: isVGR ? String(Number(l.quantity)) : undefined,
             })),
             emptyPLine(),
           ]);
+        }
       } finally {
         setScanning('');
         if (fileRef.current) fileRef.current.value = '';
@@ -385,14 +437,19 @@ export function PurchaseForm() {
     if (!p) return;
     get(`/products/${p.id}`).then((full) => {
       const scanned = lines.find((l) => l.key === key)?.scanned;
-      setLine(key, scanned ? { product: p, productId: p.id, description: p.description } : { product: p, productId: p.id, description: p.description, unitCost: String(Number(full.lastCost ?? 0)), taxPercentage: String(Number(p.taxPercentage)) });
+      setLine(
+        key,
+        scanned
+          ? { product: p, productId: p.id, description: p.description }
+          : { product: p, productId: p.id, description: p.description, unitCost: String(Number(full.lastCost ?? 0)), taxPercentage: String(Number(p.taxPercentage)) },
+      );
       setLines((ls) => (ls[ls.length - 1].productId ? [...ls, emptyPLine()] : ls));
     });
   };
   const calc = lines
     .filter((l) => l.productId)
     .map((l) => {
-      const net = Math.round(Number(l.quantity) * Number(l.unitCost) * (1 - Number(l.discountPct) / 100) * 100) / 100;
+      const net = Math.round(Number(l.quantity || 0) * Number(l.unitCost) * (1 - Number(l.discountPct) / 100) * 100) / 100;
       return { ...l, net, tax: Math.round(net * Number(l.taxPercentage)) / 100 };
     });
   const net = calc.reduce((s, l) => s + l.net, 0);
@@ -411,10 +468,23 @@ export function PurchaseForm() {
       originId: origin?.id,
       returnStock: type === 'VNC' ? returnStock : undefined,
       notes: notes || undefined,
-      lines: calc.map((l) => ({ productId: l.productId, description: l.description, quantity: l.quantity, unitCost: l.unitCost, discountPct: l.discountPct, taxPercentage: l.taxPercentage, originLineId: l.originLineId || undefined })),
+      lines: calc.map((l) => ({
+        productId: l.productId,
+        description: l.description,
+        quantity: String(Number(l.quantity || 0)),
+        unitCost: l.unitCost,
+        discountPct: l.discountPct,
+        taxPercentage: l.taxPercentage,
+        originLineId: l.originLineId || undefined,
+        ...(isVGR && l.docQty !== undefined && l.docQty !== ''
+          ? { documentQuantity: String(Number(l.docQty)), differenceReason: differs(l) ? (l.reason ?? '') : '', differenceNote: differs(l) ? (l.note ?? '') : '' }
+          : {}),
+      })),
+      file: file ?? undefined,
     };
   };
   const [preview, setPreview] = useState<Simulation | null>(null);
+  const missingReason = isVGR ? calc.findIndex((l) => differs(l) && !l.reason) : -1;
   const simulate = () => run(async () => setPreview(await post<Simulation>('/purchases/preview', payload())));
 
   const submit = () =>
@@ -426,25 +496,47 @@ export function PurchaseForm() {
 
   return (
     <>
-      <PageHead title={`Novo · ${DOC_NAMES[type]}`} sub={type === 'VFT' ? 'Registe a fatura recebida do fornecedor. Se não vier de uma receção, dá entrada do stock ao custo indicado.' : undefined}>
+      <PageHead
+        title={`Novo · ${DOC_NAMES[type]}`}
+        sub={
+          type === 'VFT'
+            ? 'Registe a fatura recebida do fornecedor. Se não vier de uma receção, dá entrada do stock ao custo indicado.'
+            : isVGR
+              ? 'Fotografe ou escolha o PDF da guia de transporte: as linhas são preenchidas. Antes de registar, corrija o que foi recebido (ex.: unidades partidas na descarga).'
+              : undefined
+        }
+      >
         <button className="btn" onClick={() => nav(-1)}>
           Cancelar
         </button>
-        {(type === 'VFT' || type === 'VNC') && (
+        {(type === 'VFT' || type === 'VNC' || isVGR) && (
           <>
             <input ref={fileRef} type="file" accept="image/*,application/pdf" hidden onChange={(e) => e.target.files?.[0] && readInvoice(e.target.files[0])} />
-            <button className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>
-              {scanning ? 'A ler…' : 'Ler fatura (foto ou PDF)'}
+            <button className={`btn${isVGR && !file ? ' primary' : ''}`} disabled={busy} onClick={() => fileRef.current?.click()}>
+              {scanning ? 'A ler…' : isVGR ? '📷 Guia de transporte (foto ou PDF)' : 'Ler fatura (foto ou PDF)'}
             </button>
           </>
         )}
-        <button className="btn" disabled={busy || !supplier || !calc.length} onClick={simulate}>
+        <button className="btn" disabled={busy || !supplier || !calc.length || missingReason >= 0} onClick={simulate}>
           Pré-visualizar
         </button>
-        <button className="btn primary" disabled={busy || !supplier || !calc.length} onClick={submit}>
+        <button className="btn primary" disabled={busy || !supplier || !calc.length || missingReason >= 0} onClick={submit}>
           Registar
         </button>
       </PageHead>
+      {missingReason >= 0 && (
+        <div className="alert error" style={{ marginBottom: 12 }}>
+          Linha {lines.findIndex((l) => l.key === calc[missingReason].key) + 1}: a quantidade recebida é diferente da guia — indique o motivo.
+        </div>
+      )}
+      {file && (
+        <div className="sim-banner" style={{ marginBottom: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
+          📎 <strong>{file.name}</strong> fica guardado com o documento.
+          <button className="btn small" onClick={() => setFile(null)}>
+            Retirar
+          </button>
+        </div>
+      )}
       {preview && (
         <Modal
           wide
@@ -468,7 +560,7 @@ export function PurchaseForm() {
         </Modal>
       )}
       {scanning && <div className="sim-banner">{scanning}</div>}
-      {scan && <ScanPanel scan={scan} lines={calc} onCreateSupplier={createScannedSupplier} onClose={() => setScan(null)} busy={busy} />}
+      {scan && <ScanPanel transport={isVGR} scan={scan} lines={calc} onCreateSupplier={createScannedSupplier} onClose={() => setScan(null)} busy={busy} />}
       <div className="card">
         <div className="form-grid">
           <Field label="Tipo">
@@ -524,11 +616,27 @@ export function PurchaseForm() {
               <tr>
                 <th style={{ minWidth: 240 }}>Artigo</th>
                 <th>Descrição</th>
-                <th className="num" style={{ width: 90 }}>Qtd.</th>
-                <th className="num" style={{ width: 110 }}>Custo unit.</th>
-                <th className="num" style={{ width: 80 }}>Desc. %</th>
-                <th className="num" style={{ width: 80 }}>IVA %</th>
-                <th className="num" style={{ width: 110 }}>Total s/ IVA</th>
+                {isVGR && (
+                  <th className="num" style={{ width: 90 }} title="Quantidade indicada na guia de transporte">
+                    Qtd. guia
+                  </th>
+                )}
+                <th className="num" style={{ width: 90 }}>
+                  {isVGR ? 'Recebida' : 'Qtd.'}
+                </th>
+                {isVGR && <th style={{ width: 190 }}>Diferença</th>}
+                <th className="num" style={{ width: 110 }}>
+                  Custo unit.
+                </th>
+                <th className="num" style={{ width: 80 }}>
+                  Desc. %
+                </th>
+                <th className="num" style={{ width: 80 }}>
+                  IVA %
+                </th>
+                <th className="num" style={{ width: 110 }}>
+                  Total s/ IVA
+                </th>
                 <th />
               </tr>
             </thead>
@@ -537,13 +645,70 @@ export function PurchaseForm() {
                 const c = calc.find((x) => x.key === l.key);
                 return (
                   <tr key={l.key}>
-                    <td>{l.product || !l.productId ? <ProductPicker value={l.product} onChange={(p) => pick(l.key, p)} placeholder="Código ou descrição" /> : <span className="muted">{l.description}</span>}</td>
+                    <td>
+                      {l.product || !l.productId ? (
+                        <ProductPicker value={l.product} onChange={(p) => pick(l.key, p)} placeholder="Código ou descrição" />
+                      ) : (
+                        <span className="muted">{l.description}</span>
+                      )}
+                    </td>
                     <td>
                       <input value={l.description} onChange={(e) => setLine(l.key, { description: e.target.value })} />
                     </td>
+                    {isVGR && (
+                      <td>
+                        <input
+                          className="right"
+                          inputMode="decimal"
+                          value={l.docQty ?? ''}
+                          placeholder={l.productId ? l.quantity : ''}
+                          onChange={(e) => setLine(l.key, { docQty: e.target.value.replace(',', '.') })}
+                          aria-label="Quantidade na guia"
+                        />
+                      </td>
+                    )}
                     <td>
-                      <input className="right" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value.replace(',', '.') })} />
+                      <input
+                        className="right"
+                        inputMode="decimal"
+                        value={l.quantity}
+                        onChange={(e) => setLine(l.key, { quantity: e.target.value.replace(',', '.') })}
+                        aria-label={isVGR ? 'Quantidade recebida' : 'Quantidade'}
+                        style={isVGR && differs(l) ? { borderColor: 'var(--orange, #c77700)', background: '#fff6e5' } : undefined}
+                      />
                     </td>
+                    {isVGR && (
+                      <td>
+                        {differs(l) ? (
+                          <>
+                            <div className="small" style={{ color: Number(l.quantity) < Number(l.docQty) ? 'var(--red)' : 'var(--text-2)', fontWeight: 600 }}>
+                              {Number(l.quantity) - Number(l.docQty) > 0 ? '+' : ''}
+                              {qty(Number(l.quantity) - Number(l.docQty))}
+                            </div>
+                            <select
+                              value={l.reason ?? ''}
+                              onChange={(e) => setLine(l.key, { reason: e.target.value })}
+                              aria-label="Motivo"
+                              style={!l.reason ? { borderColor: 'var(--red)' } : undefined}
+                            >
+                              <option value="">Motivo…</option>
+                              {REASONS.map((x) => (
+                                <option key={x}>{x}</option>
+                              ))}
+                            </select>
+                            <input
+                              value={l.note ?? ''}
+                              onChange={(e) => setLine(l.key, { note: e.target.value })}
+                              placeholder="Observação (ex.: partido na descarga)"
+                              style={{ marginTop: 4 }}
+                              aria-label="Observação"
+                            />
+                          </>
+                        ) : (
+                          <span className="muted small">{l.productId ? 'Conforme' : ''}</span>
+                        )}
+                      </td>
+                    )}
                     <td>
                       <input className="right" inputMode="decimal" value={l.unitCost} onChange={(e) => setLine(l.key, { unitCost: e.target.value.replace(',', '.') })} />
                     </td>
@@ -690,7 +855,29 @@ export function PurchaseView() {
           columns={[
             { h: 'Código', r: (l: any) => l.productCode },
             { h: 'Descrição', r: (l: any) => l.description },
-            { h: 'Qtd.', num: true, r: (l: any) => `${qty(l.quantity)} ${l.unit}` },
+            ...(d.documentType === 'VGR' && d.lines.some((l: any) => l.documentQuantity != null)
+              ? [{ h: 'Qtd. guia', num: true, r: (l: any) => (l.documentQuantity != null ? qty(l.documentQuantity) : '') }]
+              : []),
+            { h: d.documentType === 'VGR' ? 'Recebida' : 'Qtd.', num: true, r: (l: any) => `${qty(l.quantity)} ${l.unit}` },
+            ...(d.lines.some((l: any) => l.differenceReason)
+              ? [
+                  {
+                    h: 'Diferença',
+                    r: (l: any) =>
+                      l.differenceReason ? (
+                        <span>
+                          <Badge
+                            color={Number(l.quantity) < Number(l.documentQuantity) ? 'red' : 'orange'}
+                            label={`${Number(l.quantity) - Number(l.documentQuantity) > 0 ? '+' : ''}${qty(Number(l.quantity) - Number(l.documentQuantity))} · ${l.differenceReason}`}
+                          />
+                          {l.differenceNote && <div className="muted small">{l.differenceNote}</div>}
+                        </span>
+                      ) : (
+                        ''
+                      ),
+                  },
+                ]
+              : []),
             ...(d.documentType === 'ECF' ? [{ h: 'Recebido', num: true, r: (l: any) => qty(l.receivedQty) }] : []),
             { h: 'Custo', num: true, r: (l: any) => eur(l.unitCost) },
             { h: 'Desc.', num: true, r: (l: any) => (Number(l.discountPct) ? `${n2(l.discountPct)}%` : '') },
@@ -699,6 +886,32 @@ export function PurchaseView() {
           ]}
         />
       </div>
+      {d.lines.some((l: any) => l.differenceReason) && (
+        <div className="alert mt" style={{ background: '#fff6e5', border: '1px solid #f0c36d', color: '#6b4a00' }}>
+          <strong>Diferenças na receção:</strong>{' '}
+          {d.lines
+            .filter((l: any) => l.differenceReason)
+            .map((l: any) => `${l.productCode} ${qty(Number(l.quantity) - Number(l.documentQuantity))} (${l.differenceReason.toLowerCase()})`)
+            .join(' · ')}
+          . Só entrou em stock o que foi recebido. Ao registar a fatura, confirme que o fornecedor não cobra o que não chegou (ou peça nota de crédito).
+        </div>
+      )}
+      {d.files?.length > 0 && (
+        <div className="card mt">
+          <h3>{d.documentType === 'VGR' ? 'Guia de transporte' : 'Documento digitalizado'}</h3>
+          {d.files.map((f: any) => (
+            <div key={f.id} className="row">
+              <a href="#" onClick={(e) => (e.preventDefault(), run(() => openFile(`/purchases/files/${f.id}`)))}>
+                {f.mimeType === 'application/pdf' ? '📄' : '🖼️'} {f.name}
+              </a>
+              <span className="muted small">{Math.max(1, Math.round(f.size / 1024))} KB</span>
+              <button className="btn small" onClick={() => run(() => openFile(`/purchases/files/${f.id}?download=1`, f.name))}>
+                ⤓ Descarregar
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {(d.related.length > 0 || d.payments.length > 0) && (
         <div className="card mt">
           <h3>Documentos relacionados</h3>
@@ -720,7 +933,17 @@ export function PurchaseView() {
           title={`Anular ${d.fullNumber}`}
           onClose={() => setCancel(false)}
           footer={
-            <button className="btn primary" disabled={busy || !reason.trim()} onClick={() => run(async () => { await post(`/purchases/${d.id}/cancel`, { reason }); qc.invalidateQueries(); setCancel(false); }, 'Documento anulado')}>
+            <button
+              className="btn primary"
+              disabled={busy || !reason.trim()}
+              onClick={() =>
+                run(async () => {
+                  await post(`/purchases/${d.id}/cancel`, { reason });
+                  qc.invalidateQueries();
+                  setCancel(false);
+                }, 'Documento anulado')
+              }
+            >
               Confirmar anulação
             </button>
           }
@@ -772,7 +995,11 @@ export function SupplierPayments() {
                     disabled={busy}
                     onClick={() => {
                       const reason = prompt(`Motivo da anulação de ${p.fullNumber}`);
-                      if (reason) run(async () => { await post(`/purchases/payments/${p.id}/cancel`, { reason }); qc.invalidateQueries(); }, 'Pagamento anulado');
+                      if (reason)
+                        run(async () => {
+                          await post(`/purchases/payments/${p.id}/cancel`, { reason });
+                          qc.invalidateQueries();
+                        }, 'Pagamento anulado');
                     }}
                   >
                     Anular
@@ -871,7 +1098,13 @@ export function PaymentForm({ initialSupplier, onClose }: { initialSupplier?: Su
                 num: true,
                 r: (d: any) => (
                   <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-                    <input className="right" style={{ width: 110 }} inputMode="decimal" value={amounts[d.id] ?? ''} onChange={(e) => setAmounts({ ...amounts, [d.id]: e.target.value.replace(',', '.') })} />
+                    <input
+                      className="right"
+                      style={{ width: 110 }}
+                      inputMode="decimal"
+                      value={amounts[d.id] ?? ''}
+                      onChange={(e) => setAmounts({ ...amounts, [d.id]: e.target.value.replace(',', '.') })}
+                    />
                     <button className="btn small" onClick={() => setAmounts({ ...amounts, [d.id]: String(Math.abs(Number(d.openAmount))) })}>
                       Tudo
                     </button>
@@ -909,7 +1142,10 @@ export function Reorder() {
     }, 'Encomenda criada');
   return (
     <>
-      <PageHead title="Sugestão de encomenda" sub="Artigos em rutura, falta próxima ou abaixo do mínimo. Quantidade = consumo médio × (prazo de entrega + 30 dias), descontando o stock e o já encomendado." />
+      <PageHead
+        title="Sugestão de encomenda"
+        sub="Artigos em rutura, falta próxima ou abaixo do mínimo. Quantidade = consumo médio × (prazo de entrega + 30 dias), descontando o stock e o já encomendado."
+      />
       {!data ? (
         <Loading />
       ) : !data.length ? (
@@ -935,7 +1171,18 @@ export function Reorder() {
                 { h: 'Vendas 90 d', num: true, r: (r: any) => qty(r.soldLast90) },
                 { h: 'Encomendado', num: true, r: (r: any) => qty(r.onOrder) },
                 { h: 'Custo', num: true, r: (r: any) => eur(r.unitCost) },
-                { h: 'Encomendar', num: true, r: (r: any) => <input className="right" style={{ width: 90 }} value={qtys[r.productId] ?? ''} onChange={(e) => setQtys({ ...qtys, [r.productId]: e.target.value.replace(',', '.') })} /> },
+                {
+                  h: 'Encomendar',
+                  num: true,
+                  r: (r: any) => (
+                    <input
+                      className="right"
+                      style={{ width: 90 }}
+                      value={qtys[r.productId] ?? ''}
+                      onChange={(e) => setQtys({ ...qtys, [r.productId]: e.target.value.replace(',', '.') })}
+                    />
+                  ),
+                },
               ]}
             />
           </div>
@@ -946,7 +1193,21 @@ export function Reorder() {
 }
 
 /** Resultado da leitura da fatura: avisos, origem dos dados e conferência dos totais com o QR. */
-function ScanPanel({ scan, lines, onCreateSupplier, onClose, busy }: { scan: ReadResult; lines: Array<{ net: number; tax: number; taxPercentage: string }>; onCreateSupplier: () => void; onClose: () => void; busy: boolean }) {
+function ScanPanel({
+  scan,
+  lines,
+  onCreateSupplier,
+  onClose,
+  busy,
+  transport,
+}: {
+  transport?: boolean;
+  scan: ReadResult;
+  lines: Array<{ net: number; tax: number; taxPercentage: string }>;
+  onCreateSupplier: () => void;
+  onClose: () => void;
+  busy: boolean;
+}) {
   const net = lines.reduce((s, l) => s + l.net, 0);
   const tax = lines.reduce((s, l) => s + l.tax, 0);
   const gross = Math.round((net + tax) * 100) / 100;
@@ -962,7 +1223,7 @@ function ScanPanel({ scan, lines, onCreateSupplier, onClose, busy }: { scan: Rea
   return (
     <div className="card scan-panel">
       <div className="scan-head">
-        <h3>Lido da fatura</h3>
+        <h3>{transport ? 'Lido da guia de transporte' : 'Lido da fatura'}</h3>
         <button className="btn sm" onClick={onClose}>
           Fechar
         </button>

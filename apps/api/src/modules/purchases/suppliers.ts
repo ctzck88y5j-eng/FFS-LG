@@ -57,7 +57,10 @@ export class SuppliersService {
   }
 
   async get(companyId: string, id: string) {
-    const [s] = await this.db.select().from(suppliers).where(and(eq(suppliers.companyId, companyId), eq(suppliers.id, id)));
+    const [s] = await this.db
+      .select()
+      .from(suppliers)
+      .where(and(eq(suppliers.companyId, companyId), eq(suppliers.id, id)));
     if (!s) throw notFound('Fornecedor');
     return s;
   }
@@ -71,22 +74,35 @@ export class SuppliersService {
   async create(ctx: CompanyContext, user: AuthUser, dto: SupplierDto) {
     const values = this.normalize(dto);
     if (values.taxId) {
-      const [dup] = await this.db.select({ id: suppliers.id }).from(suppliers).where(and(eq(suppliers.companyId, ctx.companyId), eq(suppliers.taxId, values.taxId)));
+      const [dup] = await this.db
+        .select({ id: suppliers.id })
+        .from(suppliers)
+        .where(and(eq(suppliers.companyId, ctx.companyId), eq(suppliers.taxId, values.taxId)));
       if (dup) throw bad('Já existe um fornecedor com este NIF');
     }
     let code = values.code;
     if (!code) {
-      const [{ n }] = await this.db.select({ n: sql<number>`count(*)::int` }).from(suppliers).where(eq(suppliers.companyId, ctx.companyId));
+      const [{ n }] = await this.db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(suppliers)
+        .where(eq(suppliers.companyId, ctx.companyId));
       code = `F${String(n + 1).padStart(4, '0')}`;
     }
-    const [s] = await this.db.insert(suppliers).values({ ...values, code, companyId: ctx.companyId }).returning();
+    const [s] = await this.db
+      .insert(suppliers)
+      .values({ ...values, code, companyId: ctx.companyId })
+      .returning();
     await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'supplier', entityId: s.id });
     return s;
   }
 
   async update(ctx: CompanyContext, user: AuthUser, id: string, dto: SupplierDto) {
     await this.get(ctx.companyId, id);
-    const [s] = await this.db.update(suppliers).set({ ...this.normalize(dto), updatedAt: new Date() }).where(eq(suppliers.id, id)).returning();
+    const [s] = await this.db
+      .update(suppliers)
+      .set({ ...this.normalize(dto), updatedAt: new Date() })
+      .where(eq(suppliers.id, id))
+      .returning();
     await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'supplier', entityId: id });
     return s;
   }

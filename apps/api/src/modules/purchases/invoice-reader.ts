@@ -35,9 +35,9 @@ const InvoiceSchema = z.object({
       code: z.string().nullable(),
       description: z.string(),
       quantity: z.number(),
-      unitPrice: z.number(),
-      discountPct: z.number(),
-      vatRate: z.number(),
+      unitPrice: z.number().nullable(),
+      discountPct: z.number().nullable(),
+      vatRate: z.number().nullable(),
     }),
   ),
   grossTotal: z.number().nullable(),
@@ -54,6 +54,17 @@ Extraia os dados para lançamento na contabilidade de compras:
   vatRate = taxa de IVA da linha em % (ex.: 23, 13, 6, 0).
   Se o documento só mostrar preços com IVA, converta para sem IVA. Ignore linhas de portes, ecovalor ou totais, exceto se forem cobradas como linha própria.
 - grossTotal: total a pagar com IVA.
+Use null quando um dado não estiver legível; não invente valores.`;
+
+const TRANSPORT_PROMPT = `Este é um documento de transporte português (guia de remessa, guia de transporte ou documento de entrega) emitido por um fornecedor, que acompanha mercadoria entregue à nossa empresa.
+Extraia os dados para a receção da mercadoria:
+- supplierName e supplierTaxId: o EMITENTE (fornecedor), não o destinatário. NIF só com os dígitos.
+- documentNumber: o número do documento tal como impresso (ex.: "GR 2026A/45").
+- date: data do documento (ou de início do transporte) no formato AAAA-MM-DD; dueDate: null.
+- lines: uma entrada por artigo, pela ordem do documento. code = código/referência do artigo do fornecedor (null se não houver);
+  quantity = quantidade enviada, nas unidades da linha;
+  unitPrice, discountPct e vatRate: só se o documento os mostrar (preço sem IVA e antes do desconto), caso contrário null.
+- grossTotal: null, exceto se o documento indicar um total valorizado.
 Use null quando um dado não estiver legível; não invente valores.`;
 
 export interface ReadLine {
@@ -95,7 +106,12 @@ export const normalize = (s: string) =>
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
-const tokens = (s: string) => new Set(normalize(s).split(' ').filter((t) => t.length > 1));
+const tokens = (s: string) =>
+  new Set(
+    normalize(s)
+      .split(' ')
+      .filter((t) => t.length > 1),
+  );
 
 /** Semelhança entre descrições (0 a 1): palavras em comum sobre o total de palavras. */
 export function similarity(a: string, b: string) {
@@ -150,10 +166,11 @@ export class InvoiceReaderService {
     return this.client;
   }
 
-  async read(companyId: string, input: { qr?: string; mediaType?: string; data?: string }): Promise<ReadResult> {
+  async read(companyId: string, input: { qr?: string; mediaType?: string; data?: string; kind?: 'invoice' | 'transport' }): Promise<ReadResult> {
     const warnings: string[] = [];
+    const transport = input.kind === 'transport';
     const qr = input.qr ? parseQrCodeString(input.qr) : null;
-    if (input.qr && !qr) warnings.push('O código QR encontrado não é um QR de fatura da AT.');
+    if (input.qr && !qr) warnings.push(`O código QR encontrado não é um QR de documento da AT.`);
     if (qr && qr.status === 'A') warnings.push('O código QR indica que este documento está ANULADO.');
 
     // Linhas pelo Claude (opcional)
@@ -161,29 +178,57 @@ export class InvoiceReaderService {
     if (input.data && this.aiAvailable) {
       if (!ALLOWED_MEDIA.includes(input.mediaType as Media)) throw bad('Formato não suportado: use PDF, JPEG, PNG ou WebP.');
       try {
-        ai = await this.extract(input.mediaType as Media, input.data);
+        ai = await this.extract(input.mediaType as Media, input.data, transport ? TRANSPORT_PROMPT : PROMPT);
       } catch (e) {
         this.logger.warn(`Leitura das linhas falhou: ${(e as Error).message}`);
         warnings.push(this.explain(e));
       }
     } else if (input.data && !qr) {
-      warnings.push('Não foi encontrado o código QR da AT. Tire a fotografia mais de perto, com o QR nítido, ou use o PDF.');
+      warnings.push(
+        transport
+          ? 'As linhas da guia só são lidas automaticamente com a chave da API Claude (ANTHROPIC_API_KEY) configurada. Pode lançar as linhas à mão; o ficheiro fica guardado com a receção.'
+          : 'Não foi encontrado o código QR da AT. Tire a fotografia mais de perto, com o QR nítido, ou use o PDF.',
+      );
     }
-    if (!qr && !ai) return { aiAvailable: this.aiAvailable, aiUsed: false, qr, supplier: null, supplierTaxId: null, supplierName: null, reference: null, date: null, dueDate: null, lines: [], expected: null, warnings };
+    if (!qr && !ai)
+      return {
+        aiAvailable: this.aiAvailable,
+        aiUsed: false,
+        qr,
+        supplier: null,
+        supplierTaxId: null,
+        supplierName: null,
+        reference: null,
+        date: null,
+        dueDate: null,
+        lines: [],
+        expected: null,
+        warnings,
+      };
 
     // Fornecedor pelo NIF (o QR tem prioridade sobre o que o Claude leu)
     const taxId = (qr?.issuerTaxId ?? ai?.supplierTaxId ?? '').replace(/\D/g, '') || null;
     const [supplier] = taxId
-      ? await this.db.select({ id: suppliers.id, name: suppliers.name, taxId: suppliers.taxId }).from(suppliers).where(and(eq(suppliers.companyId, companyId), eq(suppliers.taxId, taxId)))
+      ? await this.db
+          .select({ id: suppliers.id, name: suppliers.name, taxId: suppliers.taxId })
+          .from(suppliers)
+          .where(and(eq(suppliers.companyId, companyId), eq(suppliers.taxId, taxId)))
       : [];
     if (taxId && !supplier) warnings.push(`O fornecedor com NIF ${taxId} ainda não existe: crie-o antes de registar.`);
 
     const reference = qr?.fullNumber ?? ai?.documentNumber ?? null;
-    if (supplier && reference) {
+    if (supplier && reference && !transport) {
       const [dup] = await this.db
         .select({ fullNumber: purchaseDocuments.fullNumber })
         .from(purchaseDocuments)
-        .where(and(eq(purchaseDocuments.companyId, companyId), eq(purchaseDocuments.supplierId, supplier.id), eq(purchaseDocuments.supplierReference, reference), ne(purchaseDocuments.status, 'A')));
+        .where(
+          and(
+            eq(purchaseDocuments.companyId, companyId),
+            eq(purchaseDocuments.supplierId, supplier.id),
+            eq(purchaseDocuments.supplierReference, reference),
+            ne(purchaseDocuments.status, 'A'),
+          ),
+        );
       if (dup) warnings.push(`Esta fatura (${reference}) já foi lançada: ${dup.fullNumber}.`);
     }
 
@@ -207,22 +252,18 @@ export class InvoiceReaderService {
           code: l.code,
           description: l.description.slice(0, 200),
           quantity: money(l.quantity),
-          unitCost: money(l.unitPrice),
-          discountPct: money(l.discountPct),
-          taxPercentage: money(l.vatRate),
+          unitCost: l.unitPrice == null ? '' : money(l.unitPrice),
+          discountPct: money(l.discountPct ?? 0),
+          taxPercentage: l.vatRate == null ? '' : money(l.vatRate),
         });
       }
       const missing = lines.filter((l) => !l.productId).length;
       if (missing) warnings.push(`${missing} linha(s) sem artigo correspondente: escolha o artigo em cada uma.`);
-    } else if (qr && !this.aiAvailable) {
+    } else if (qr && !this.aiAvailable && !transport) {
       warnings.push('As linhas não são lidas automaticamente: falta configurar a chave da API Claude (ANTHROPIC_API_KEY). Os totais do QR servem para conferir.');
     }
 
-    const expected = qr
-      ? { taxes: qr.taxes, grossTotal: qr.grossTotal }
-      : ai?.grossTotal != null
-        ? { taxes: [], grossTotal: new Decimal(ai.grossTotal).toFixed(2) }
-        : null;
+    const expected = qr ? { taxes: qr.taxes, grossTotal: qr.grossTotal } : ai?.grossTotal != null ? { taxes: [], grossTotal: new Decimal(ai.grossTotal).toFixed(2) } : null;
     const isoOrNull = (v: string | null | undefined) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 
     return {
@@ -242,7 +283,7 @@ export class InvoiceReaderService {
   }
 
   /** Pede ao Claude as linhas da fatura, com saída estruturada. */
-  private async extract(mediaType: Media, data: string): Promise<ExtractedInvoice> {
+  private async extract(mediaType: Media, data: string, prompt: string): Promise<ExtractedInvoice> {
     const file =
       mediaType === 'application/pdf'
         ? ({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } } as const)
@@ -253,10 +294,10 @@ export class InvoiceReaderService {
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
       output_config: { effort: 'medium', format: betaZodOutputFormat(InvoiceSchema) },
-      messages: [{ role: 'user', content: [file, { type: 'text', text: PROMPT }] }],
+      messages: [{ role: 'user', content: [file, { type: 'text', text: prompt }] }],
     });
     if (response.stop_reason === 'refusal') throw new Error('O pedido de leitura foi recusado.');
-    if (response.stop_reason === 'max_tokens') throw new Error('A fatura é demasiado longa para ler de uma vez.');
+    if (response.stop_reason === 'max_tokens') throw new Error('O documento é demasiado longo para ler de uma vez.');
     if (!response.parsed_output) throw new Error('Não foi possível interpretar a resposta.');
     return response.parsed_output;
   }

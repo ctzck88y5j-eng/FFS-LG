@@ -832,8 +832,29 @@ export const purchaseLines = pgTable(
     taxPercentage: numeric('tax_percentage', { precision: 5, scale: 2 }).notNull().default('0'),
     taxAmount: money('tax_amount'),
     originLineId: uuid('origin_line_id'),
+    /** Receção: quantidade que vinha no documento de transporte (a recebida é `quantity`) */
+    documentQuantity: numeric('document_quantity', { precision: 14, scale: 4 }),
+    /** Motivo da diferença: Partida, Em falta, A mais, Recusada, Outro */
+    differenceReason: varchar('difference_reason', { length: 20 }).notNull().default(''),
+    differenceNote: varchar('difference_note', { length: 200 }).notNull().default(''),
   },
   (t) => [index('purchase_lines_doc_idx').on(t.documentId)],
+);
+
+/** Documento digitalizado (guia de transporte, fatura…) associado a um documento de compra */
+export const purchaseFiles = pgTable(
+  'purchase_files',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id),
+    documentId: uuid('document_id').notNull().references(() => purchaseDocuments.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 200 }).notNull(),
+    mimeType: varchar('mime_type', { length: 100 }).notNull(),
+    size: integer('size').notNull(),
+    data: bytea('data').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('purchase_files_doc_idx').on(t.documentId)],
 );
 
 /** Pagamentos a fornecedores */

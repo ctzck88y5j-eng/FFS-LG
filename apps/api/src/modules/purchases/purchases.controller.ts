@@ -1,11 +1,12 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { Type } from 'class-transformer';
 import { ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsNumberString, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { PAYMENT_METHODS } from '../sales/fiscal/document-types';
 import { SimulationService } from '../simulation/simulation.service';
 import { InvoiceReaderService } from './invoice-reader';
-import { PURCHASE_TYPES, PurchasesService, type PurchaseType } from './purchases.service';
+import { DIFFERENCE_REASONS, PURCHASE_TYPES, PurchasesService, type PurchaseType } from './purchases.service';
 
 class ReadInvoiceDto {
   /** Conteúdo do código QR da AT, lido no browser */
@@ -13,6 +14,8 @@ class ReadInvoiceDto {
   @IsOptional() @IsString() @MaxLength(60) mediaType?: string;
   /** Ficheiro em base64 (PDF ou imagem), até ~24 MB */
   @IsOptional() @IsString() @MaxLength(26_000_000) data?: string;
+  /** invoice (fatura/NC) ou transport (guia de remessa/transporte) */
+  @IsOptional() @IsIn(['invoice', 'transport']) kind?: 'invoice' | 'transport';
 }
 
 class PurchaseLineDto {
@@ -23,6 +26,15 @@ class PurchaseLineDto {
   @IsOptional() @IsNumberString() discountPct?: string;
   @IsOptional() @IsNumberString() taxPercentage?: string;
   @IsOptional() @IsUUID() originLineId?: string | null;
+  @IsOptional() @IsNumberString() documentQuantity?: string | null;
+  @IsOptional() @IsIn(['', ...DIFFERENCE_REASONS]) differenceReason?: string;
+  @IsOptional() @IsString() @MaxLength(200) differenceNote?: string;
+}
+
+class PurchaseFileDto {
+  @IsString() @MaxLength(200) name: string;
+  @IsString() @MaxLength(100) mimeType: string;
+  @IsString() @MaxLength(21_000_000) data: string;
 }
 
 class PurchaseDto {
@@ -37,6 +49,7 @@ class PurchaseDto {
   @IsOptional() @IsBoolean() returnStock?: boolean;
   @IsOptional() @IsString() notes?: string;
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => PurchaseLineDto) lines: PurchaseLineDto[];
+  @IsOptional() @ValidateNested() @Type(() => PurchaseFileDto) file?: PurchaseFileDto | null;
 }
 
 class PaymentLineDto {
@@ -101,7 +114,12 @@ export class PurchasesController {
   @Roles('MANAGER') @Post('payments') pay(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: PaymentDto) {
     return this.svc.pay(c, u, dto);
   }
-  @Roles('MANAGER') @Post('payments/:id/cancel') cancelPayment(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CancelDto) {
+  @Roles('MANAGER') @Post('payments/:id/cancel') cancelPayment(
+    @Company() c: CompanyContext,
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelDto,
+  ) {
     return this.svc.cancelPayment(c, u, id, dto.reason);
   }
 
@@ -119,6 +137,12 @@ export class PurchasesController {
   }
   @Get(':id') get(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.get(c.companyId, id);
+  }
+  @Get('files/:fileId') async file(@Company() c: CompanyContext, @Param('fileId', ParseUUIDPipe) fileId: string, @Query('download') download: string, @Res() res: Response) {
+    const f = await this.svc.file(c.companyId, fileId);
+    res.setHeader('Content-Type', f.mimeType);
+    res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+    res.send(f.data);
   }
   @Get(':id/template/:type') template(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Param('type') type: PurchaseType) {
     return this.svc.template(c.companyId, id, type);

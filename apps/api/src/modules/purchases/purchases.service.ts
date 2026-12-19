@@ -10,6 +10,7 @@ import {
   companies,
   products,
   purchaseDocuments,
+  purchaseFiles,
   purchaseLines,
   supplierPaymentLines,
   supplierPayments,
@@ -38,7 +39,13 @@ export interface PurchaseLineInput {
   discountPct?: string;
   taxPercentage?: string;
   originLineId?: string | null;
+  /** Receção: quantidade indicada no documento de transporte; `quantity` é a recebida */
+  documentQuantity?: string | null;
+  differenceReason?: string;
+  differenceNote?: string;
 }
+
+export const DIFFERENCE_REASONS = ['Partida', 'Em falta', 'A mais', 'Recusada', 'Outro'] as const;
 
 export interface PurchaseInput {
   documentType: PurchaseType;
@@ -53,6 +60,8 @@ export interface PurchaseInput {
   returnStock?: boolean;
   notes?: string;
   lines: PurchaseLineInput[];
+  /** Documento digitalizado (guia de transporte ou fatura) a guardar com o lançamento */
+  file?: { name: string; mimeType: string; data: string } | null;
 }
 
 /** Totais de compra: líquido por linha arredondado a 2 casas; IVA por linha. */
@@ -85,7 +94,10 @@ export class PurchasesService {
   private async nextNumber(tx: Tx, companyId: string, type: string, year: number, table: 'docs' | 'payments') {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${companyId}:${type}:${year}`}))`);
     if (table === 'payments') {
-      const [{ n }] = await tx.select({ n: sql<number>`coalesce(max(${supplierPayments.number}), 0)::int` }).from(supplierPayments).where(and(eq(supplierPayments.companyId, companyId), eq(supplierPayments.year, year)));
+      const [{ n }] = await tx
+        .select({ n: sql<number>`coalesce(max(${supplierPayments.number}), 0)::int` })
+        .from(supplierPayments)
+        .where(and(eq(supplierPayments.companyId, companyId), eq(supplierPayments.year, year)));
       return n + 1;
     }
     const [{ n }] = await tx
@@ -107,11 +119,19 @@ export class PurchasesService {
       const p = likePattern(f.q);
       conds.push(or(ilike(purchaseDocuments.fullNumber, p), ilike(purchaseDocuments.supplierName, p), ilike(purchaseDocuments.supplierReference, p))!);
     }
-    return this.db.select().from(purchaseDocuments).where(and(...conds)).orderBy(desc(purchaseDocuments.date), desc(purchaseDocuments.createdAt)).limit(2000);
+    return this.db
+      .select()
+      .from(purchaseDocuments)
+      .where(and(...conds))
+      .orderBy(desc(purchaseDocuments.date), desc(purchaseDocuments.createdAt))
+      .limit(2000);
   }
 
   async get(companyId: string, id: string, tx: Tx = this.db) {
-    const [d] = await tx.select().from(purchaseDocuments).where(and(eq(purchaseDocuments.companyId, companyId), eq(purchaseDocuments.id, id)));
+    const [d] = await tx
+      .select()
+      .from(purchaseDocuments)
+      .where(and(eq(purchaseDocuments.companyId, companyId), eq(purchaseDocuments.id, id)));
     if (!d) throw notFound('Documento de compra');
     const lines = await tx.select().from(purchaseLines).where(eq(purchaseLines.documentId, id)).orderBy(purchaseLines.lineNumber);
     let origin: { id: string; fullNumber: string } | null = null;
@@ -120,15 +140,41 @@ export class PurchasesService {
       origin = o ?? null;
     }
     const related = await tx
-      .select({ id: purchaseDocuments.id, fullNumber: purchaseDocuments.fullNumber, documentType: purchaseDocuments.documentType, date: purchaseDocuments.date, grossTotal: purchaseDocuments.grossTotal, status: purchaseDocuments.status })
+      .select({
+        id: purchaseDocuments.id,
+        fullNumber: purchaseDocuments.fullNumber,
+        documentType: purchaseDocuments.documentType,
+        date: purchaseDocuments.date,
+        grossTotal: purchaseDocuments.grossTotal,
+        status: purchaseDocuments.status,
+      })
       .from(purchaseDocuments)
       .where(eq(purchaseDocuments.originId, id));
     const payments = await tx
-      .select({ id: supplierPayments.id, fullNumber: supplierPayments.fullNumber, date: supplierPayments.date, amount: supplierPaymentLines.amount, status: supplierPayments.status })
+      .select({
+        id: supplierPayments.id,
+        fullNumber: supplierPayments.fullNumber,
+        date: supplierPayments.date,
+        amount: supplierPaymentLines.amount,
+        status: supplierPayments.status,
+      })
       .from(supplierPaymentLines)
       .innerJoin(supplierPayments, eq(supplierPayments.id, supplierPaymentLines.paymentId))
       .where(eq(supplierPaymentLines.documentId, id));
-    return { ...d, lines, origin, related, payments };
+    const files = await tx
+      .select({ id: purchaseFiles.id, name: purchaseFiles.name, mimeType: purchaseFiles.mimeType, size: purchaseFiles.size })
+      .from(purchaseFiles)
+      .where(eq(purchaseFiles.documentId, id));
+    return { ...d, lines, origin, related, payments, files };
+  }
+
+  async file(companyId: string, fileId: string) {
+    const [f] = await this.db
+      .select()
+      .from(purchaseFiles)
+      .where(and(eq(purchaseFiles.companyId, companyId), eq(purchaseFiles.id, fileId)));
+    if (!f) throw notFound('Ficheiro');
+    return f;
   }
 
   /** Dados para criar um documento a partir de outro (encomenda → receção/fatura, receção → fatura, fatura → NC). */
@@ -164,7 +210,10 @@ export class PurchasesService {
 
     return withTx(this.db, outer, async (tx) => {
       const [company] = await tx.select().from(companies).where(eq(companies.id, ctx.companyId));
-      const [supplier] = await tx.select().from(suppliers).where(and(eq(suppliers.companyId, ctx.companyId), eq(suppliers.id, input.supplierId)));
+      const [supplier] = await tx
+        .select()
+        .from(suppliers)
+        .where(and(eq(suppliers.companyId, ctx.companyId), eq(suppliers.id, input.supplierId)));
       if (!supplier) throw notFound('Fornecedor');
       if (!supplier.active) throw bad('Fornecedor inativo');
 
@@ -172,7 +221,15 @@ export class PurchasesService {
         const [dup] = await tx
           .select({ n: purchaseDocuments.fullNumber })
           .from(purchaseDocuments)
-          .where(and(eq(purchaseDocuments.companyId, ctx.companyId), eq(purchaseDocuments.supplierId, supplier.id), eq(purchaseDocuments.documentType, 'VFT'), eq(purchaseDocuments.supplierReference, input.supplierReference.trim()), ne(purchaseDocuments.status, 'A')));
+          .where(
+            and(
+              eq(purchaseDocuments.companyId, ctx.companyId),
+              eq(purchaseDocuments.supplierId, supplier.id),
+              eq(purchaseDocuments.documentType, 'VFT'),
+              eq(purchaseDocuments.supplierReference, input.supplierReference.trim()),
+              ne(purchaseDocuments.status, 'A'),
+            ),
+          );
         if (dup) throw bad(`A fatura ${input.supplierReference} deste fornecedor já foi registada (${dup.n})`);
       }
 
@@ -180,17 +237,25 @@ export class PurchasesService {
       let origin: typeof purchaseDocuments.$inferSelect | undefined;
       let originLines = new Map<string, typeof purchaseLines.$inferSelect>();
       if (input.originId) {
-        [origin] = await tx.select().from(purchaseDocuments).where(and(eq(purchaseDocuments.companyId, ctx.companyId), eq(purchaseDocuments.id, input.originId))).for('update');
+        [origin] = await tx
+          .select()
+          .from(purchaseDocuments)
+          .where(and(eq(purchaseDocuments.companyId, ctx.companyId), eq(purchaseDocuments.id, input.originId)))
+          .for('update');
         if (!origin) throw notFound('Documento de origem');
         if (origin.status !== 'N') throw bad(`O documento de origem ${origin.fullNumber} não está em aberto`);
         if (origin.supplierId !== supplier.id) throw bad('O documento de origem é de outro fornecedor');
         const allowed: Record<PurchaseType, string[]> = { ECF: [], VGR: ['ECF'], VFT: ['ECF', 'VGR'], VNC: ['VFT'] };
-        if (!allowed[input.documentType].includes(origin.documentType)) throw bad(`${info.name} não pode ser criada a partir de ${PURCHASE_TYPES[origin.documentType as PurchaseType]?.name ?? origin.documentType}`);
+        if (!allowed[input.documentType].includes(origin.documentType))
+          throw bad(`${info.name} não pode ser criada a partir de ${PURCHASE_TYPES[origin.documentType as PurchaseType]?.name ?? origin.documentType}`);
         originLines = new Map((await tx.select().from(purchaseLines).where(eq(purchaseLines.documentId, origin.id))).map((l) => [l.id, l]));
       }
 
       const productIds = [...new Set(input.lines.map((l) => l.productId))];
-      const prodRows = await tx.select().from(products).where(and(eq(products.companyId, ctx.companyId), inArray(products.id, productIds)));
+      const prodRows = await tx
+        .select()
+        .from(products)
+        .where(and(eq(products.companyId, ctx.companyId), inArray(products.id, productIds)));
       const prodMap = new Map(prodRows.map((p) => [p.id, p]));
       const rates = new Map((await tx.select().from(taxRates).where(eq(taxRates.companyId, ctx.companyId))).map((r) => [r.id, r]));
 
@@ -198,7 +263,15 @@ export class PurchasesService {
         const p = prodMap.get(l.productId);
         if (!p) throw bad(`Linha ${i + 1}: artigo inexistente`);
         const qty = dec(l.quantity);
-        if (qty.lte(0)) throw bad(`Linha ${i + 1}: quantidade tem de ser positiva`);
+        const docQty = l.documentQuantity != null && l.documentQuantity !== '' ? dec(l.documentQuantity) : null;
+        const isReception = input.documentType === 'VGR';
+        // na receção pode chegar zero (ex.: tudo partido), desde que o documento de transporte trouxesse quantidade
+        if (qty.lt(0) || (qty.isZero() && !(isReception && docQty?.gt(0)))) throw bad(`Linha ${i + 1}: quantidade tem de ser positiva`);
+        if (docQty && docQty.lt(0)) throw bad(`Linha ${i + 1}: quantidade do documento inválida`);
+        const differs = isReception && docQty !== null && !docQty.eq(qty);
+        const reason = differs ? (l.differenceReason ?? '').trim() : '';
+        if (differs && !(DIFFERENCE_REASONS as readonly string[]).includes(reason))
+          throw bad(`Linha ${i + 1}: indique o motivo da diferença entre o documento (${docQty!.toString()}) e o recebido (${qty.toString()})`);
         const unitCost = dec(l.unitCost ?? p.lastCost);
         if (unitCost.lt(0)) throw bad(`Linha ${i + 1}: custo não pode ser negativo`);
         const discountPct = dec(l.discountPct ?? 0);
@@ -211,7 +284,18 @@ export class PurchasesService {
           const pending = dec(originLine.quantity).minus(originLine.receivedQty);
           if (qty.gt(pending)) throw bad(`Linha ${i + 1}: quantidade superior à pendente da encomenda (${pending.toString()})`);
         }
-        return { product: p, qty, unitCost, discountPct, taxPercentage, description: (l.description || p.description).slice(0, 200), originLine };
+        return {
+          product: p,
+          qty,
+          unitCost,
+          discountPct,
+          taxPercentage,
+          description: (l.description || p.description).slice(0, 200),
+          originLine,
+          docQty: isReception ? docQty : null,
+          reason,
+          note: differs ? (l.differenceNote ?? '').trim().slice(0, 200) : '',
+        };
       });
       const totals = purchaseTotals(prepared.map((l) => ({ quantity: l.qty, unitCost: l.unitCost, discountPct: l.discountPct, taxPercentage: l.taxPercentage })));
 
@@ -232,7 +316,10 @@ export class PurchasesService {
       const fullNumber = `${input.documentType} ${year}/${number}`;
       const fromReception = origin?.documentType === 'VGR';
       const stockSign = fromReception || (input.documentType === 'VNC' && input.returnStock === false) ? 0 : info.stockEffect;
-      const warehouseId = stockSign !== 0 || input.documentType === 'ECF' ? (input.warehouseId ?? origin?.warehouseId ?? (await this.inventory.defaultWarehouse(ctx.companyId, tx)).id) : (input.warehouseId ?? null);
+      const warehouseId =
+        stockSign !== 0 || input.documentType === 'ECF'
+          ? (input.warehouseId ?? origin?.warehouseId ?? (await this.inventory.defaultWarehouse(ctx.companyId, tx)).id)
+          : (input.warehouseId ?? null);
       const openAmount = info.payable ? totals.grossTotal : input.documentType === 'VNC' ? totals.grossTotal.minus(creditApplied).neg() : new Decimal(0);
 
       const [doc] = await tx
@@ -277,24 +364,51 @@ export class PurchasesService {
           taxPercentage: s2(l.taxPercentage),
           taxAmount: s2(totals.lines[i].taxAmount),
           originLineId: l.originLine?.id ?? null,
+          documentQuantity: l.docQty ? s4(l.docQty) : null,
+          differenceReason: l.reason,
+          differenceNote: l.note,
         })),
       );
+
+      // Guia de transporte / fatura digitalizada
+      if (input.file?.data) {
+        const data = Buffer.from(input.file.data.replace(/^data:[^,]*,/, ''), 'base64');
+        if (data.length > 15 * 1024 * 1024) throw bad('Ficheiro demasiado grande (máximo 15 MB)');
+        if (data.length)
+          await tx
+            .insert(purchaseFiles)
+            .values({
+              companyId: ctx.companyId,
+              documentId: doc.id,
+              name: input.file.name.replace(/[\\/]/g, '_').slice(0, 200) || 'documento',
+              mimeType: (input.file.mimeType || 'application/octet-stream').slice(0, 100),
+              size: data.length,
+              data,
+            });
+      }
 
       // Encomenda: quantidades recebidas e conclusão
       if (origin?.documentType === 'ECF') {
         for (const l of prepared) {
           if (!l.originLine) continue;
-          await tx.update(purchaseLines).set({ receivedQty: sql`${purchaseLines.receivedQty} + ${s4(l.qty)}::numeric` }).where(eq(purchaseLines.id, l.originLine.id));
+          await tx
+            .update(purchaseLines)
+            .set({ receivedQty: sql`${purchaseLines.receivedQty} + ${s4(l.qty)}::numeric` })
+            .where(eq(purchaseLines.id, l.originLine.id));
         }
         await this.refreshOrderStatus(tx, origin.id);
       }
       if (fromReception) await tx.update(purchaseDocuments).set({ status: 'F' }).where(eq(purchaseDocuments.id, origin!.id));
       if (input.documentType === 'VNC' && origin && creditApplied.gt(0)) {
-        await tx.update(purchaseDocuments).set({ openAmount: s2(dec(origin.openAmount).minus(creditApplied)) }).where(eq(purchaseDocuments.id, origin.id));
+        await tx
+          .update(purchaseDocuments)
+          .set({ openAmount: s2(dec(origin.openAmount).minus(creditApplied)) })
+          .where(eq(purchaseDocuments.id, origin.id));
       }
 
       // Stock (custo = líquido da linha / quantidade) e último preço por fornecedor
       for (const [i, l] of prepared.entries()) {
+        if (l.qty.isZero()) continue; // nada recebido nesta linha
         const netCost = totals.lines[i].netAmount.div(l.qty);
         if (stockSign !== 0 && warehouseId && l.product.trackStock) {
           await this.inventory.applyMovement(tx, {
@@ -311,7 +425,10 @@ export class PurchasesService {
             userId: user.id,
           });
         } else if (stockSign > 0 && !l.product.trackStock) {
-          await tx.update(products).set({ lastCost: s6(netCost) }).where(eq(products.id, l.product.id));
+          await tx
+            .update(products)
+            .set({ lastCost: s6(netCost) })
+            .where(eq(products.id, l.product.id));
         }
         if (input.documentType === 'VGR' || input.documentType === 'VFT' || input.documentType === 'ECF') {
           await tx
@@ -321,7 +438,10 @@ export class PurchasesService {
         }
       }
       void company;
-      await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'ISSUE', entity: 'purchase', entityId: doc.id, data: { fullNumber, grossTotal: s2(totals.grossTotal) } }, tx);
+      await this.audit.log(
+        { companyId: ctx.companyId, userId: user.id, action: 'ISSUE', entity: 'purchase', entityId: doc.id, data: { fullNumber, grossTotal: s2(totals.grossTotal) } },
+        tx,
+      );
       return this.get(ctx.companyId, doc.id, tx);
     });
   }
@@ -329,16 +449,26 @@ export class PurchasesService {
   private async refreshOrderStatus(tx: Tx, orderId: string) {
     const lines = await tx.select().from(purchaseLines).where(eq(purchaseLines.documentId, orderId));
     const done = lines.every((l) => dec(l.receivedQty).gte(l.quantity));
-    await tx.update(purchaseDocuments).set({ status: done ? 'F' : 'N' }).where(and(eq(purchaseDocuments.id, orderId), ne(purchaseDocuments.status, 'A')));
+    await tx
+      .update(purchaseDocuments)
+      .set({ status: done ? 'F' : 'N' })
+      .where(and(eq(purchaseDocuments.id, orderId), ne(purchaseDocuments.status, 'A')));
   }
 
   async cancel(ctx: CompanyContext, user: AuthUser, id: string, reason: string, outer?: Tx) {
     if (!reason?.trim()) throw bad('Indique o motivo da anulação');
     return withTx(this.db, outer, async (tx) => {
-      const [d] = await tx.select().from(purchaseDocuments).where(and(eq(purchaseDocuments.companyId, ctx.companyId), eq(purchaseDocuments.id, id))).for('update');
+      const [d] = await tx
+        .select()
+        .from(purchaseDocuments)
+        .where(and(eq(purchaseDocuments.companyId, ctx.companyId), eq(purchaseDocuments.id, id)))
+        .for('update');
       if (!d) throw notFound('Documento de compra');
       if (d.status === 'A') throw bad('O documento já está anulado');
-      const [{ n: related }] = await tx.select({ n: sql<number>`count(*)::int` }).from(purchaseDocuments).where(and(eq(purchaseDocuments.originId, id), ne(purchaseDocuments.status, 'A')));
+      const [{ n: related }] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(purchaseDocuments)
+        .where(and(eq(purchaseDocuments.originId, id), ne(purchaseDocuments.status, 'A')));
       if (related > 0) throw bad('Existem documentos criados a partir deste. Anule-os primeiro.');
       const [{ n: paid }] = await tx
         .select({ n: sql<number>`count(*)::int` })
@@ -352,18 +482,32 @@ export class PurchasesService {
         if (o?.documentType === 'ECF') {
           const lines = await tx.select().from(purchaseLines).where(eq(purchaseLines.documentId, id));
           for (const l of lines) {
-            if (l.originLineId) await tx.update(purchaseLines).set({ receivedQty: sql`greatest(${purchaseLines.receivedQty} - ${l.quantity}::numeric, 0)` }).where(eq(purchaseLines.id, l.originLineId));
+            if (l.originLineId)
+              await tx
+                .update(purchaseLines)
+                .set({ receivedQty: sql`greatest(${purchaseLines.receivedQty} - ${l.quantity}::numeric, 0)` })
+                .where(eq(purchaseLines.id, l.originLineId));
           }
           await this.refreshOrderStatus(tx, o.id);
         } else if (o?.documentType === 'VGR') {
-          await tx.update(purchaseDocuments).set({ status: 'N' }).where(and(eq(purchaseDocuments.id, o.id), eq(purchaseDocuments.status, 'F')));
+          await tx
+            .update(purchaseDocuments)
+            .set({ status: 'N' })
+            .where(and(eq(purchaseDocuments.id, o.id), eq(purchaseDocuments.status, 'F')));
         } else if (o && d.documentType === 'VNC') {
           const applied = dec(d.grossTotal).plus(dec(d.openAmount));
-          if (applied.gt(0)) await tx.update(purchaseDocuments).set({ openAmount: sql`${purchaseDocuments.openAmount} + ${s2(applied)}::numeric` }).where(eq(purchaseDocuments.id, o.id));
+          if (applied.gt(0))
+            await tx
+              .update(purchaseDocuments)
+              .set({ openAmount: sql`${purchaseDocuments.openAmount} + ${s2(applied)}::numeric` })
+              .where(eq(purchaseDocuments.id, o.id));
         }
       }
       await this.inventory.reverseDocument(tx, ctx.companyId, id, d.fullNumber, user.id);
-      await tx.update(purchaseDocuments).set({ status: 'A', openAmount: '0', cancelReason: reason.trim().slice(0, 200), cancelledAt: new Date() }).where(eq(purchaseDocuments.id, id));
+      await tx
+        .update(purchaseDocuments)
+        .set({ status: 'A', openAmount: '0', cancelReason: reason.trim().slice(0, 200), cancelledAt: new Date() })
+        .where(eq(purchaseDocuments.id, id));
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CANCEL', entity: 'purchase', entityId: id, data: { fullNumber: d.fullNumber, reason } }, tx);
       return this.get(ctx.companyId, id, tx);
     });
@@ -373,9 +517,26 @@ export class PurchasesService {
 
   openDocuments(companyId: string, supplierId: string) {
     return this.db
-      .select({ id: purchaseDocuments.id, fullNumber: purchaseDocuments.fullNumber, supplierReference: purchaseDocuments.supplierReference, documentType: purchaseDocuments.documentType, date: purchaseDocuments.date, dueDate: purchaseDocuments.dueDate, grossTotal: purchaseDocuments.grossTotal, openAmount: purchaseDocuments.openAmount })
+      .select({
+        id: purchaseDocuments.id,
+        fullNumber: purchaseDocuments.fullNumber,
+        supplierReference: purchaseDocuments.supplierReference,
+        documentType: purchaseDocuments.documentType,
+        date: purchaseDocuments.date,
+        dueDate: purchaseDocuments.dueDate,
+        grossTotal: purchaseDocuments.grossTotal,
+        openAmount: purchaseDocuments.openAmount,
+      })
       .from(purchaseDocuments)
-      .where(and(eq(purchaseDocuments.companyId, companyId), eq(purchaseDocuments.supplierId, supplierId), eq(purchaseDocuments.status, 'N'), inArray(purchaseDocuments.documentType, ['VFT', 'VNC']), ne(purchaseDocuments.openAmount, '0')))
+      .where(
+        and(
+          eq(purchaseDocuments.companyId, companyId),
+          eq(purchaseDocuments.supplierId, supplierId),
+          eq(purchaseDocuments.status, 'N'),
+          inArray(purchaseDocuments.documentType, ['VFT', 'VNC']),
+          ne(purchaseDocuments.openAmount, '0'),
+        ),
+      )
       .orderBy(purchaseDocuments.dueDate, purchaseDocuments.date);
   }
 
@@ -384,31 +545,63 @@ export class PurchasesService {
     if (f.supplierId) conds.push(eq(supplierPayments.supplierId, f.supplierId));
     if (f.from) conds.push(gte(supplierPayments.date, f.from));
     if (f.to) conds.push(lte(supplierPayments.date, f.to));
-    return this.db.select().from(supplierPayments).where(and(...conds)).orderBy(desc(supplierPayments.date), desc(supplierPayments.createdAt)).limit(1000);
+    return this.db
+      .select()
+      .from(supplierPayments)
+      .where(and(...conds))
+      .orderBy(desc(supplierPayments.date), desc(supplierPayments.createdAt))
+      .limit(1000);
   }
 
   async getPayment(companyId: string, id: string, tx: Tx = this.db) {
-    const [p] = await tx.select().from(supplierPayments).where(and(eq(supplierPayments.companyId, companyId), eq(supplierPayments.id, id)));
+    const [p] = await tx
+      .select()
+      .from(supplierPayments)
+      .where(and(eq(supplierPayments.companyId, companyId), eq(supplierPayments.id, id)));
     if (!p) throw notFound('Pagamento');
     const lines = await tx
-      .select({ id: supplierPaymentLines.id, documentId: supplierPaymentLines.documentId, amount: supplierPaymentLines.amount, fullNumber: purchaseDocuments.fullNumber, supplierReference: purchaseDocuments.supplierReference, date: purchaseDocuments.date, documentType: purchaseDocuments.documentType })
+      .select({
+        id: supplierPaymentLines.id,
+        documentId: supplierPaymentLines.documentId,
+        amount: supplierPaymentLines.amount,
+        fullNumber: purchaseDocuments.fullNumber,
+        supplierReference: purchaseDocuments.supplierReference,
+        date: purchaseDocuments.date,
+        documentType: purchaseDocuments.documentType,
+      })
       .from(supplierPaymentLines)
       .innerJoin(purchaseDocuments, eq(purchaseDocuments.id, supplierPaymentLines.documentId))
       .where(eq(supplierPaymentLines.paymentId, id));
     return { ...p, lines };
   }
 
-  async pay(ctx: CompanyContext, user: AuthUser, input: { supplierId: string; date?: string; paymentMethod: string; accountId?: string | null; notes?: string; lines: Array<{ documentId: string; amount: string }> }, outer?: Tx) {
+  async pay(
+    ctx: CompanyContext,
+    user: AuthUser,
+    input: { supplierId: string; date?: string; paymentMethod: string; accountId?: string | null; notes?: string; lines: Array<{ documentId: string; amount: string }> },
+    outer?: Tx,
+  ) {
     if (!input.lines?.length) throw bad('Selecione os documentos a pagar');
     if (!PAYMENT_METHODS[input.paymentMethod]) throw bad('Meio de pagamento inválido');
     const date = input.date || todayIso();
     if (date > todayIso()) throw bad('A data não pode ser futura');
     return withTx(this.db, outer, async (tx) => {
-      const [supplier] = await tx.select().from(suppliers).where(and(eq(suppliers.companyId, ctx.companyId), eq(suppliers.id, input.supplierId)));
+      const [supplier] = await tx
+        .select()
+        .from(suppliers)
+        .where(and(eq(suppliers.companyId, ctx.companyId), eq(suppliers.id, input.supplierId)));
       if (!supplier) throw notFound('Fornecedor');
       const ids = input.lines.map((l) => l.documentId);
       if (new Set(ids).size !== ids.length) throw bad('Documento repetido');
-      const docs = new Map((await tx.select().from(purchaseDocuments).where(and(eq(purchaseDocuments.companyId, ctx.companyId), inArray(purchaseDocuments.id, ids))).for('update')).map((d) => [d.id, d]));
+      const docs = new Map(
+        (
+          await tx
+            .select()
+            .from(purchaseDocuments)
+            .where(and(eq(purchaseDocuments.companyId, ctx.companyId), inArray(purchaseDocuments.id, ids)))
+            .for('update')
+        ).map((d) => [d.id, d]),
+      );
       let total = new Decimal(0);
       const prepared = input.lines.map((l) => {
         const d = docs.get(l.documentId);
@@ -434,10 +627,27 @@ export class PurchasesService {
       const account = input.accountId ? await this.treasury.getAccount(ctx.companyId, input.accountId, tx) : await this.treasury.accountFor(tx, ctx.companyId, input.paymentMethod);
       const [p] = await tx
         .insert(supplierPayments)
-        .values({ companyId: ctx.companyId, year, number, fullNumber, date, supplierId: supplier.id, supplierName: supplier.name, paymentMethod: input.paymentMethod, accountId: account.id, amount: s2(total), notes: input.notes ?? '', createdBy: user.id })
+        .values({
+          companyId: ctx.companyId,
+          year,
+          number,
+          fullNumber,
+          date,
+          supplierId: supplier.id,
+          supplierName: supplier.name,
+          paymentMethod: input.paymentMethod,
+          accountId: account.id,
+          amount: s2(total),
+          notes: input.notes ?? '',
+          createdBy: user.id,
+        })
         .returning();
       await tx.insert(supplierPaymentLines).values(prepared.map((x) => ({ paymentId: p.id, documentId: x.d.id, amount: s2(x.amount) })));
-      for (const x of prepared) await tx.update(purchaseDocuments).set({ openAmount: s2(dec(x.d.openAmount).minus(x.amount)) }).where(eq(purchaseDocuments.id, x.d.id));
+      for (const x of prepared)
+        await tx
+          .update(purchaseDocuments)
+          .set({ openAmount: s2(dec(x.d.openAmount).minus(x.amount)) })
+          .where(eq(purchaseDocuments.id, x.d.id));
       await this.treasury.record(tx, {
         companyId: ctx.companyId,
         accountId: account.id,
@@ -459,13 +669,24 @@ export class PurchasesService {
   async cancelPayment(ctx: CompanyContext, user: AuthUser, id: string, reason: string, outer?: Tx) {
     if (!reason?.trim()) throw bad('Indique o motivo da anulação');
     return withTx(this.db, outer, async (tx) => {
-      const [p] = await tx.select().from(supplierPayments).where(and(eq(supplierPayments.companyId, ctx.companyId), eq(supplierPayments.id, id))).for('update');
+      const [p] = await tx
+        .select()
+        .from(supplierPayments)
+        .where(and(eq(supplierPayments.companyId, ctx.companyId), eq(supplierPayments.id, id)))
+        .for('update');
       if (!p) throw notFound('Pagamento');
       if (p.status === 'A') throw bad('O pagamento já está anulado');
       const lines = await tx.select().from(supplierPaymentLines).where(eq(supplierPaymentLines.paymentId, id));
-      for (const l of lines) await tx.update(purchaseDocuments).set({ openAmount: sql`${purchaseDocuments.openAmount} + ${l.amount}::numeric` }).where(eq(purchaseDocuments.id, l.documentId));
+      for (const l of lines)
+        await tx
+          .update(purchaseDocuments)
+          .set({ openAmount: sql`${purchaseDocuments.openAmount} + ${l.amount}::numeric` })
+          .where(eq(purchaseDocuments.id, l.documentId));
       await this.treasury.reverse(tx, ctx.companyId, 'SUPPLIER_PAYMENT', id, user.id);
-      await tx.update(supplierPayments).set({ status: 'A', cancelReason: reason.trim().slice(0, 200), cancelledAt: new Date() }).where(eq(supplierPayments.id, id));
+      await tx
+        .update(supplierPayments)
+        .set({ status: 'A', cancelReason: reason.trim().slice(0, 200), cancelledAt: new Date() })
+        .where(eq(supplierPayments.id, id));
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CANCEL', entity: 'supplier_payment', entityId: id, data: { reason } }, tx);
       return this.getPayment(ctx.companyId, id, tx);
     });
@@ -477,13 +698,43 @@ export class PurchasesService {
     const docs = await this.db
       .select()
       .from(purchaseDocuments)
-      .where(and(eq(purchaseDocuments.companyId, companyId), eq(purchaseDocuments.supplierId, supplierId), eq(purchaseDocuments.status, 'N'), inArray(purchaseDocuments.documentType, ['VFT', 'VNC'])));
-    const pays = await this.db.select().from(supplierPayments).where(and(eq(supplierPayments.companyId, companyId), eq(supplierPayments.supplierId, supplierId), eq(supplierPayments.status, 'N')));
+      .where(
+        and(
+          eq(purchaseDocuments.companyId, companyId),
+          eq(purchaseDocuments.supplierId, supplierId),
+          eq(purchaseDocuments.status, 'N'),
+          inArray(purchaseDocuments.documentType, ['VFT', 'VNC']),
+        ),
+      );
+    const pays = await this.db
+      .select()
+      .from(supplierPayments)
+      .where(and(eq(supplierPayments.companyId, companyId), eq(supplierPayments.supplierId, supplierId), eq(supplierPayments.status, 'N')));
     type Mov = { id: string; date: string; fullNumber: string; reference: string; type: string; debit: string; credit: string; dueDate: string | null; at: number };
     const movs: Mov[] = [
       // perspetiva do fornecedor: faturas = crédito (devemos), pagamentos e NC = débito
-      ...docs.map((d) => ({ id: d.id, date: d.date, fullNumber: d.fullNumber, reference: d.supplierReference, type: d.documentType, debit: d.documentType === 'VNC' ? s2(d.grossTotal) : '0.00', credit: d.documentType === 'VFT' ? s2(d.grossTotal) : '0.00', dueDate: d.dueDate, at: d.createdAt.getTime() })),
-      ...pays.map((p) => ({ id: p.id, date: p.date, fullNumber: p.fullNumber, reference: '', type: 'PAG', debit: s2(p.amount), credit: '0.00', dueDate: null, at: p.createdAt.getTime() })),
+      ...docs.map((d) => ({
+        id: d.id,
+        date: d.date,
+        fullNumber: d.fullNumber,
+        reference: d.supplierReference,
+        type: d.documentType,
+        debit: d.documentType === 'VNC' ? s2(d.grossTotal) : '0.00',
+        credit: d.documentType === 'VFT' ? s2(d.grossTotal) : '0.00',
+        dueDate: d.dueDate,
+        at: d.createdAt.getTime(),
+      })),
+      ...pays.map((p) => ({
+        id: p.id,
+        date: p.date,
+        fullNumber: p.fullNumber,
+        reference: '',
+        type: 'PAG',
+        debit: s2(p.amount),
+        credit: '0.00',
+        dueDate: null,
+        at: p.createdAt.getTime(),
+      })),
     ].sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at);
     let balance = new Decimal(0);
     const today = todayIso();
@@ -511,13 +762,21 @@ export class PurchasesService {
       where pd.company_id = ${companyId} and pd.document_type = 'ECF' and pd.status = 'N'
       group by pl.product_id`);
     const onOrder = new Map(onOrderRows.rows.map((r) => [r.product_id, dec(r.qty)]));
-    const supRows = await this.db.select().from(suppliers).where(and(eq(suppliers.companyId, companyId), eq(suppliers.active, true)));
+    const supRows = await this.db
+      .select()
+      .from(suppliers)
+      .where(and(eq(suppliers.companyId, companyId), eq(suppliers.active, true)));
     const prefRows = await this.db
       .select({ productId: supplierProducts.productId, supplierId: supplierProducts.supplierId, lastPrice: supplierProducts.lastPrice, lastDate: supplierProducts.lastDate })
       .from(supplierProducts)
       .where(eq(supplierProducts.companyId, companyId))
       .orderBy(desc(supplierProducts.lastDate));
-    const prodBrand = new Map((await this.db.select({ id: products.id, brandId: products.brandId, lastCost: products.lastCost }).from(products).where(eq(products.companyId, companyId))).map((p) => [p.id, p]));
+    const prodBrand = new Map(
+      (await this.db.select({ id: products.id, brandId: products.brandId, lastCost: products.lastCost }).from(products).where(eq(products.companyId, companyId))).map((p) => [
+        p.id,
+        p,
+      ]),
+    );
     const out = [];
     for (const a of analysis) {
       if (!['Rutura', 'Falta próxima', 'Abaixo do mínimo'].includes(a.status)) continue;

@@ -71,6 +71,13 @@
       "when": 1797718869271,
       "tag": "0009_proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797720347800,
+      "tag": "0010_purchase_reception",
+      "breakpoints": true
     }
   ]
 }
