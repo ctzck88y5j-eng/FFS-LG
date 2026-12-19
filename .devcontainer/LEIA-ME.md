@@ -11,5 +11,8 @@ Este ambiente é privado (só a sua conta GitHub o vê) e serve para experimenta
 das portas privadas. O endereço é difícil de adivinhar e o programa pede login, mas não o partilhe e mude a
 palavra-passe de demonstração (ou volte a pôr a porta em *Private* no separador PORTS se usar Chrome/Edge).
 
+**Editor em português:** o pacote de idioma é instalado automaticamente. Se o editor continuar em inglês:
+tecla F1 (ou ⌘⇧P) → escreva **Configure Display Language** → escolha **pt-br** → **Restart**.
+
 Os dados ficam guardados enquanto o ambiente existir. Para recomeçar do zero, apague o codespace e crie outro.
 Se o programa não responder: num terminal, `bash .devcontainer/start.sh` (registos em `/tmp/api.log` e `/tmp/web.log`).
