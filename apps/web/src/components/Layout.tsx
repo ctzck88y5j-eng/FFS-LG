@@ -1,4 +1,5 @@
-import { NavLink, Outlet } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 
 /** Mapa de módulos do ERP. Os que ainda não existem aparecem como "brevemente". */
@@ -47,10 +48,7 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
   },
   {
     title: 'Financeiro',
-    items: [
-      { to: '/tesouraria', label: 'Tesouraria', role: 'MANAGER' },
-      { to: '/rh', label: 'Recursos humanos', role: 'MANAGER' },
-    ],
+    items: [{ to: '/tesouraria', label: 'Tesouraria', role: 'MANAGER' }, { to: '/rh', label: 'Recursos humanos', role: 'MANAGER' }, { label: 'Contabilidade' }],
   },
   { title: 'Análise', items: [{ to: '/relatorios', label: 'Relatórios e SAF-T' }] },
   {
@@ -61,56 +59,124 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
       { to: '/configuracao?tab=testes', label: 'Empresa de testes', role: 'ADMIN' },
     ],
   },
-  { title: 'Próximos módulos', items: [{ label: 'Contabilidade' }] },
-  { title: 'Sistema', items: [{ to: '/configuracao', label: 'Configuração' }] },
 ];
+
+/** O endereço atual pertence a este item? (compara caminho e, se o item tiver, o separador ?tab=) */
+function isActive(to: string, path: string, search: string) {
+  const [p, q] = to.split('?');
+  if (p === '/') return path === '/';
+  if (!(path === p || path.startsWith(p + '/'))) return false;
+  return q ? new URLSearchParams(search).get('tab') === new URLSearchParams(q).get('tab') : true;
+}
 
 export function Layout() {
   const { user, companies, company, selectCompany, logout, can } = useAuth();
+  const { pathname, search } = useLocation();
+  const [open, setOpen] = useState<string | null>(null);
+  const [alignRight, setAlignRight] = useState(false);
+  const navRef = useRef<HTMLElement>(null);
+  // fecha o submenu ao mudar de página, ao tocar fora ou com Esc
+  useEffect(() => setOpen(null), [pathname, search]);
+  useEffect(() => {
+    const close = (e: Event) => navRef.current && !navRef.current.contains(e.target as Node) && setOpen(null);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(null);
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, []);
+  const groups = MODULES.map((g) => ({ ...g, items: g.items.filter((i) => !i.role || can(i.role)) })).filter((g) => g.items.length);
   return (
     <div className="app">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-logo">F</div>
-          FFS ERP
-        </div>
-        {MODULES.map((g) => (
-          <div className="nav-group" key={g.title}>
-            <div className="nav-title">{g.title}</div>
-            <nav className="nav">
-              {g.items.filter((i) => !i.role || can(i.role)).map((i) =>
-                i.to ? (
-                  <NavLink key={i.label} to={i.to} end={i.to === '/'}>
-                    {i.label}
-                  </NavLink>
-                ) : (
-                  <span key={i.label} className="soon">
-                    {i.label} <small>brevemente</small>
-                  </span>
-                ),
-              )}
-            </nav>
+      <header className="appbar">
+        <div className="appbar-top">
+          <div className="brand">
+            <div className="brand-logo">F</div>
+            <span className="brand-name">FFS ERP</span>
           </div>
-        ))}
-      </aside>
+          <div className="appbar-user">
+            {companies.length > 1 ? (
+              <select value={company?.id} onChange={(e) => selectCompany(e.target.value)} aria-label="Empresa">
+                {companies.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.isSandbox ? `🧪 ${c.name}` : c.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <strong>{company?.name}</strong>
+            )}
+            <NavLink
+              to="/configuracao"
+              className={() => `appbar-config${pathname === '/configuracao' && new URLSearchParams(search).get('tab') !== 'testes' ? ' active' : ''}`}
+              title="Configuração"
+            >
+              ⚙<span> Configuração</span>
+            </NavLink>
+            <span className="appbar-name">{user?.name}</span>
+            <button className="btn small" onClick={logout}>
+              Sair
+            </button>
+          </div>
+        </div>
+        <nav className="menu" ref={navRef} aria-label="Menu principal">
+          {groups.map((g) => {
+            const active = g.items.some((i) => i.to && isActive(i.to, pathname, search));
+            // menus com uma só opção são ligação direta
+            if (g.items.length === 1) {
+              const i = g.items[0];
+              return i.to ? (
+                <NavLink key={g.title} to={i.to} end={i.to === '/'} className={`menu-top${active ? ' active' : ''}`}>
+                  {g.title === 'Geral' ? i.label : g.title}
+                </NavLink>
+              ) : (
+                <span key={g.title} className="menu-top soon" title="Brevemente">
+                  {g.title} <small>brevemente</small>
+                </span>
+              );
+            }
+            const isOpen = open === g.title;
+            return (
+              <div key={g.title} className={`menu-group${isOpen ? ' open' : ''}`}>
+                <button
+                  type="button"
+                  className={`menu-top${active ? ' active' : ''}`}
+                  aria-expanded={isOpen}
+                  aria-haspopup="true"
+                  onClick={(e) => {
+                    // perto da margem direita, o submenu abre para a esquerda
+                    setAlignRight(e.currentTarget.getBoundingClientRect().left + 250 > window.innerWidth);
+                    setOpen(isOpen ? null : g.title);
+                  }}
+                >
+                  {g.title}{' '}
+                  <span className="caret" aria-hidden>
+                    ▾
+                  </span>
+                </button>
+                {isOpen && (
+                  <div className={`submenu${alignRight ? ' right' : ''}`} role="menu">
+                    {g.items.map((i) =>
+                      i.to ? (
+                        <NavLink key={i.label} to={i.to} role="menuitem" className={() => (isActive(i.to!, pathname, search) ? 'active' : '')}>
+                          {i.label}
+                        </NavLink>
+                      ) : (
+                        <span key={i.label} className="soon">
+                          {i.label} <small>brevemente</small>
+                        </span>
+                      ),
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </nav>
+      </header>
       <div className="main">
-        <header className="topbar">
-          {companies.length > 1 ? (
-            <select value={company?.id} onChange={(e) => selectCompany(e.target.value)} style={{ width: 'auto' }} aria-label="Empresa">
-              {companies.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.isSandbox ? `🧪 ${c.name}` : c.name}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <strong style={{ color: 'var(--dark)' }}>{company?.name}</strong>
-          )}
-          <span className="muted">{user?.name}</span>
-          <button className="btn small" onClick={logout}>
-            Sair
-          </button>
-        </header>
         {company?.isSandbox && (
           <div className="sandbox-bar" role="status">
             <span aria-hidden>🧪</span>
