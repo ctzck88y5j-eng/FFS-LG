@@ -57,8 +57,14 @@ export const del = <T = any>(path: string) => api<T>(path, { method: 'DELETE' })
 
 /** Abre (PDF) ou descarrega (SAF-T) um ficheiro autenticado. */
 export async function openFile(path: string, download?: string) {
-  const res = await fetch(BASE + path, { headers: headers(false) });
+  // Safari (iPad/iPhone) só deixa abrir um separador no momento do toque: abre-se já e preenche-se depois
+  const win = download ? null : window.open('', '_blank');
+  const res = await fetch(BASE + path, { headers: headers(false) }).catch((e) => {
+    win?.close();
+    throw e;
+  });
   if (!res.ok) {
+    win?.close();
     const t = await res.text();
     let msg = res.statusText;
     try {
@@ -74,7 +80,8 @@ export async function openFile(path: string, download?: string) {
     a.href = url;
     a.download = download;
     a.click();
-  } else window.open(url, '_blank');
+  } else if (win) win.location.href = url;
+  else window.location.assign(url);
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 

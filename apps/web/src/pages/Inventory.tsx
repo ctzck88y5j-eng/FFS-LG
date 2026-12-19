@@ -271,6 +271,8 @@ export function Stock() {
               { h: 'Artigo', r: (r: any) => r.description },
               { h: 'Armazém', r: (r: any) => r.warehouse },
               { h: 'Quantidade', num: true, r: (r: any) => `${qty(r.quantity)} ${r.unit}` },
+              { h: 'Reservado', num: true, r: (r: any) => (Number(r.reserved) ? qty(r.reserved) : <span className="muted">—</span>) },
+              { h: 'Disponível', num: true, r: (r: any) => <strong>{qty(Number(r.quantity) - Number(r.reserved))}</strong> },
               { h: 'Valor', num: true, r: (r: any) => eur(r.value) },
             ]}
           />

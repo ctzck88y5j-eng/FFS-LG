@@ -20,6 +20,7 @@ import {
   suppliers,
   taxRates,
   warehouses,
+  stockReservations,
 } from '../../database/schema';
 import { InventoryService } from '../inventory/inventory.service';
 import { TreasuryService } from '../treasury/treasury.service';
@@ -145,7 +146,14 @@ export class DocumentsService {
       .from(receiptLines)
       .innerJoin(receipts, eq(receipts.id, receiptLines.receiptId))
       .where(eq(receiptLines.documentId, id));
-    return { ...d, lines, origin, related, payments };
+    const reservations =
+      d.documentType === 'NE'
+        ? await tx
+            .select({ lineId: stockReservations.lineId, ordered: stockReservations.ordered, quantity: stockReservations.quantity, pickedQuantity: stockReservations.pickedQuantity })
+            .from(stockReservations)
+            .where(eq(stockReservations.documentId, id))
+        : [];
+    return { ...d, lines, origin, related, payments, reservations };
   }
 
   // ───────────────────────── emissão ─────────────────────────
@@ -393,6 +401,7 @@ export class DocumentsService {
           originLineId: l.originLineId,
         })),
       );
+      if (input.documentType === 'NE') await this.inventory.reserveDocument(tx, ctx.companyId, doc.id);
 
       await tx
         .update(documentSeries)
@@ -407,6 +416,8 @@ export class DocumentsService {
         if (['OR', 'NE', 'GT', 'GR'].includes(origin.documentType)) {
           await tx.update(documents).set({ status: 'F' }).where(eq(documents.id, origin.id));
         }
+        // Encomenda convertida: o stock reservado passa a ser usado por este documento
+        if (origin.documentType === 'NE') await this.inventory.releaseDocument(tx, origin.id);
       }
 
       // Stock
@@ -503,6 +514,12 @@ export class DocumentsService {
       if (d.deliveryStatus === 'DELIVERED') throw bad('Guia já entregue: não pode ser anulada');
       await this.inventory.reverseDocument(tx, ctx.companyId, id, d.fullNumber, user.id);
       await this.treasury.reverse(tx, ctx.companyId, 'SALE', id, user.id);
+      // Reservas: a encomenda anulada liberta o stock; anular o documento que a converteu volta a reservá-lo
+      if (d.documentType === 'NE') {
+        await this.inventory.releaseDocument(tx, id, true);
+        await tx.execute(sql`delete from picking_list_orders o using picking_lists p where o.picking_id = p.id and p.status = 'OPEN' and o.document_id = ${id}`);
+      }
+      if (d.originDocumentId) await this.inventory.reserveDocument(tx, ctx.companyId, d.originDocumentId);
 
       await tx
         .update(documents)
@@ -527,6 +544,12 @@ export class DocumentsService {
         .groupBy(documentLines.originLineId);
       rows.forEach((r) => r.originLineId && creditedByLine.set(r.originLineId, dec(r.q)));
     }
+    // Encomenda com picking concluído: a guia/fatura sai com as quantidades separadas
+    const picked = new Map<string, string>();
+    if (d.documentType === 'NE' && targetType !== 'NE') {
+      const res = await this.db.select().from(stockReservations).where(eq(stockReservations.documentId, id));
+      res.forEach((r) => r.pickedQuantity != null && picked.set(r.lineId, r.pickedQuantity));
+    }
     return {
       documentType: targetType,
       customerId: d.customerId,
@@ -545,7 +568,7 @@ export class DocumentsService {
         .map((l) => ({
           productId: l.productId,
           description: l.description,
-          quantity: isCredit ? dec(l.quantity).minus(creditedByLine.get(l.id) ?? 0).toString() : l.quantity,
+          quantity: isCredit ? dec(l.quantity).minus(creditedByLine.get(l.id) ?? 0).toString() : (picked.get(l.id) ?? l.quantity),
           unitPrice: l.unitPrice,
           discountPct: l.discountPct,
           exemptionCode: l.exemptionCode,

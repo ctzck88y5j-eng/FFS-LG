@@ -1,0 +1,373 @@
+import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { PDFDocument } from 'pdf-lib';
+import { Type } from 'class-transformer';
+import { ArrayMinSize, IsArray, IsIn, IsNumberString, IsOptional, IsString, IsUUID, ValidateNested } from 'class-validator';
+import Decimal from 'decimal.js';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { AuditService } from '../../common/audit.service';
+import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../common/auth.decorators';
+import { bad, notFound } from '../../common/errors';
+import { dec, s4 } from '../../common/util';
+import { type Database, InjectDb } from '../../database/database.module';
+import { documentLines, documents, pickingListOrders, pickingLists, products, stockReservations } from '../../database/schema';
+import { CompaniesService } from '../../core/companies';
+import { InventoryService } from '../inventory/inventory.service';
+import { DocumentsService } from './documents.service';
+import { PdfService } from './pdf.service';
+import { distribute } from './picking-calc';
+
+/**
+ * Picking das notas de encomenda de clientes.
+ * TOTAL: uma lista por artigo com a quantidade total das encomendas escolhidas (separa-se tudo de uma vez
+ *        e distribui-se depois pelas encomendas, das mais antigas para as mais recentes).
+ * ORDER: uma lista por encomenda (separa-se encomenda a encomenda).
+ * Só se separa o stock reservado; o que não for encontrado deixa de ficar reservado.
+ */
+export type PickingMode = 'TOTAL' | 'ORDER';
+
+class CreatePickingDto {
+  @IsIn(['TOTAL', 'ORDER']) mode!: PickingMode;
+  @IsArray() @ArrayMinSize(1) @IsUUID('all', { each: true }) documentIds!: string[];
+  @IsOptional() @IsString() notes?: string;
+}
+class PickedLineDto {
+  @IsUUID() reservationId!: string;
+  @IsNumberString() picked!: string;
+}
+class PickedProductDto {
+  @IsUUID() productId!: string;
+  @IsNumberString() picked!: string;
+}
+class CompletePickingDto {
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => PickedLineDto) lines?: PickedLineDto[];
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => PickedProductDto) products?: PickedProductDto[];
+}
+
+@Injectable()
+export class PickingService {
+  constructor(
+    @InjectDb() private readonly db: Database,
+    private readonly inventory: InventoryService,
+    private readonly audit: AuditService,
+    private readonly docs: DocumentsService,
+    private readonly pdf: PdfService,
+    private readonly companies: CompaniesService,
+  ) {}
+
+  /**
+   * Fatura as encomendas de uma lista de picking concluída, com as quantidades separadas.
+   * Cada encomenda é faturada à parte: um erro numa não impede as outras.
+   */
+  async invoice(ctx: CompanyContext, user: AuthUser, id: string) {
+    const p = await this.get(ctx.companyId, id);
+    if (p.status !== 'DONE') throw bad('Conclua o picking antes de faturar');
+    const invoices: { orderId: string; order: string; id: string; fullNumber: string; grossTotal: string }[] = [];
+    const errors: { order: string; message: string }[] = [];
+    for (const o of p.orders) {
+      if (o.status !== 'N') continue;
+      try {
+        const tpl = await this.docs.template(ctx.companyId, o.id, 'FT');
+        if (!tpl.lines.length) {
+          errors.push({ order: o.fullNumber, message: 'Nada foi separado: a encomenda continua em aberto' });
+          continue;
+        }
+        const ft = await this.docs.issue(ctx, user, { ...tpl, documentType: 'FT', shipTo: undefined } as any);
+        invoices.push({ orderId: o.id, order: o.fullNumber, id: ft.id, fullNumber: ft.fullNumber, grossTotal: ft.grossTotal });
+      } catch (e) {
+        errors.push({ order: o.fullNumber, message: (e as Error).message });
+      }
+    }
+    return { invoices, errors };
+  }
+
+  /** Faturas emitidas a partir das encomendas da lista. */
+  async invoicesOf(companyId: string, id: string) {
+    const p = await this.get(companyId, id);
+    const ids = p.orders.map((o) => o.id);
+    if (!ids.length) return [];
+    return this.db
+      .select({ id: documents.id, fullNumber: documents.fullNumber, grossTotal: documents.grossTotal, status: documents.status, originDocumentId: documents.originDocumentId, customerName: documents.customerName })
+      .from(documents)
+      .where(and(eq(documents.companyId, companyId), inArray(documents.originDocumentId, ids), inArray(documents.documentType, ['FT', 'FS', 'FR']), sql`${documents.status} <> 'A'`))
+      .orderBy(asc(documents.number));
+  }
+
+  /** Um só PDF com todas as faturas da lista (para imprimir de uma vez). */
+  async invoicesPdf(companyId: string, id: string, copy: string) {
+    const list = await this.invoicesOf(companyId, id);
+    if (!list.length) throw bad('Ainda não há faturas desta lista');
+    const company = await this.companies.get(companyId);
+    const out = await PDFDocument.create();
+    for (const inv of list) {
+      const d = await this.docs.get(companyId, inv.id);
+      const src = await PDFDocument.load(await this.pdf.document(company, d as any, copy));
+      for (const page of await out.copyPages(src, src.getPageIndices())) out.addPage(page);
+    }
+    return Buffer.from(await out.save());
+  }
+
+  /** Encomendas em aberto com o estado da reserva e do picking. */
+  async openOrders(companyId: string) {
+    const rows = await this.db
+      .select({
+        id: documents.id,
+        fullNumber: documents.fullNumber,
+        date: documents.date,
+        customerName: documents.customerName,
+        customerCity: documents.customerCity,
+        grossTotal: documents.grossTotal,
+        ordered: sql<string>`coalesce(sum(${stockReservations.ordered}), 0)`,
+        reserved: sql<string>`coalesce(sum(${stockReservations.quantity}), 0)`,
+        picked: sql<string | null>`sum(${stockReservations.pickedQuantity})`,
+        lines: sql<number>`count(${stockReservations.id})::int`,
+      })
+      .from(documents)
+      .leftJoin(stockReservations, eq(stockReservations.documentId, documents.id))
+      .where(and(eq(documents.companyId, companyId), eq(documents.documentType, 'NE'), eq(documents.status, 'N')))
+      .groupBy(documents.id)
+      .orderBy(asc(documents.date), asc(documents.systemEntryDate), asc(documents.number));
+    const inLists = await this.activeLists(companyId, rows.map((r) => r.id));
+    return rows.map((r) => {
+      const list = inLists.get(r.id);
+      const ordered = dec(r.ordered);
+      const reserved = dec(r.reserved);
+      return {
+        ...r,
+        stock: ordered.isZero() ? 'SEM ARTIGOS DE STOCK' : reserved.gte(ordered) ? 'COMPLETA' : reserved.isZero() ? 'SEM STOCK' : 'PARCIAL',
+        picking: list ? { id: list.id, number: list.number, status: list.status } : null,
+        /** separada mas incompleta: pode voltar ao picking quando houver stock */
+        incomplete: !!list && list.status === 'DONE' && dec(r.picked).lt(ordered),
+      };
+    });
+  }
+
+  /** Listas em preparação ou concluídas que contêm cada encomenda. */
+  private async activeLists(companyId: string, documentIds: string[]) {
+    const map = new Map<string, { id: string; number: number; status: string }>();
+    if (!documentIds.length) return map;
+    const rows = await this.db
+      .select({ documentId: pickingListOrders.documentId, id: pickingLists.id, number: pickingLists.number, status: pickingLists.status })
+      .from(pickingListOrders)
+      .innerJoin(pickingLists, eq(pickingLists.id, pickingListOrders.pickingId))
+      .where(and(eq(pickingLists.companyId, companyId), inArray(pickingListOrders.documentId, documentIds), inArray(pickingLists.status, ['OPEN', 'DONE'])))
+      .orderBy(desc(pickingLists.number));
+    for (const r of rows) if (!map.has(r.documentId)) map.set(r.documentId, r);
+    return map;
+  }
+
+  list(companyId: string) {
+    return this.db
+      .select({
+        id: pickingLists.id,
+        number: pickingLists.number,
+        mode: pickingLists.mode,
+        status: pickingLists.status,
+        createdAt: pickingLists.createdAt,
+        completedAt: pickingLists.completedAt,
+        orders: sql<number>`(select count(*)::int from picking_list_orders o where o.picking_id = ${pickingLists.id})`,
+      })
+      .from(pickingLists)
+      .where(eq(pickingLists.companyId, companyId))
+      .orderBy(desc(pickingLists.number))
+      .limit(200);
+  }
+
+  async get(companyId: string, id: string) {
+    const [list] = await this.db.select().from(pickingLists).where(and(eq(pickingLists.companyId, companyId), eq(pickingLists.id, id)));
+    if (!list) throw notFound('Lista de picking');
+    const orders = await this.db
+      .select({ id: documents.id, fullNumber: documents.fullNumber, date: documents.date, customerName: documents.customerName, customerCity: documents.customerCity, status: documents.status })
+      .from(pickingListOrders)
+      .innerJoin(documents, eq(documents.id, pickingListOrders.documentId))
+      .where(eq(pickingListOrders.pickingId, id))
+      .orderBy(asc(documents.date), asc(documents.systemEntryDate), asc(documents.number));
+    const ids = orders.map((o) => o.id);
+    const lines = ids.length
+      ? await this.db
+          .select({
+            documentId: documentLines.documentId,
+            lineId: documentLines.id,
+            lineNumber: documentLines.lineNumber,
+            productId: documentLines.productId,
+            code: documentLines.productCode,
+            description: documentLines.description,
+            unit: documentLines.unit,
+            ordered: documentLines.quantity,
+            reservationId: stockReservations.id,
+            reserved: stockReservations.quantity,
+            picked: stockReservations.pickedQuantity,
+            trackStock: products.trackStock,
+          })
+          .from(documentLines)
+          .leftJoin(stockReservations, eq(stockReservations.lineId, documentLines.id))
+          .leftJoin(products, eq(products.id, documentLines.productId))
+          .where(inArray(documentLines.documentId, ids))
+          .orderBy(documentLines.productCode, documentLines.lineNumber)
+      : [];
+    const order = new Map(ids.map((d, i) => [d, i]));
+    const byOrder = orders.map((o) => ({
+      ...o,
+      lines: lines.filter((l) => l.documentId === o.id && l.trackStock).sort((a, b) => a.lineNumber - b.lineNumber),
+    }));
+    // TOTAL: agrupado por artigo, com a distribuição pelas encomendas
+    const byProduct = new Map<string, { productId: string; code: string; description: string; unit: string; ordered: Decimal; reserved: Decimal; picked: Decimal | null; orders: { documentId: string; fullNumber: string; customerName: string; reservationId: string | null; ordered: string; reserved: string; picked: string | null }[] }>();
+    for (const l of [...lines].sort((a, b) => (order.get(a.documentId) ?? 0) - (order.get(b.documentId) ?? 0))) {
+      if (!l.trackStock || !l.productId) continue;
+      const o = orders.find((x) => x.id === l.documentId)!;
+      const p = byProduct.get(l.productId) ?? { productId: l.productId, code: l.code, description: l.description, unit: l.unit, ordered: new Decimal(0), reserved: new Decimal(0), picked: null, orders: [] };
+      p.ordered = p.ordered.plus(dec(l.ordered));
+      p.reserved = p.reserved.plus(dec(l.reserved));
+      if (l.picked != null) p.picked = (p.picked ?? new Decimal(0)).plus(dec(l.picked));
+      p.orders.push({ documentId: o.id, fullNumber: o.fullNumber, customerName: o.customerName, reservationId: l.reservationId, ordered: l.ordered, reserved: l.reserved ?? '0', picked: l.picked });
+      byProduct.set(l.productId, p);
+    }
+    const productsList = [...byProduct.values()]
+      .sort((a, b) => a.code.localeCompare(b.code))
+      .map((p) => ({ ...p, ordered: p.ordered.toString(), reserved: p.reserved.toString(), picked: p.picked?.toString() ?? null }));
+    return { ...list, orders: byOrder, products: productsList };
+  }
+
+  async create(ctx: CompanyContext, user: AuthUser, dto: CreatePickingDto) {
+    const ids = [...new Set(dto.documentIds)];
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'picking:' + ctx.companyId}))`);
+      const docs = await tx.select().from(documents).where(and(eq(documents.companyId, ctx.companyId), inArray(documents.id, ids)));
+      if (docs.length !== ids.length) throw notFound('Encomenda');
+      for (const d of docs) {
+        if (d.documentType !== 'NE') throw bad(`${d.fullNumber} não é uma nota de encomenda`);
+        if (d.status !== 'N') throw bad(`${d.fullNumber} já foi convertida ou anulada`);
+      }
+      const busy = await tx
+        .select({ documentId: pickingListOrders.documentId, fullNumber: documents.fullNumber, number: pickingLists.number, status: pickingLists.status })
+        .from(pickingListOrders)
+        .innerJoin(pickingLists, eq(pickingLists.id, pickingListOrders.pickingId))
+        .innerJoin(documents, eq(documents.id, pickingListOrders.documentId))
+        .where(and(inArray(pickingListOrders.documentId, ids), inArray(pickingLists.status, ['OPEN', 'DONE'])));
+      for (const b of busy) {
+        if (b.status === 'OPEN') throw bad(`${b.fullNumber} já está na lista de picking n.º ${b.number} (em preparação)`);
+        // separada antes: só volta ao picking se ficou incompleta (ex.: faltava stock)
+        const res = await tx.select().from(stockReservations).where(eq(stockReservations.documentId, b.documentId));
+        if (res.every((r) => dec(r.pickedQuantity).gte(dec(r.ordered)))) throw bad(`${b.fullNumber} já foi separada (picking n.º ${b.number}): falta faturar`);
+      }
+      for (const d of docs) {
+        // novo picking: volta a reservar a encomenda inteira com o stock que entretanto entrou
+        await tx.update(stockReservations).set({ pickedQuantity: null }).where(eq(stockReservations.documentId, d.id));
+        await this.inventory.reserveDocument(tx, ctx.companyId, d.id);
+      }
+      const [{ total }] = await tx
+        .select({ total: sql<string>`coalesce(sum(${stockReservations.quantity}), 0)` })
+        .from(stockReservations)
+        .where(inArray(stockReservations.documentId, ids));
+      if (dec(total).isZero()) throw bad('As encomendas escolhidas não têm stock reservado para separar');
+      const [{ next }] = await tx
+        .select({ next: sql<number>`coalesce(max(${pickingLists.number}), 0)::int + 1` })
+        .from(pickingLists)
+        .where(eq(pickingLists.companyId, ctx.companyId));
+      const [list] = await tx
+        .insert(pickingLists)
+        .values({ companyId: ctx.companyId, number: next, mode: dto.mode, warehouseId: docs[0].warehouseId, notes: dto.notes ?? '', createdBy: user.id })
+        .returning();
+      await tx.insert(pickingListOrders).values(ids.map((documentId) => ({ companyId: ctx.companyId, pickingId: list.id, documentId })));
+      await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'picking', entityId: list.id, data: { number: next, mode: dto.mode, orders: ids.length } }, tx);
+      return list;
+    });
+  }
+
+  /**
+   * Conclui o picking com as quantidades separadas. Modo TOTAL: por artigo (distribuídas pelas encomendas
+   * mais antigas primeiro); modo ORDER: por linha. Sem quantidades, assume tudo o que estava reservado.
+   */
+  async complete(ctx: CompanyContext, user: AuthUser, id: string, dto: CompletePickingDto) {
+    return this.db.transaction(async (tx) => {
+      const [list] = await tx.select().from(pickingLists).where(and(eq(pickingLists.companyId, ctx.companyId), eq(pickingLists.id, id))).for('update');
+      if (!list) throw notFound('Lista de picking');
+      if (list.status !== 'OPEN') throw bad('A lista de picking já não está em preparação');
+      const res = await tx
+        .select({ r: stockReservations, date: documents.date, entry: documents.systemEntryDate, docStatus: documents.status })
+        .from(stockReservations)
+        .innerJoin(pickingListOrders, and(eq(pickingListOrders.documentId, stockReservations.documentId), eq(pickingListOrders.pickingId, id)))
+        .innerJoin(documents, eq(documents.id, stockReservations.documentId))
+        .orderBy(asc(documents.date), asc(documents.systemEntryDate), asc(documents.number));
+      const open = res.filter((x) => x.docStatus === 'N').map((x) => x.r);
+      const picked = new Map<string, Decimal>(open.map((r) => [r.id, dec(r.quantity)]));
+      if (dto.products?.length) {
+        for (const p of dto.products) {
+          const rs = open.filter((r) => r.productId === p.productId);
+          const total = rs.reduce((s, r) => s.plus(dec(r.quantity)), new Decimal(0));
+          if (dec(p.picked).gt(total)) throw bad(`Quantidade separada superior à reservada (${total.toString()})`);
+          distribute(p.picked, rs.map((r) => r.quantity)).forEach((q, i) => picked.set(rs[i].id, q));
+        }
+      }
+      for (const l of dto.lines ?? []) {
+        const r = open.find((x) => x.id === l.reservationId);
+        if (!r) continue;
+        if (dec(l.picked).gt(dec(r.quantity))) throw bad(`Quantidade separada superior à reservada (${dec(r.quantity).toString()})`);
+        if (dec(l.picked).lt(0)) throw bad('Quantidade inválida');
+        picked.set(r.id, dec(l.picked));
+      }
+      for (const r of open) {
+        const q = picked.get(r.id)!;
+        // o que não foi encontrado deixa de estar reservado
+        await tx.update(stockReservations).set({ pickedQuantity: s4(q), quantity: s4(q), updatedAt: new Date() }).where(eq(stockReservations.id, r.id));
+      }
+      await tx.update(pickingLists).set({ status: 'DONE', completedAt: new Date() }).where(eq(pickingLists.id, id));
+      await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'picking', entityId: id, data: { number: list.number, status: 'DONE' } }, tx);
+      return { ok: true };
+    });
+  }
+
+  async cancel(ctx: CompanyContext, user: AuthUser, id: string) {
+    return this.db.transaction(async (tx) => {
+      const [list] = await tx.select().from(pickingLists).where(and(eq(pickingLists.companyId, ctx.companyId), eq(pickingLists.id, id))).for('update');
+      if (!list) throw notFound('Lista de picking');
+      if (list.status !== 'OPEN') throw bad('Só se cancelam listas em preparação');
+      await tx.update(pickingLists).set({ status: 'CANCELLED' }).where(eq(pickingLists.id, id));
+      await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'picking', entityId: id, data: { number: list.number, status: 'CANCELLED' } }, tx);
+      return { ok: true };
+    });
+  }
+}
+
+@Controller('picking')
+export class PickingController {
+  constructor(
+    private readonly picking: PickingService,
+    private readonly inventory: InventoryService,
+  ) {}
+
+  @Get('orders') orders(@Company() c: CompanyContext) {
+    return this.picking.openOrders(c.companyId);
+  }
+  @Post('reserve') reserve(@Company() c: CompanyContext) {
+    return this.inventory.reserveOpenOrders(c.companyId);
+  }
+  @Get() list(@Company() c: CompanyContext) {
+    return this.picking.list(c.companyId);
+  }
+  @Get(':id') get(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.picking.get(c.companyId, id);
+  }
+  @Post() create(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: CreatePickingDto) {
+    return this.picking.create(c, u, dto);
+  }
+  @Post(':id/complete') complete(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CompletePickingDto) {
+    return this.picking.complete(c, u, id, dto);
+  }
+  @Post(':id/invoice') invoice(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.picking.invoice(c, u, id);
+  }
+  @Get(':id/invoices') invoices(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.picking.invoicesOf(c.companyId, id);
+  }
+  @Get(':id/invoices.pdf') async invoicesPdf(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
+    const buf = await this.picking.invoicesPdf(c.companyId, id, 'Original');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="faturas_picking_${id.slice(0, 8)}.pdf"`);
+    res.send(buf);
+  }
+  @Post(':id/cancel') cancel(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.picking.cancel(c, u, id);
+  }
+}
+

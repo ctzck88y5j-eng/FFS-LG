@@ -8,7 +8,7 @@ import { Dashboard } from './pages/Dashboard';
 import { Corrections } from './pages/Corrections';
 import { Hr } from './pages/Hr';
 import { Products, Stock } from './pages/Inventory';
-import { Deliveries, Guides } from './pages/Logistics';
+import { Deliveries, Guides, Picking, PickingView } from './pages/Logistics';
 import { Login } from './pages/Login';
 import { PurchaseForm, PurchaseList, PurchaseView, Reorder, SupplierList, SupplierPayments, SupplierView } from './pages/Purchases';
 import { Reports } from './pages/Reports';
@@ -43,6 +43,8 @@ export function App() {
         <Route path="compras/fornecedores" element={<SupplierList />} />
         <Route path="compras/fornecedores/:id" element={<SupplierView />} />
         <Route path="compras/sugestao" element={<Reorder />} />
+        <Route path="logistica/picking" element={<Picking />} />
+        <Route path="logistica/picking/:id" element={<PickingView />} />
         <Route path="logistica/guias" element={<Guides />} />
         <Route path="logistica/entregas" element={<Deliveries />} />
         <Route path="tesouraria" element={<Treasury />} />

@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
-import { get, post, qs } from '../lib/api';
-import { DELIVERY, DOC_NAMES, dmy, dmyhm, MOVEMENT_TYPES, STATUS } from '../lib/format';
-import { Badge, DataTable, Field, PageHead, useAction } from '../components/ui';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { get, openFile, post, qs } from '../lib/api';
+import { DELIVERY, DOC_NAMES, dmy, dmyhm, eur, MOVEMENT_TYPES, qty, STATUS } from '../lib/format';
+import { Badge, DataTable, Field, Loading, PageHead, useAction } from '../components/ui';
 
 /** Lista de documentos de transporte */
 export function Guides() {
@@ -144,6 +144,361 @@ export function Deliveries() {
           );
         })}
       </div>
+    </>
+  );
+}
+
+// ───────────────────────── Picking ─────────────────────────
+
+const MODES: Record<string, string> = { TOTAL: 'Quantidade total', ORDER: 'Encomenda a encomenda' };
+const PICK_STATUS: Record<string, string> = { OPEN: 'Em preparação', DONE: 'Concluída', CANCELLED: 'Cancelada' };
+const PICK_COLORS: Record<string, string> = { OPEN: 'orange', DONE: 'green', CANCELLED: 'red' };
+const STOCK_COLORS: Record<string, string> = { COMPLETA: 'green', PARCIAL: 'orange', 'SEM STOCK': 'red' };
+
+/** Encomendas de clientes por separar: escolher as encomendas e o modo de picking */
+export function Picking() {
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [mode, setMode] = useState<'TOTAL' | 'ORDER'>('TOTAL');
+  const { data: orders } = useQuery({ queryKey: ['picking-orders'], queryFn: () => get<any[]>('/picking/orders') });
+  const { data: lists } = useQuery({ queryKey: ['picking-lists'], queryFn: () => get<any[]>('/picking') });
+  const canPick = (o: any) => (!o.picking || o.incomplete) && Number(o.ordered) > 0;
+  const free = (orders ?? []).filter(canPick);
+  const toggle = (id: string) => setSel((s) => (s.has(id) ? (s.delete(id), new Set(s)) : new Set(s.add(id))));
+  const create = () =>
+    run(async () => {
+      const l = await post<any>('/picking', { mode, documentIds: [...sel] });
+      qc.invalidateQueries();
+      nav(`/logistica/picking/${l.id}`);
+    });
+  const reserve = () =>
+    run(async () => {
+      await post('/picking/reserve', {});
+      qc.invalidateQueries();
+    }, 'Reservas atualizadas com o stock disponível');
+  return (
+    <>
+      <PageHead title="Picking" sub="O stock das notas de encomenda fica reservado ao gravar. Escolha as encomendas a separar e o modo de picking.">
+        <button className="btn" disabled={busy} onClick={reserve} title="Reserva o stock que entretanto entrou para as encomendas incompletas (as mais antigas primeiro)">
+          Atribuir stock em falta
+        </button>
+      </PageHead>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="pick-modes">
+          {(['TOTAL', 'ORDER'] as const).map((m) => (
+            <label key={m} className={`pick-mode ${mode === m ? 'on' : ''}`}>
+              <input type="radio" name="mode" checked={mode === m} onChange={() => setMode(m)} />
+              <span>
+                <strong>{MODES[m]}</strong>
+                <span className="muted small">
+                  {m === 'TOTAL'
+                    ? 'Uma lista por artigo com a soma de todas as encomendas. Separa-se tudo de uma vez e distribui-se depois.'
+                    : 'Uma lista por encomenda. Separa-se e confere-se cada encomenda de seguida.'}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <div className="row" style={{ marginTop: 12, justifyContent: 'space-between' }}>
+          <div className="row">
+            <button className="btn small" onClick={() => setSel(new Set(free.map((o) => o.id)))}>
+              Escolher todas
+            </button>
+            <button className="btn small" onClick={() => setSel(new Set())}>
+              Limpar
+            </button>
+            <span className="muted small">{sel.size} encomenda(s) escolhida(s)</span>
+          </div>
+          <button className="btn primary" disabled={busy || sel.size === 0} onClick={create}>
+            Criar lista de picking
+          </button>
+        </div>
+      </div>
+      <div className="card flush" style={{ marginBottom: 16 }}>
+        <DataTable
+          rows={orders}
+          empty="Não há notas de encomenda em aberto."
+          onRow={(o: any) => (canPick(o) ? toggle(o.id) : nav(o.picking ? `/logistica/picking/${o.picking.id}` : `/vendas/documentos/${o.id}`))}
+          columns={[
+            {
+              h: '',
+              w: 36,
+              r: (o: any) => (
+                <input type="checkbox" disabled={!canPick(o)} checked={sel.has(o.id)} onChange={() => toggle(o.id)} onClick={(e) => e.stopPropagation()} />
+              ),
+            },
+            { h: 'Encomenda', r: (o: any) => <strong>{o.fullNumber}</strong> },
+            { h: 'Data', r: (o: any) => dmy(o.date) },
+            { h: 'Cliente', r: (o: any) => o.customerName },
+            { h: 'Localidade', r: (o: any) => o.customerCity },
+            { h: 'Encomendado', num: true, r: (o: any) => qty(o.ordered) },
+            { h: 'Reservado', num: true, r: (o: any) => qty(o.reserved) },
+            { h: 'Stock', r: (o: any) => <Badge label={o.stock.toLowerCase()} color={STOCK_COLORS[o.stock] ?? ''} /> },
+            {
+              h: 'Picking',
+              r: (o: any) =>
+                o.incomplete ? (
+                  <Badge label={`n.º ${o.picking.number} · incompleta`} color="orange" />
+                ) : o.picking ? (
+                  <Badge label={`n.º ${o.picking.number} · ${o.picking.status === 'DONE' ? 'pronta a faturar' : PICK_STATUS[o.picking.status].toLowerCase()}`} color={PICK_COLORS[o.picking.status]} />
+                ) : (
+                  <span className="muted">por separar</span>
+                ),
+            },
+          ]}
+        />
+      </div>
+      <h3>Listas de picking</h3>
+      <div className="card flush">
+        <DataTable
+          rows={lists}
+          empty="Ainda não há listas de picking."
+          onRow={(l: any) => nav(`/logistica/picking/${l.id}`)}
+          columns={[
+            { h: 'N.º', r: (l: any) => <strong>{l.number}</strong> },
+            { h: 'Modo', r: (l: any) => MODES[l.mode] },
+            { h: 'Encomendas', num: true, r: (l: any) => l.orders },
+            { h: 'Criada', r: (l: any) => dmyhm(l.createdAt) },
+            { h: 'Concluída', r: (l: any) => dmyhm(l.completedAt) },
+            { h: 'Estado', r: (l: any) => <Badge label={PICK_STATUS[l.status]} color={PICK_COLORS[l.status]} /> },
+          ]}
+        />
+      </div>
+    </>
+  );
+}
+
+/** Lista de picking: separar (por artigo ou por encomenda), imprimir e concluir */
+export function PickingView() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const { data: p } = useQuery({ queryKey: ['picking', id], queryFn: () => get<any>(`/picking/${id}`) });
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<{ order: string; message: string }[]>([]);
+  const { data: invoices = [] } = useQuery({ queryKey: ['picking-invoices', id], queryFn: () => get<any[]>(`/picking/${id}/invoices`), enabled: p?.status === 'DONE' });
+  if (!p) return <Loading />;
+  const toInvoice = p.orders.filter((o: any) => o.status === 'N').length;
+  const printInvoices = () => run(() => openFile(`/picking/${id}/invoices.pdf`));
+  const invoiceAll = () =>
+    run(async () => {
+      if (!window.confirm(`Emitir ${toInvoice} fatura(s) com as quantidades separadas? As notas de encomenda passam a faturadas.`)) return;
+      const r = await post<{ invoices: any[]; errors: { order: string; message: string }[] }>(`/picking/${id}/invoice`, {});
+      setErrors(r.errors);
+      await qc.invalidateQueries();
+      return r;
+    });
+  const open = p.status === 'OPEN';
+  const val = (key: string, reserved: string, done: string | null) => (open ? (picked[key] ?? String(Number(reserved))) : String(Number(done ?? 0)));
+  const complete = () =>
+    run(async () => {
+      const body =
+        p.mode === 'TOTAL'
+          ? { products: p.products.map((x: any) => ({ productId: x.productId, picked: val(x.productId, x.reserved, null) || '0' })) }
+          : { lines: p.orders.flatMap((o: any) => o.lines.filter((l: any) => l.reservationId).map((l: any) => ({ reservationId: l.reservationId, picked: val(l.reservationId, l.reserved, null) || '0' }))) };
+      await post(`/picking/${id}/complete`, body);
+      qc.invalidateQueries();
+    }, 'Picking concluído');
+  const cancel = () =>
+    run(async () => {
+      if (!window.confirm('Cancelar esta lista de picking? As encomendas voltam a ficar por separar.')) return;
+      await post(`/picking/${id}/cancel`, {});
+      qc.invalidateQueries();
+      nav('/logistica/picking');
+    });
+  const qtyInput = (key: string, reserved: string, done: string | null) =>
+    open ? (
+      <input className="pick-qty" type="number" inputMode="decimal" min={0} max={Number(reserved)} step="any" value={val(key, reserved, done)} onChange={(e) => setPicked({ ...picked, [key]: e.target.value })} />
+    ) : (
+      <strong>{qty(done)}</strong>
+    );
+  const short = (reserved: string, ordered: string) => Number(reserved) < Number(ordered) && <span className="pick-short">faltam {qty(Number(ordered) - Number(reserved))}</span>;
+  /** Aberta: o que há para separar (reservado). Concluída: o que ficou por entregar. */
+  const toPick = (reserved: string | null, ordered: string, done: string | null, unit: string) =>
+    open ? (
+      <>
+        <strong>
+          {qty(reserved)} {unit}
+        </strong>
+        {short(reserved ?? '0', ordered)}
+      </>
+    ) : Number(ordered) - Number(done ?? 0) > 0 ? (
+      <span className="pick-short">{qty(Number(ordered) - Number(done ?? 0))}</span>
+    ) : (
+      <span className="muted">—</span>
+    );
+  return (
+    <>
+      <PageHead
+        title={`Picking n.º ${p.number}`}
+        sub={
+          <>
+            {MODES[p.mode]} · {p.orders.length} encomenda(s) · criada {dmyhm(p.createdAt)} · <Badge label={PICK_STATUS[p.status]} color={PICK_COLORS[p.status]} />
+          </>
+        }
+      >
+        <Link className="btn" to="/logistica/picking">
+          Voltar
+        </Link>
+        <button className="btn" onClick={() => window.print()}>
+          Imprimir
+        </button>
+        {open && (
+          <>
+            <button className="btn" disabled={busy} onClick={cancel}>
+              Cancelar lista
+            </button>
+            <button className="btn primary" disabled={busy} onClick={complete}>
+              Concluir picking
+            </button>
+          </>
+        )}
+      </PageHead>
+      {open && (
+        <div className="sim-banner" style={{ marginBottom: 12 }}>
+          Indique as quantidades separadas (por omissão, tudo o que está reservado). O que não for encontrado deixa de ficar reservado.
+          {p.mode === 'TOTAL' && ' Cada artigo é distribuído pelas encomendas mais antigas primeiro.'}
+        </div>
+      )}
+      {p.mode === 'TOTAL' ? (
+        <div className="card flush">
+          <table className="pick-table">
+            <thead>
+              <tr>
+                <th>Artigo</th>
+                <th>Descrição</th>
+                <th className="num">Encomendado</th>
+                <th className="num">{open ? 'A separar' : 'Em falta'}</th>
+                <th className="num">Separado</th>
+                <th>Por encomenda</th>
+              </tr>
+            </thead>
+            <tbody>
+              {p.products.map((x: any) => (
+                <tr key={x.productId}>
+                  <td>
+                    <strong>{x.code}</strong>
+                  </td>
+                  <td>{x.description}</td>
+                  <td className="num">{qty(x.ordered)}</td>
+                  <td className="num">{toPick(x.reserved, x.ordered, x.picked, x.unit)}</td>
+                  <td className="num">{qtyInput(x.productId, x.reserved, x.picked)}</td>
+                  <td className="small">
+                    {x.orders.map((o: any) => (
+                      <div key={o.documentId}>
+                        {o.fullNumber} · {o.customerName}: {qty(open ? o.reserved : (o.picked ?? 0))}
+                      </div>
+                    ))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        p.orders.map((o: any) => (
+          <div key={o.id} className="card pick-order" style={{ marginBottom: 12 }}>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <h3 style={{ margin: 0 }}>
+                {o.fullNumber} · {o.customerName}
+              </h3>
+              <span className="muted small">
+                {dmy(o.date)} · {o.customerCity}
+              </span>
+            </div>
+            <table className="pick-table">
+              <thead>
+                <tr>
+                  <th>Artigo</th>
+                  <th>Descrição</th>
+                  <th className="num">Encomendado</th>
+                  <th className="num">{open ? 'A separar' : 'Em falta'}</th>
+                  <th className="num">Separado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {o.lines.map((l: any) => (
+                  <tr key={l.lineId}>
+                    <td>
+                      <strong>{l.code}</strong>
+                    </td>
+                    <td>{l.description}</td>
+                    <td className="num">{qty(l.ordered)}</td>
+                    <td className="num">{toPick(l.reserved, l.ordered, l.picked, l.unit)}</td>
+                    <td className="num">{l.reservationId ? qtyInput(l.reservationId, l.reserved, l.picked) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ))
+      )}
+      {p.status === 'DONE' && (
+        <div className="card no-print" style={{ marginTop: 16 }}>
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ margin: 0 }}>Faturar</h3>
+            <div className="row">
+              {invoices.length > 0 && (
+                <button className="btn" disabled={busy} onClick={printInvoices}>
+                  Imprimir faturas ({invoices.length})
+                </button>
+              )}
+              {toInvoice > 0 && (
+                <button className="btn primary" disabled={busy} onClick={invoiceAll}>
+                  Faturar {toInvoice === 1 ? 'a encomenda' : `as ${toInvoice} encomendas`}
+                </button>
+              )}
+            </div>
+          </div>
+          <p className="muted small">
+            As faturas saem com as quantidades separadas no picking; a nota de encomenda passa a faturada e o stock sai nesse momento.
+            {invoices.length > 0 && ' Depois de faturar, toque em «Imprimir faturas» para as abrir todas num só PDF.'}
+          </p>
+          {errors.map((e) => (
+            <div key={e.order} className="scan-warn">
+              {e.order}: {e.message}
+            </div>
+          ))}
+          <DataTable
+            rows={p.orders}
+            columns={[
+              { h: 'Encomenda', r: (o: any) => <Link to={`/vendas/documentos/${o.id}`}>{o.fullNumber}</Link> },
+              { h: 'Cliente', r: (o: any) => o.customerName },
+              { h: 'Estado', r: (o: any) => <Badge value={o.status} label={o.status === 'N' ? 'Por faturar' : o.status === 'F' ? 'Faturada' : 'Anulada'} /> },
+              {
+                h: 'Fatura',
+                r: (o: any) => {
+                  const inv = invoices.find((i: any) => i.originDocumentId === o.id);
+                  return inv ? (
+                    <Link to={`/vendas/documentos/${inv.id}`}>
+                      {inv.fullNumber} · {eur(inv.grossTotal)}
+                    </Link>
+                  ) : (
+                    <span className="muted">—</span>
+                  );
+                },
+              },
+              {
+                h: '',
+                r: (o: any) =>
+                  o.status === 'N' && (
+                    <div className="row">
+                      <Link className="btn small" to={`/vendas/novo?type=FT&from=${o.id}`} title="Abrir a fatura para rever antes de emitir">
+                        Rever fatura
+                      </Link>
+                      <Link className="btn small" to={`/vendas/novo?type=GT&from=${o.id}`}>
+                        Só guia
+                      </Link>
+                    </div>
+                  ),
+              },
+            ]}
+          />
+        </div>
+      )}
     </>
   );
 }

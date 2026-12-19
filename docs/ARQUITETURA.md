@@ -24,6 +24,7 @@ src/
     sales/                  séries, documentos, recibos, PDF, SAF-T, relatórios
       fiscal/               funções puras e testadas: NIF, totais, assinatura, ATCUD, QR
     crm/                    prospetos, visitas, pendentes, agenda
+    sales/picking.ts        reservas das notas de encomenda, listas de picking (TOTAL/ORDER), faturação no fim do picking
     purchases/              fornecedores, documentos de compra (ECF/VGR/VFT/VNC), pagamentos, sugestão, leitura de faturas (QR da AT + API Claude)
     treasury/               contas, movimentos, extratos e conciliação, previsão (serviço global)
     hr/                     colaboradores, ausências, IRS, processamento salarial

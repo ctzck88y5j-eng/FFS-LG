@@ -426,6 +426,65 @@ export const documentLines = pgTable(
   (t) => [index('doc_lines_doc_idx').on(t.documentId)],
 );
 
+/**
+ * Reservas de stock das notas de encomenda (NE). O stock reservado fica bloqueado: outras vendas,
+ * guias e saídas não o podem usar. A reserva desaparece quando a encomenda é convertida (guia/fatura)
+ * ou anulada. pickedQuantity é preenchida ao concluir o picking.
+ */
+export const stockReservations = pgTable(
+  'stock_reservations',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
+    lineId: uuid('line_id').notNull().references(() => documentLines.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id').notNull().references(() => products.id),
+    warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id),
+    /** Quantidade encomendada (da linha) e quantidade reservada (≤ encomendada) */
+    ordered: qty('ordered'),
+    quantity: qty('quantity'),
+    pickedQuantity: numeric('picked_quantity', { precision: 18, scale: 4 }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('stock_res_line_uq').on(t.lineId),
+    index('stock_res_product_idx').on(t.productId, t.warehouseId),
+    index('stock_res_doc_idx').on(t.documentId),
+  ],
+);
+
+/**
+ * Listas de picking. mode: TOTAL (quantidade total das encomendas, por artigo) ou ORDER (encomenda a encomenda).
+ * status: OPEN (em preparação), DONE (concluída), CANCELLED.
+ */
+export const pickingLists = pgTable(
+  'picking_lists',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    mode: varchar('mode', { length: 5 }).notNull(),
+    status: varchar('status', { length: 10 }).notNull().default('OPEN'),
+    warehouseId: uuid('warehouse_id').references(() => warehouses.id),
+    notes: text('notes').notNull().default(''),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('picking_number_uq').on(t.companyId, t.number)],
+);
+
+export const pickingListOrders = pgTable(
+  'picking_list_orders',
+  {
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    pickingId: uuid('picking_id').notNull().references(() => pickingLists.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.pickingId, t.documentId] }), index('picking_orders_doc_idx').on(t.documentId)],
+);
+
 /** Recibos (RC) — SAF-T Payments */
 export const receipts = pgTable(
   'receipts',

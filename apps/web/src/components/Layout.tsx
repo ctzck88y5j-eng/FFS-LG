@@ -40,6 +40,7 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
   {
     title: 'Logística',
     items: [
+      { to: '/logistica/picking', label: 'Picking' },
       { to: '/logistica/guias', label: 'Guias de transporte' },
       { to: '/logistica/entregas', label: 'Entregas' },
     ],
