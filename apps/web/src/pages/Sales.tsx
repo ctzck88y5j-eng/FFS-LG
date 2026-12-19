@@ -95,7 +95,7 @@ export function DocumentList() {
             { h: 'Sem IVA', num: true, r: (d: any) => eur(d.netTotal) },
             { h: 'Total', num: true, r: (d: any) => eur(d.grossTotal) },
             { h: 'Em aberto', num: true, r: (d: any) => (Number(d.openAmount) ? eur(d.openAmount) : '') },
-            { h: 'Estado', r: (d: any) => <Badge value={d.status} label={STATUS[d.status]} /> },
+            { h: 'Estado', r: (d: any) => (d.waiting ? <Badge label="Em espera" color="orange" /> : <Badge value={d.status} label={STATUS[d.status]} />) },
           ]}
           footer={
             data?.length ? (
@@ -574,7 +574,7 @@ export function DocumentView() {
         title={`${DOC_NAMES[d.documentType]} ${d.fullNumber}`}
         sub={
           <span className="row">
-            <Badge value={d.status} label={STATUS[d.status]} /> ATCUD {d.atcud} · emitido em {new Date(d.systemEntryDate).toLocaleString('pt-PT')}
+            {d.waiting ? <Badge label="Em espera" color="orange" /> : <Badge value={d.status} label={STATUS[d.status]} />} ATCUD {d.atcud} · emitido em {new Date(d.systemEntryDate).toLocaleString('pt-PT')}
           </span>
         }
       >
@@ -608,6 +608,22 @@ export function DocumentView() {
               Faturar
             </Link>
           </>
+        )}
+        {d.documentType === 'NE' && d.status === 'N' && d.waiting && (
+          <button
+            className="btn"
+            disabled={busy}
+            title="O cliente já não quer o resto: a encomenda fecha e o stock reservado fica livre"
+            onClick={() =>
+              window.confirm('Dar a encomenda por concluída? O que falta entregar deixa de estar em espera e o stock reservado fica livre.') &&
+              run(async () => {
+                await post(`/documents/${d.id}/close`, {});
+                qc.invalidateQueries();
+              }, 'Encomenda concluída')
+            }
+          >
+            Dar por concluída
+          </button>
         )}
         {d.documentType === 'FT' && d.status === 'N' && Number(d.openAmount) > 0 && (
           <Link className="btn primary" to={`/vendas/recibos?customer=${d.customerId}`}>
@@ -677,6 +693,12 @@ export function DocumentView() {
 
       {d.status === 'A' && <div className="alert error mt">Anulado em {new Date(d.cancelledAt).toLocaleString('pt-PT')}: {d.cancelReason}</div>}
 
+      {d.waiting && (
+        <div className="sim-banner mt">
+          Em espera: parte desta encomenda já foi faturada ou expedida. O que falta entregar continua reservado à medida que entra stock e
+          volta ao picking em Logística → Picking.
+        </div>
+      )}
       <div className="card flush mt">
         <DataTable
           rows={d.lines}
@@ -689,6 +711,19 @@ export function DocumentView() {
             { h: 'Desc.', num: true, r: (l: any) => (Number(l.discountPct) ? `${n2(l.discountPct)}%` : '') },
             { h: 'IVA', num: true, r: (l: any) => `${n2(l.taxPercentage)}%` },
             { h: 'Total s/ IVA', num: true, r: (l: any) => eur(l.netAmount) },
+            ...(d.documentType === 'NE' && d.status === 'N'
+              ? [
+                  { h: 'Por entregar', num: true, r: (l: any) => (Number(d.pending?.[l.id] ?? 0) > 0 ? <strong>{qty(d.pending[l.id])}</strong> : <span className="muted">—</span>) },
+                  {
+                    h: 'Reservado',
+                    num: true,
+                    r: (l: any) => {
+                      const r = d.reservations?.find((x: any) => x.lineId === l.id);
+                      return r ? qty(r.quantity) : <span className="muted">—</span>;
+                    },
+                  },
+                ]
+              : []),
           ]}
         />
       </div>

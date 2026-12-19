@@ -29,6 +29,13 @@
       "when": 1797715014533,
       "tag": "0003_picking",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797715869650,
+      "tag": "0004_picking_lines",
+      "breakpoints": true
     }
   ]
 }

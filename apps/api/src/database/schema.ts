@@ -485,6 +485,24 @@ export const pickingListOrders = pgTable(
   (t) => [primaryKey({ columns: [t.pickingId, t.documentId] }), index('picking_orders_doc_idx').on(t.documentId)],
 );
 
+/** Registo das quantidades de cada lista de picking concluída (por linha de encomenda). */
+export const pickingLines = pgTable(
+  'picking_lines',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    pickingId: uuid('picking_id').notNull().references(() => pickingLists.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
+    lineId: uuid('line_id').notNull().references(() => documentLines.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id').notNull().references(() => products.id),
+    /** Quantidade em falta na encomenda quando se fez o picking, reservada e separada */
+    ordered: qty('ordered'),
+    reserved: qty('reserved'),
+    picked: qty('picked'),
+  },
+  (t) => [uniqueIndex('picking_lines_uq').on(t.pickingId, t.lineId)],
+);
+
 /** Recibos (RC) — SAF-T Payments */
 export const receipts = pgTable(
   'receipts',

@@ -157,6 +157,10 @@ export class DocumentsController {
     return this.svc.issue(c, u, dto);
   }
 
+  @Post(':id/close') close(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.close(c, u, id);
+  }
+
   @Roles('MANAGER') @Post(':id/cancel') cancel(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CancelDto) {
     return this.svc.cancel(c, u, id, dto.reason);
   }

@@ -164,7 +164,7 @@ export function Picking() {
   const [mode, setMode] = useState<'TOTAL' | 'ORDER'>('TOTAL');
   const { data: orders } = useQuery({ queryKey: ['picking-orders'], queryFn: () => get<any[]>('/picking/orders') });
   const { data: lists } = useQuery({ queryKey: ['picking-lists'], queryFn: () => get<any[]>('/picking') });
-  const canPick = (o: any) => (!o.picking || o.incomplete) && Number(o.ordered) > 0;
+  const canPick = (o: any) => (!o.picking || o.picking.status !== 'OPEN') && !o.ready && Number(o.ordered) > 0;
   const free = (orders ?? []).filter(canPick);
   const toggle = (id: string) => setSel((s) => (s.has(id) ? (s.delete(id), new Set(s)) : new Set(s.add(id))));
   const create = () =>
@@ -233,18 +233,23 @@ export function Picking() {
             { h: 'Data', r: (o: any) => dmy(o.date) },
             { h: 'Cliente', r: (o: any) => o.customerName },
             { h: 'Localidade', r: (o: any) => o.customerCity },
-            { h: 'Encomendado', num: true, r: (o: any) => qty(o.ordered) },
+            { h: 'Por entregar', num: true, r: (o: any) => qty(o.ordered) },
             { h: 'Reservado', num: true, r: (o: any) => qty(o.reserved) },
             { h: 'Stock', r: (o: any) => <Badge label={o.stock.toLowerCase()} color={STOCK_COLORS[o.stock] ?? ''} /> },
             {
-              h: 'Picking',
+              h: 'Situação',
               r: (o: any) =>
-                o.incomplete ? (
-                  <Badge label={`n.º ${o.picking.number} · incompleta`} color="orange" />
-                ) : o.picking ? (
-                  <Badge label={`n.º ${o.picking.number} · ${o.picking.status === 'DONE' ? 'pronta a faturar' : PICK_STATUS[o.picking.status].toLowerCase()}`} color={PICK_COLORS[o.picking.status]} />
+                o.ready ? (
+                  <Badge label={`Pronta a faturar · picking n.º ${o.picking?.number ?? ''}`} color="green" />
+                ) : o.picking?.status === 'OPEN' ? (
+                  <Badge label={`Em picking · n.º ${o.picking.number}`} color="orange" />
+                ) : o.waiting || o.incomplete ? (
+                  <>
+                    <Badge label="Em espera" color="orange" />
+                    <div className="muted small">{o.waiting ? 'parte já faturada' : 'à espera de stock'}</div>
+                  </>
                 ) : (
-                  <span className="muted">por separar</span>
+                  <span className="muted">Por separar</span>
                 ),
             },
           ]}
@@ -281,7 +286,7 @@ export function PickingView() {
   const [errors, setErrors] = useState<{ order: string; message: string }[]>([]);
   const { data: invoices = [] } = useQuery({ queryKey: ['picking-invoices', id], queryFn: () => get<any[]>(`/picking/${id}/invoices`), enabled: p?.status === 'DONE' });
   if (!p) return <Loading />;
-  const toInvoice = p.orders.filter((o: any) => o.status === 'N').length;
+  const toInvoice = p.orders.filter((o: any) => o.ready).length;
   const printInvoices = () => run(() => openFile(`/picking/${id}/invoices.pdf`));
   const invoiceAll = () =>
     run(async () => {
@@ -454,7 +459,8 @@ export function PickingView() {
             </div>
           </div>
           <p className="muted small">
-            As faturas saem com as quantidades separadas no picking; a nota de encomenda passa a faturada e o stock sai nesse momento.
+            As faturas saem com as quantidades separadas no picking e o stock sai nesse momento. Se faltou alguma coisa, a encomenda fica «Em
+            espera» com o resto, que volta a ser reservado quando entrar stock.
             {invoices.length > 0 && ' Depois de faturar, toque em «Imprimir faturas» para as abrir todas num só PDF.'}
           </p>
           {errors.map((e) => (
@@ -467,15 +473,31 @@ export function PickingView() {
             columns={[
               { h: 'Encomenda', r: (o: any) => <Link to={`/vendas/documentos/${o.id}`}>{o.fullNumber}</Link> },
               { h: 'Cliente', r: (o: any) => o.customerName },
-              { h: 'Estado', r: (o: any) => <Badge value={o.status} label={o.status === 'N' ? 'Por faturar' : o.status === 'F' ? 'Faturada' : 'Anulada'} /> },
+              {
+                h: 'Estado',
+                r: (o: any) =>
+                  o.ready ? (
+                    <Badge label="Pronta a faturar" color="green" />
+                  ) : o.status === 'N' ? (
+                    <Badge label="Em espera" color="orange" />
+                  ) : o.status === 'F' ? (
+                    <Badge label="Faturada" color="blue" />
+                  ) : (
+                    <Badge label="Anulada" color="red" />
+                  ),
+              },
               {
                 h: 'Fatura',
                 r: (o: any) => {
-                  const inv = invoices.find((i: any) => i.originDocumentId === o.id);
-                  return inv ? (
-                    <Link to={`/vendas/documentos/${inv.id}`}>
-                      {inv.fullNumber} · {eur(inv.grossTotal)}
-                    </Link>
+                  const invs = invoices.filter((i: any) => i.originDocumentId === o.id);
+                  return invs.length ? (
+                    invs.map((inv: any) => (
+                      <div key={inv.id}>
+                        <Link to={`/vendas/documentos/${inv.id}`}>
+                          {inv.fullNumber} · {eur(inv.grossTotal)}
+                        </Link>
+                      </div>
+                    ))
                   ) : (
                     <span className="muted">—</span>
                   );
@@ -484,7 +506,7 @@ export function PickingView() {
               {
                 h: '',
                 r: (o: any) =>
-                  o.status === 'N' && (
+                  o.ready && (
                     <div className="row">
                       <Link className="btn small" to={`/vendas/novo?type=FT&from=${o.id}`} title="Abrir a fatura para rever antes de emitir">
                         Rever fatura

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import Decimal from 'decimal.js';
-import { and, desc, eq, gte, ilike, inArray, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, gte, ilike, inArray, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { AuditService } from '../../common/audit.service';
 import type { AuthUser, CompanyContext } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
@@ -121,11 +121,29 @@ export class DocumentsService {
       conds.push(or(ilike(documents.fullNumber, p), ilike(documents.customerName, p), ilike(documents.customerTaxId, p))!);
     }
     return this.db
-      .select()
+      .select({
+        ...getTableColumns(documents),
+        /** NE em espera: já faturada/expedida em parte, com o resto por entregar */
+        waiting: sql<boolean>`(${documents.documentType} = 'NE' and ${documents.status} = 'N' and exists (select 1 from documents c where c.origin_document_id = ${sql.raw('"documents"."id"')} and c.status <> 'A' and c.document_type in ('FT','FS','FR','GT','GR')))`,
+      })
       .from(documents)
       .where(and(...conds))
       .orderBy(desc(documents.date), desc(documents.systemEntryDate))
       .limit(Math.min(f.limit ?? 500, 5000));
+  }
+
+  /** Encomendas em espera: já faturadas/expedidas em parte, com o resto por entregar. */
+  async close(ctx: CompanyContext, user: AuthUser, id: string) {
+    return this.db.transaction(async (tx) => {
+      const [d] = await tx.select().from(documents).where(and(eq(documents.companyId, ctx.companyId), eq(documents.id, id))).for('update');
+      if (!d) throw notFound('Documento');
+      if (d.documentType !== 'NE' || d.status !== 'N') throw bad('Só se dão por concluídas notas de encomenda em aberto');
+      await this.inventory.releaseDocument(tx, id);
+      await tx.execute(sql`delete from picking_list_orders o using picking_lists p where o.picking_id = p.id and p.status = 'OPEN' and o.document_id = ${id}`);
+      await tx.update(documents).set({ status: 'F' }).where(eq(documents.id, id));
+      await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'document', entityId: id, data: { fullNumber: d.fullNumber, closed: true } }, tx);
+      return this.get(ctx.companyId, id, tx);
+    });
   }
 
   async get(companyId: string, id: string, tx: Tx = this.db) {
@@ -153,7 +171,9 @@ export class DocumentsService {
             .from(stockReservations)
             .where(eq(stockReservations.documentId, id))
         : [];
-    return { ...d, lines, origin, related, payments, reservations };
+    const pending = d.documentType === 'NE' ? Object.fromEntries([...(await this.inventory.pendingByLine(tx, id)).entries()].map(([k, v]) => [k, v.toString()])) : {};
+    const waiting = d.documentType === 'NE' && d.status === 'N' && related.some((r) => r.status !== 'A' && ['FT', 'FS', 'FR', 'GT', 'GR'].includes(r.documentType));
+    return { ...d, lines, origin, related, payments, reservations, pending, waiting };
   }
 
   // ───────────────────────── emissão ─────────────────────────
@@ -409,15 +429,23 @@ export class DocumentsService {
         .where(eq(documentSeries.id, series.id));
 
       // Efeitos no documento de origem
+      let backorderId: string | null = null;
       if (origin) {
         if (input.documentType === 'NC' && creditApplied.gt(0)) {
           await tx.update(documents).set({ openAmount: s2(dec(origin.openAmount).minus(creditApplied)) }).where(eq(documents.id, origin.id));
         }
-        if (['OR', 'NE', 'GT', 'GR'].includes(origin.documentType)) {
+        if (origin.documentType === 'NE') {
+          // Encomenda: o stock reservado passa para este documento. Se as linhas referem a encomenda e
+          // fica alguma coisa por entregar, a encomenda continua aberta ("em espera") só com o resto.
+          await this.inventory.releaseDocument(tx, origin.id);
+          const originLines = new Set((await tx.select({ id: documentLines.id }).from(documentLines).where(eq(documentLines.documentId, origin.id))).map((l) => l.id));
+          const linked = prepared.some((l) => l.originLineId && originLines.has(l.originLineId));
+          const pending = linked ? await this.inventory.pendingByLine(tx, origin.id) : new Map();
+          if ([...pending.values()].some((q) => q.gt(0))) backorderId = origin.id;
+          else await tx.update(documents).set({ status: 'F' }).where(eq(documents.id, origin.id));
+        } else if (['OR', 'GT', 'GR'].includes(origin.documentType)) {
           await tx.update(documents).set({ status: 'F' }).where(eq(documents.id, origin.id));
         }
-        // Encomenda convertida: o stock reservado passa a ser usado por este documento
-        if (origin.documentType === 'NE') await this.inventory.releaseDocument(tx, origin.id);
       }
 
       // Stock
@@ -447,6 +475,9 @@ export class DocumentsService {
           });
         }
       }
+
+      // O que ficou por entregar volta a ser reservado (depois de o stock sair com este documento)
+      if (backorderId) await this.inventory.reserveDocument(tx, ctx.companyId, backorderId);
 
       // Tesouraria: documentos pagos no ato
       if (info.paid) {
@@ -516,15 +547,16 @@ export class DocumentsService {
       await this.treasury.reverse(tx, ctx.companyId, 'SALE', id, user.id);
       // Reservas: a encomenda anulada liberta o stock; anular o documento que a converteu volta a reservá-lo
       if (d.documentType === 'NE') {
-        await this.inventory.releaseDocument(tx, id, true);
+        await this.inventory.releaseDocument(tx, id);
         await tx.execute(sql`delete from picking_list_orders o using picking_lists p where o.picking_id = p.id and p.status = 'OPEN' and o.document_id = ${id}`);
       }
-      if (d.originDocumentId) await this.inventory.reserveDocument(tx, ctx.companyId, d.originDocumentId);
 
       await tx
         .update(documents)
         .set({ status: 'A', openAmount: '0', cancelReason: reason.trim().slice(0, 200), cancelledAt: new Date(), cancelledBy: user.id })
         .where(eq(documents.id, id));
+      // a encomenda de origem volta a reservar o que ficou outra vez por entregar
+      if (d.originDocumentId) await this.inventory.reserveDocument(tx, ctx.companyId, d.originDocumentId);
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CANCEL', entity: 'document', entityId: id, data: { fullNumber: d.fullNumber, reason } }, tx);
       return this.get(ctx.companyId, id, tx);
     });
@@ -546,9 +578,14 @@ export class DocumentsService {
     }
     // Encomenda com picking concluído: a guia/fatura sai com as quantidades separadas
     const picked = new Map<string, string>();
-    if (d.documentType === 'NE' && targetType !== 'NE') {
+    const fromOrder = d.documentType === 'NE' && targetType !== 'NE' && !isCredit;
+    let pending = new Map<string, Decimal>();
+    const trackLines = new Set<string>();
+    if (fromOrder) {
       const res = await this.db.select().from(stockReservations).where(eq(stockReservations.documentId, id));
       res.forEach((r) => r.pickedQuantity != null && picked.set(r.lineId, r.pickedQuantity));
+      pending = await this.inventory.pendingByLine(this.db, id);
+      res.forEach((r) => trackLines.add(r.lineId));
     }
     return {
       documentType: targetType,
@@ -568,11 +605,16 @@ export class DocumentsService {
         .map((l) => ({
           productId: l.productId,
           description: l.description,
-          quantity: isCredit ? dec(l.quantity).minus(creditedByLine.get(l.id) ?? 0).toString() : (picked.get(l.id) ?? l.quantity),
+          quantity: isCredit
+            ? dec(l.quantity).minus(creditedByLine.get(l.id) ?? 0).toString()
+            : fromOrder
+              ? // depois do picking só vai o que foi separado (as linhas de stock não separadas ficam em espera)
+                (picked.get(l.id) ?? (picked.size && trackLines.has(l.id) ? '0' : (pending.get(l.id) ?? dec(l.quantity)).toString()))
+              : l.quantity,
           unitPrice: l.unitPrice,
           discountPct: l.discountPct,
           exemptionCode: l.exemptionCode,
-          originLineId: isCredit ? l.id : null,
+          originLineId: isCredit || fromOrder ? l.id : null,
         }))
         .filter((l) => dec(l.quantity).gt(0)),
     };

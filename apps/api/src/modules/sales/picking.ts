@@ -10,7 +10,7 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../
 import { bad, notFound } from '../../common/errors';
 import { dec, s4 } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { documentLines, documents, pickingListOrders, pickingLists, products, stockReservations } from '../../database/schema';
+import { documentLines, documents, pickingLines, pickingListOrders, pickingLists, products, stockReservations } from '../../database/schema';
 import { CompaniesService } from '../../core/companies';
 import { InventoryService } from '../inventory/inventory.service';
 import { DocumentsService } from './documents.service';
@@ -65,7 +65,7 @@ export class PickingService {
     const invoices: { orderId: string; order: string; id: string; fullNumber: string; grossTotal: string }[] = [];
     const errors: { order: string; message: string }[] = [];
     for (const o of p.orders) {
-      if (o.status !== 'N') continue;
+      if (!o.ready) continue; // em espera sem nada separado, ou já faturada
       try {
         const tpl = await this.docs.template(ctx.companyId, o.id, 'FT');
         if (!tpl.lines.length) {
@@ -121,6 +121,7 @@ export class PickingService {
         reserved: sql<string>`coalesce(sum(${stockReservations.quantity}), 0)`,
         picked: sql<string | null>`sum(${stockReservations.pickedQuantity})`,
         lines: sql<number>`count(${stockReservations.id})::int`,
+        waiting: sql<boolean>`exists (select 1 from documents c where c.origin_document_id = ${sql.raw('"documents"."id"')} and c.status <> 'A' and c.document_type in ('FT','FS','FR','GT','GR'))`,
       })
       .from(documents)
       .leftJoin(stockReservations, eq(stockReservations.documentId, documents.id))
@@ -137,7 +138,9 @@ export class PickingService {
         stock: ordered.isZero() ? 'SEM ARTIGOS DE STOCK' : reserved.gte(ordered) ? 'COMPLETA' : reserved.isZero() ? 'SEM STOCK' : 'PARCIAL',
         picking: list ? { id: list.id, number: list.number, status: list.status } : null,
         /** separada mas incompleta: pode voltar ao picking quando houver stock */
-        incomplete: !!list && list.status === 'DONE' && dec(r.picked).lt(ordered),
+        incomplete: !!list && list.status === 'DONE' && r.picked == null,
+        /** separada e à espera da fatura */
+        ready: r.picked != null && dec(r.picked).gt(0),
       };
     });
   }
@@ -183,7 +186,7 @@ export class PickingService {
       .where(eq(pickingListOrders.pickingId, id))
       .orderBy(asc(documents.date), asc(documents.systemEntryDate), asc(documents.number));
     const ids = orders.map((o) => o.id);
-    const lines = ids.length
+    const raw = ids.length
       ? await this.db
           .select({
             documentId: documentLines.documentId,
@@ -193,10 +196,11 @@ export class PickingService {
             code: documentLines.productCode,
             description: documentLines.description,
             unit: documentLines.unit,
-            ordered: documentLines.quantity,
+            lineQty: documentLines.quantity,
             reservationId: stockReservations.id,
-            reserved: stockReservations.quantity,
-            picked: stockReservations.pickedQuantity,
+            resOrdered: stockReservations.ordered,
+            resReserved: stockReservations.quantity,
+            resPicked: stockReservations.pickedQuantity,
             trackStock: products.trackStock,
           })
           .from(documentLines)
@@ -205,9 +209,22 @@ export class PickingService {
           .where(inArray(documentLines.documentId, ids))
           .orderBy(documentLines.productCode, documentLines.lineNumber)
       : [];
+    // Lista concluída: mostra o registo do picking; em preparação: as reservas atuais
+    const done = list.status === 'OPEN' ? new Map() : new Map((await this.db.select().from(pickingLines).where(eq(pickingLines.pickingId, id))).map((r) => [r.lineId, r]));
+    const lines = raw
+      .map((l) => {
+        const h = done.get(l.lineId);
+        if (list.status !== 'OPEN') return h ? { ...l, ordered: h.ordered, reserved: h.reserved, picked: h.picked as string | null } : null;
+        if (!l.reservationId) return null; // nada em falta nesta linha
+        return { ...l, ordered: l.resOrdered ?? l.lineQty, reserved: l.resReserved ?? '0', picked: l.resPicked };
+      })
+      .filter((l): l is NonNullable<typeof l> => !!l);
+    // pronta a faturar: tem quantidades separadas à espera da fatura
+    const ready = new Set(raw.filter((l) => l.resPicked != null && dec(l.resPicked).gt(0)).map((l) => l.documentId));
     const order = new Map(ids.map((d, i) => [d, i]));
     const byOrder = orders.map((o) => ({
       ...o,
+      ready: o.status === 'N' && ready.has(o.id),
       lines: lines.filter((l) => l.documentId === o.id && l.trackStock).sort((a, b) => a.lineNumber - b.lineNumber),
     }));
     // TOTAL: agrupado por artigo, com a distribuição pelas encomendas
@@ -248,7 +265,7 @@ export class PickingService {
         if (b.status === 'OPEN') throw bad(`${b.fullNumber} já está na lista de picking n.º ${b.number} (em preparação)`);
         // separada antes: só volta ao picking se ficou incompleta (ex.: faltava stock)
         const res = await tx.select().from(stockReservations).where(eq(stockReservations.documentId, b.documentId));
-        if (res.every((r) => dec(r.pickedQuantity).gte(dec(r.ordered)))) throw bad(`${b.fullNumber} já foi separada (picking n.º ${b.number}): falta faturar`);
+        if (res.some((r) => r.pickedQuantity != null)) throw bad(`${b.fullNumber} já foi separada (picking n.º ${b.number}): falta faturar`);
       }
       for (const d of docs) {
         // novo picking: volta a reservar a encomenda inteira com o stock que entretanto entrou
@@ -308,8 +325,16 @@ export class PickingService {
       }
       for (const r of open) {
         const q = picked.get(r.id)!;
+        await tx
+          .insert(pickingLines)
+          .values({ companyId: ctx.companyId, pickingId: id, documentId: r.documentId, lineId: r.lineId, productId: r.productId, ordered: r.ordered, reserved: r.quantity, picked: s4(q) })
+          .onConflictDoNothing();
         // o que não foi encontrado deixa de estar reservado
-        await tx.update(stockReservations).set({ pickedQuantity: s4(q), quantity: s4(q), updatedAt: new Date() }).where(eq(stockReservations.id, r.id));
+        // nada encontrado: a linha volta a ficar à espera de stock (não vai para a fatura)
+        await tx
+          .update(stockReservations)
+          .set({ pickedQuantity: q.gt(0) ? s4(q) : null, quantity: s4(q), updatedAt: new Date() })
+          .where(eq(stockReservations.id, r.id));
       }
       await tx.update(pickingLists).set({ status: 'DONE', completedAt: new Date() }).where(eq(pickingLists.id, id));
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'picking', entityId: id, data: { number: list.number, status: 'DONE' } }, tx);

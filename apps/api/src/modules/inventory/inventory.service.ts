@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import Decimal from 'decimal.js';
-import { and, desc, eq, gte, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, lte, sql, type SQL } from 'drizzle-orm';
 import { bad, notFound } from '../../common/errors';
 import { addDays, dec, s4, s6, todayIso } from '../../common/util';
 import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
@@ -224,6 +224,21 @@ export class InventoryService {
   }
 
   /**
+   * Quantidade em falta de cada linha de uma encomenda: encomendada − já faturada/expedida
+   * (linhas de faturas e guias não anuladas que referem a linha da encomenda).
+   */
+  async pendingByLine(tx: Tx, documentId: string) {
+    const lines = await tx.select({ id: documentLines.id, quantity: documentLines.quantity }).from(documentLines).where(eq(documentLines.documentId, documentId));
+    const done = await tx
+      .select({ lineId: sql<string>`l.origin_line_id`, q: sql<string>`sum(l.quantity)` })
+      .from(sql`document_lines l join documents c on c.id = l.document_id`)
+      .where(sql`c.origin_document_id = ${documentId} and c.status <> 'A' and c.document_type in ('FT','FS','FR','GT','GR') and l.origin_line_id is not null`)
+      .groupBy(sql`l.origin_line_id`);
+    const doneMap = new Map(done.map((d) => [d.lineId, dec(d.q)]));
+    return new Map(lines.map((l) => [l.id, Decimal.max(dec(l.quantity).minus(doneMap.get(l.id) ?? 0), 0)]));
+  }
+
+  /**
    * Reserva o stock de uma nota de encomenda (até ao disponível). Chamada ao gravar a encomenda e
    * quando volta ao estado normal. Linhas já reservadas só são completadas.
    */
@@ -237,19 +252,21 @@ export class InventoryService {
       .innerJoin(products, eq(products.id, documentLines.productId))
       .where(eq(documentLines.documentId, documentId))
       .orderBy(documentLines.lineNumber);
+    const pending = await this.pendingByLine(tx, documentId);
     for (const l of lines) {
       if (!l.track || !l.productId) continue;
       const [cur] = await tx.select().from(stockReservations).where(eq(stockReservations.lineId, l.id));
-      // linha já separada: volta a reservar só o que foi separado (ex.: fatura da encomenda anulada)
-      const target = cur?.pickedQuantity != null ? dec(cur.pickedQuantity) : dec(l.quantity);
-      const have = dec(cur?.quantity);
+      if (cur?.pickedQuantity != null) continue; // já separada: aguarda a fatura
+      const target = pending.get(l.id) ?? dec(l.quantity);
+      if (target.lte(0)) {
+        if (cur) await tx.delete(stockReservations).where(eq(stockReservations.id, cur.id));
+        continue;
+      }
+      const have = Decimal.min(dec(cur?.quantity), target);
       const want = target.minus(have);
       const add = want.gt(0) ? Decimal.min(want, await this.free(tx, l.productId, warehouseId)) : new Decimal(0);
-      if (cur) {
-        if (add.gt(0)) await tx.update(stockReservations).set({ quantity: s4(have.plus(add)), updatedAt: new Date() }).where(eq(stockReservations.id, cur.id));
-      } else {
-        await tx.insert(stockReservations).values({ companyId, documentId, lineId: l.id, productId: l.productId, warehouseId, ordered: s4(dec(l.quantity)), quantity: s4(add) });
-      }
+      if (cur) await tx.update(stockReservations).set({ ordered: s4(target), quantity: s4(have.plus(add)), updatedAt: new Date() }).where(eq(stockReservations.id, cur.id));
+      else await tx.insert(stockReservations).values({ companyId, documentId, lineId: l.id, productId: l.productId, warehouseId, ordered: s4(target), quantity: s4(add) });
     }
   }
 
@@ -266,17 +283,9 @@ export class InventoryService {
     });
   }
 
-  /**
-   * Liberta as reservas de uma encomenda. Convertida: as linhas já separadas ficam como registo do
-   * picking (com reserva a zero); anulada (all): tudo é apagado.
-   */
-  async releaseDocument(tx: Tx, documentId: string, all = false) {
-    if (all) {
-      await tx.delete(stockReservations).where(eq(stockReservations.documentId, documentId));
-      return;
-    }
-    await tx.delete(stockReservations).where(and(eq(stockReservations.documentId, documentId), isNull(stockReservations.pickedQuantity)));
-    await tx.update(stockReservations).set({ quantity: '0', updatedAt: new Date() }).where(eq(stockReservations.documentId, documentId));
+  /** Liberta as reservas de uma encomenda (faturada, expedida ou anulada). */
+  async releaseDocument(tx: Tx, documentId: string) {
+    await tx.delete(stockReservations).where(eq(stockReservations.documentId, documentId));
   }
 
   // ───── consultas ─────
