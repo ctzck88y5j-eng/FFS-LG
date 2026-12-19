@@ -496,28 +496,28 @@ export function DocumentForm() {
           <table className="lines">
             <thead>
               <tr>
-                <th style={{ width: 100 }}>Código</th>
+                <th style={{ width: 110 }}>Código</th>
                 <th>Artigo</th>
-                <th className="num" style={{ width: 60 }}>
+                <th className="num" style={{ width: 70 }}>
                   Qtd.
                 </th>
-                <th style={{ width: 42 }}>Un.</th>
-                <th className="num" style={{ width: 78 }}>
+                <th style={{ width: 52 }}>Un.</th>
+                <th className="num" style={{ width: 92 }}>
                   Preço
                 </th>
-                <th className="num" style={{ width: 58 }}>
+                <th className="num" style={{ width: 74 }}>
                   Desc. 1
                 </th>
-                <th className="num" style={{ width: 58 }}>
+                <th className="num" style={{ width: 74 }}>
                   Desc. 2
                 </th>
-                <th className="num" style={{ width: 46 }}>
+                <th className="num" style={{ width: 58 }}>
                   IVA
                 </th>
-                <th className="num" style={{ width: 88 }}>
+                <th className="num" style={{ width: 104 }}>
                   Total s/ IVA
                 </th>
-                <th style={{ width: 40 }} />
+                <th style={{ width: 44 }} />
               </tr>
             </thead>
             <tbody>
