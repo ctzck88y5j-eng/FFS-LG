@@ -10,7 +10,7 @@ import { createDb } from './database.module';
 import { EXEMPTION_REASONS } from './exemption-reasons';
 import { type SeriesType, SERIES_TYPES } from '../modules/sales/fiscal/document-types';
 import { type Tx } from './database.module';
-import { brands, companies, companyUsers, customers, documentSeries, employees, exemptionReasons, products, salespeople, suppliers, taxRates, users } from './schema';
+import { brands, companies, partners, productFamilies, companyUsers, customers, documentSeries, employees, exemptionReasons, products, salespeople, suppliers, taxRates, users } from './schema';
 
 /** Garante uma série por omissão para cada tipo de documento (ex.: guias de transporte em empresas criadas antes). */
 async function ensureSeries(tx: Tx) {
@@ -80,16 +80,25 @@ async function main() {
             { companyId: c.id, code: 'MB', name: 'Marca B', productCodePrefix: 'MB' },
           ])
           .returning();
+        const [pa1] = await tx.insert(partners).values([{ companyId: c.id, code: 'P1', name: 'Casa Representada Exemplo', productCodePrefix: '' }]).returning();
+        const fam = async (name: string, parentId: string | null = null) => (await tx.insert(productFamilies).values({ companyId: c.id, name, parentId }).returning())[0].id;
+        const fBeb = await fam('Bebidas');
+        const fVin = await fam('Vinhos', fBeb);
+        const fTin = await fam('Tintos', fVin);
+        const fBra = await fam('Brancos', fVin);
+        const fEsp = await fam('Espirituosas', fBeb);
+        const fRef = await fam('Refrigerantes', fBeb);
+        const fSrv = await fam('Serviços');
         const rates = await tx.select().from(taxRates).where(eq(taxRates.companyId, c.id));
         const nor = rates.find((r) => r.code === 'NOR' && r.region === 'PT')!;
         const int = rates.find((r) => r.code === 'INT' && r.region === 'PT')!;
         const ise = rates.find((r) => r.code === 'ISE')!;
         await tx.insert(products).values([
-          { companyId: c.id, code: 'MA001', description: 'Vinho Tinto Reserva 75cl', unit: 'GFA', price: '6.50', taxRateId: int.id, brandId: b1.id, averageCost: '3.90', minStock: '24' },
-          { companyId: c.id, code: 'MA002', description: 'Vinho Branco Colheita 75cl', unit: 'GFA', price: '4.20', taxRateId: int.id, brandId: b1.id, averageCost: '2.40', minStock: '24' },
-          { companyId: c.id, code: 'MB001', description: 'Gin Premium 70cl', unit: 'GFA', price: '18.90', taxRateId: nor.id, brandId: b2.id, averageCost: '11.20', minStock: '6' },
-          { companyId: c.id, code: 'MB002', description: 'Água Tónica 20cl (pack 24)', unit: 'PK', price: '9.60', taxRateId: nor.id, brandId: b2.id, averageCost: '5.10', minStock: '10' },
-          { companyId: c.id, code: 'SRV-FORM', description: 'Formação de equipa de sala', type: 'S', unit: 'H', price: '45.00', taxRateId: nor.id, trackStock: false },
+          { companyId: c.id, code: 'MA001', description: 'Vinho Tinto Reserva 75cl', unit: 'GFA', price: '6.50', taxRateId: int.id, brandId: b1.id, partnerId: pa1.id, familyId: fTin, family: 'Bebidas > Vinhos > Tintos', averageCost: '3.90', minStock: '24' },
+          { companyId: c.id, code: 'MA002', description: 'Vinho Branco Colheita 75cl', unit: 'GFA', price: '4.20', taxRateId: int.id, brandId: b1.id, partnerId: pa1.id, familyId: fBra, family: 'Bebidas > Vinhos > Brancos', averageCost: '2.40', minStock: '24' },
+          { companyId: c.id, code: 'MB001', description: 'Gin Premium 70cl', unit: 'GFA', price: '18.90', taxRateId: nor.id, brandId: b2.id, familyId: fEsp, family: 'Bebidas > Espirituosas', averageCost: '11.20', minStock: '6' },
+          { companyId: c.id, code: 'MB002', description: 'Água Tónica 20cl (pack 24)', unit: 'PK', price: '9.60', taxRateId: nor.id, brandId: b2.id, familyId: fRef, family: 'Bebidas > Refrigerantes', averageCost: '5.10', minStock: '10' },
+          { companyId: c.id, code: 'SRV-FORM', description: 'Formação de equipa de sala', type: 'S', unit: 'H', price: '45.00', taxRateId: nor.id, familyId: fSrv, family: 'Serviços', trackStock: false },
           { companyId: c.id, code: 'TRANSP', description: 'Portes de transporte', type: 'S', unit: 'UN', price: '10.00', taxRateId: nor.id, trackStock: false },
           { companyId: c.id, code: 'FORM-ISE', description: 'Formação profissional certificada', type: 'S', unit: 'H', price: '30.00', taxRateId: ise.id, exemptionCode: 'M07', trackStock: false },
         ]);

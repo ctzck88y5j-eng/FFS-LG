@@ -5,9 +5,10 @@ import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { DOC_NAMES, n2 } from '../lib/format';
 import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction, useForm } from '../components/ui';
+import { FamiliesTab } from '../components/families';
 import { currentTheme, setTheme, THEMES, type ThemeId } from '../lib/theme';
 
-type Tab = 'testes' | 'empresa' | 'series' | 'iva' | 'vendedores' | 'marcas' | 'armazens' | 'utilizadores' | 'importar' | 'auditoria' | 'aparencia';
+type Tab = 'testes' | 'empresa' | 'series' | 'iva' | 'vendedores' | 'marcas' | 'armazens' | 'utilizadores' | 'importar' | 'auditoria' | 'aparencia' | 'familias' | 'parceiros';
 
 export function Settings() {
   const { can } = useAuth();
@@ -26,7 +27,9 @@ export function Settings() {
           ['series', 'Séries e ATCUD'],
           ['iva', 'Taxas de IVA'],
           ['vendedores', 'Vendedores'],
-          ['marcas', 'Marcas / parceiros'],
+          ['familias', 'Famílias'],
+          ['marcas', 'Marcas'],
+          ['parceiros', 'Parceiros'],
           ['armazens', 'Armazéns'],
           ['utilizadores', 'Utilizadores'],
           ['importar', 'Importar dados'],
@@ -58,13 +61,27 @@ export function Settings() {
         <SimpleCrud
           endpoint="/brands"
           title="marca"
-          hint="O prefixo do código de artigo associa automaticamente os artigos importados à marca (ex.: U81)."
+          hint="Marcas dos artigos. O prefixo do código de artigo associa automaticamente os artigos importados à marca."
           fields={[
             ['code', 'Código'],
             ['name', 'Nome'],
             ['productCodePrefix', 'Prefixo do código de artigo'],
           ]}
           blank={{ code: '', name: '', productCodePrefix: '', active: true }}
+        />
+      )}
+      {tab === 'parceiros' && (
+        <SimpleCrud
+          endpoint="/partners"
+          title="parceiro"
+          hint="Parceiros (ex.: casas representadas ou fornecedores principais), em separado das marcas. O prefixo do código de artigo associa automaticamente os artigos importados ao parceiro (ex.: U81)."
+          fields={[
+            ['code', 'Código'],
+            ['name', 'Nome'],
+            ['taxId', 'NIF'],
+            ['productCodePrefix', 'Prefixo do código de artigo'],
+          ]}
+          blank={{ code: '', name: '', taxId: '', productCodePrefix: '', active: true }}
         />
       )}
       {tab === 'armazens' && (
@@ -80,6 +97,7 @@ export function Settings() {
           blank={{ code: '', name: '', address: '', isDefault: false, active: true }}
         />
       )}
+      {tab === 'familias' && <FamiliesTab />}
       {tab === 'utilizadores' && <UsersTab />}
       {tab === 'importar' && <ImportTab />}
       {tab === 'auditoria' && <AuditTab />}
@@ -478,7 +496,7 @@ function ImportTab() {
       <div className="card">
         <h2>Artigos e stock</h2>
         <p className="muted small">
-          Colunas reconhecidas: <code>codigo/cod, descricao/artigo, unidade, preco/pvp, iva, custo, stock/quantidade, familia, ean</code>. A marca é atribuída pelo prefixo do código.
+          Colunas reconhecidas: <code>codigo/cod, descricao/artigo, unidade, preco/pvp, iva, custo, stock/quantidade, marca, parceiro, corredor, rack, nivel, familia (ex.: <code>Bebidas &gt; Vinhos &gt; Tintos</code>), ean</code>. A marca é atribuída pelo prefixo do código.
         </p>
         <label className="field check">
           <input type="checkbox" checked={setStock} onChange={(e) => setSetStock(e.target.checked)} /> Acertar o stock do armazém principal para a quantidade do ficheiro

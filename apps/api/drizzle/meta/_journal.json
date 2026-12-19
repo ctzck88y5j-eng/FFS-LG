@@ -36,6 +36,27 @@
       "when": 1797715869650,
       "tag": "0004_picking_lines",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797716614900,
+      "tag": "0005_families",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797716750779,
+      "tag": "0006_partners",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797716967393,
+      "tag": "0007_locations",
+      "breakpoints": true
     }
   ]
 }

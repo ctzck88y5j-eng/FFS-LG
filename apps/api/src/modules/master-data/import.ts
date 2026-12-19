@@ -5,9 +5,10 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from 
 import { bad } from '../../common/errors';
 import { dec, todayIso } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { brands, customers, products, stockLevels, taxRates } from '../../database/schema';
+import { brands, customers, partners, productLocations, products, stockLevels, taxRates } from '../../database/schema';
 import { InventoryService } from '../inventory/inventory.service';
 import { isValidTaxId } from '../sales/fiscal/nif';
+import { FamiliesService } from './families';
 
 class ImportDto {
   @IsString() @MaxLength(20_000_000) csv: string;
@@ -70,6 +71,7 @@ export class ImportService {
   constructor(
     @InjectDb() private readonly db: Database,
     private readonly inventory: InventoryService,
+    private readonly families: FamiliesService,
   ) {}
 
   /** Clientes: atualiza por NIF ou código; cria os que não existem. */
@@ -122,6 +124,7 @@ export class ImportService {
     if (!rows.length) throw bad('Ficheiro vazio');
     const rates = await this.db.select().from(taxRates).where(eq(taxRates.companyId, ctx.companyId));
     const brandRows = await this.db.select().from(brands).where(eq(brands.companyId, ctx.companyId));
+    const partnerRows = await this.db.select().from(partners).where(eq(partners.companyId, ctx.companyId));
     const defaultRate = rates.find((r) => r.code === 'NOR' && r.region === 'PT');
     const wh = await this.inventory.defaultWarehouse(ctx.companyId);
     const errors: string[] = [];
@@ -134,19 +137,28 @@ export class ImportService {
       if (!code) continue;
       const ivaPct = pick(r, 'iva', 'taxaiva', 'taxa');
       const rate = ivaPct ? rates.find((t) => t.region === 'PT' && dec(t.percentage).eq(dec(parseNumber(ivaPct)))) : defaultRate;
-      const brand = brandRows.find((b) => b.productCodePrefix && code.toUpperCase().startsWith(b.productCodePrefix.toUpperCase()));
+      const byName = <T extends { code: string; name: string; productCodePrefix: string }>(list: T[], name: string) =>
+        (name && list.find((x) => x.code.toLowerCase() === name.toLowerCase() || x.name.toLowerCase() === name.toLowerCase())) ||
+        list.find((x) => x.productCodePrefix && code.toUpperCase().startsWith(x.productCodePrefix.toUpperCase()));
+      const brand = byName(brandRows, pick(r, 'marca', 'brand'));
+      const partner = byName(partnerRows, pick(r, 'parceiro', 'partner', 'representada'));
       const cost = parseNumber(pick(r, 'custo', 'customedio', 'pcm', 'cost'));
       const data = {
         description: description || code,
         unit: (pick(r, 'unidade', 'uni', 'un', 'unit') || 'UN').slice(0, 10),
         barcode: pick(r, 'ean', 'codigobarras', 'barcode').slice(0, 60),
-        family: pick(r, 'familia', 'family').slice(0, 60),
         ...(pick(r, 'preco', 'pvp', 'price', 'precovenda') ? { price: parseNumber(pick(r, 'preco', 'pvp', 'price', 'precovenda')) } : {}),
         ...(rate ? { taxRateId: rate.id } : {}),
         ...(brand ? { brandId: brand.id } : {}),
+        ...(partner ? { partnerId: partner.id } : {}),
         ...(dec(cost).gt(0) ? { averageCost: cost, lastCost: cost } : {}),
       };
       try {
+        const familyText = pick(r, 'familia', 'family', 'subfamilia');
+        if (familyText) {
+          const familyId = await this.families.ensurePath(ctx.companyId, familyText);
+          Object.assign(data, { familyId, family: (await this.families.pathOf(ctx.companyId, familyId)).slice(0, 250) });
+        }
         let [p] = await this.db.select().from(products).where(and(eq(products.companyId, ctx.companyId), eq(products.code, code)));
         if (p) {
           [p] = await this.db.update(products).set({ ...data, updatedAt: new Date() }).where(eq(products.id, p.id)).returning();
@@ -155,6 +167,12 @@ export class ImportService {
           [p] = await this.db.insert(products).values({ ...data, companyId: ctx.companyId, code }).returning();
           created++;
         }
+        const loc = { aisle: pick(r, 'corredor', 'aisle').slice(0, 20), rack: pick(r, 'rack', 'estante').slice(0, 20), level: pick(r, 'nivel', 'prateleira', 'level').slice(0, 20) };
+        if (loc.aisle || loc.rack || loc.level)
+          await this.db
+            .insert(productLocations)
+            .values({ companyId: ctx.companyId, productId: p.id, warehouseId: wh.id, ...loc })
+            .onConflictDoUpdate({ target: [productLocations.productId, productLocations.warehouseId], set: loc });
         const qty = pick(r, 'stock', 'quantidade', 'qtd', 'existencia', 'qty');
         if (setStock && qty !== '' && p.trackStock) {
           await this.db.transaction(async (tx) => {

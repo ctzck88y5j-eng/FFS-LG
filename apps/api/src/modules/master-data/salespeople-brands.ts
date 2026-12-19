@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { Company, type CompanyContext, Roles } from '../../common/auth.decorators';
 import { notFound } from '../../common/errors';
 import { type Database, InjectDb } from '../../database/database.module';
-import { brands, salespeople } from '../../database/schema';
+import { brands, partners, salespeople } from '../../database/schema';
 
 class SalespersonDto {
   @IsString() @Length(1, 20) code: string;
@@ -20,6 +20,45 @@ class BrandDto {
   @IsString() @Length(1, 200) name: string;
   @IsOptional() @IsString() productCodePrefix?: string;
   @IsOptional() @IsBoolean() active?: boolean;
+}
+
+class PartnerDto {
+  @IsString() @Length(1, 20) code: string;
+  @IsString() @Length(1, 200) name: string;
+  @IsOptional() @IsString() taxId?: string;
+  @IsOptional() @IsString() productCodePrefix?: string;
+  @IsOptional() @IsBoolean() active?: boolean;
+}
+
+@Injectable()
+export class PartnersService {
+  constructor(@InjectDb() private readonly db: Database) {}
+  list(companyId: string) {
+    return this.db.select().from(partners).where(eq(partners.companyId, companyId)).orderBy(partners.name);
+  }
+  async create(companyId: string, dto: PartnerDto) {
+    const [r] = await this.db.insert(partners).values({ ...dto, companyId }).returning();
+    return r;
+  }
+  async update(companyId: string, id: string, dto: PartnerDto) {
+    const [r] = await this.db.update(partners).set(dto).where(and(eq(partners.companyId, companyId), eq(partners.id, id))).returning();
+    if (!r) throw notFound('Parceiro');
+    return r;
+  }
+}
+
+@Controller('partners')
+export class PartnersController {
+  constructor(private readonly svc: PartnersService) {}
+  @Get() list(@Company() c: CompanyContext) {
+    return this.svc.list(c.companyId);
+  }
+  @Roles('MANAGER') @Post() create(@Company() c: CompanyContext, @Body() dto: PartnerDto) {
+    return this.svc.create(c.companyId, dto);
+  }
+  @Roles('MANAGER') @Put(':id') update(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PartnerDto) {
+    return this.svc.update(c.companyId, id, dto);
+  }
 }
 
 @Injectable()

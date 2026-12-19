@@ -7,7 +7,7 @@ import { eur, n2, qty, today } from '../lib/format';
 import { DataTable, Field, PageHead, Tabs, useAction } from '../components/ui';
 
 type Tab = 'vendas' | 'saldos' | 'iva' | 'saft';
-const DIMS: Record<string, string> = { salesperson: 'Vendedor', brand: 'Marca / parceiro', customer: 'Cliente', product: 'Artigo', family: 'Família', segment: 'Tipo de cliente', city: 'Localidade' };
+const DIMS: Record<string, string> = { salesperson: 'Vendedor', brand: 'Marca', partner: 'Parceiro', customer: 'Cliente', product: 'Artigo', family: 'Família (completa)', family1: 'Família (1.º nível)', segment: 'Tipo de cliente', city: 'Localidade' };
 
 export function Reports() {
   const [tab, setTab] = useState<Tab>('vendas');

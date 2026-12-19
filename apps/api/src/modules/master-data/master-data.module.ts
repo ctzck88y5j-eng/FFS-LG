@@ -1,13 +1,14 @@
 import { Module } from '@nestjs/common';
 import { CustomersController, CustomersService } from './customers';
+import { FamiliesController, FamiliesService } from './families';
 import { ImportController, ImportService } from './import';
 import { ProductsController, ProductsService } from './products';
-import { BrandsController, BrandsService, SalespeopleController, SalespeopleService } from './salespeople-brands';
+import { BrandsController, BrandsService, PartnersController, PartnersService, SalespeopleController, SalespeopleService } from './salespeople-brands';
 import { TaxesController, TaxesService } from './taxes';
 
 @Module({
-  controllers: [TaxesController, SalespeopleController, BrandsController, CustomersController, ProductsController, ImportController],
-  providers: [TaxesService, SalespeopleService, BrandsService, CustomersService, ProductsService, ImportService],
-  exports: [CustomersService, ProductsService],
+  controllers: [TaxesController, FamiliesController, SalespeopleController, BrandsController, PartnersController, CustomersController, ProductsController, ImportController],
+  providers: [TaxesService, FamiliesService, SalespeopleService, BrandsService, PartnersService, CustomersService, ProductsService, ImportService],
+  exports: [CustomersService, ProductsService, FamiliesService],
 })
 export class MasterDataModule {}

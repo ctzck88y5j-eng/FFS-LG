@@ -373,6 +373,7 @@ export function PickingView() {
           <table className="pick-table">
             <thead>
               <tr>
+                <th>Localização</th>
                 <th>Artigo</th>
                 <th>Descrição</th>
                 <th className="num">Encomendado</th>
@@ -384,6 +385,7 @@ export function PickingView() {
             <tbody>
               {p.products.map((x: any) => (
                 <tr key={x.productId}>
+                  <td className="pick-loc">{x.location || <span className="muted">—</span>}</td>
                   <td>
                     <strong>{x.code}</strong>
                   </td>
@@ -417,6 +419,7 @@ export function PickingView() {
             <table className="pick-table">
               <thead>
                 <tr>
+                  <th>Localização</th>
                   <th>Artigo</th>
                   <th>Descrição</th>
                   <th className="num">Encomendado</th>
@@ -427,6 +430,7 @@ export function PickingView() {
               <tbody>
                 {o.lines.map((l: any) => (
                   <tr key={l.lineId}>
+                    <td className="pick-loc">{l.location || <span className="muted">—</span>}</td>
                     <td>
                       <strong>{l.code}</strong>
                     </td>

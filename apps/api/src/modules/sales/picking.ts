@@ -10,11 +10,12 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../
 import { bad, notFound } from '../../common/errors';
 import { dec, s4 } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { documentLines, documents, pickingLines, pickingListOrders, pickingLists, products, stockReservations } from '../../database/schema';
+import { documentLines, documents, pickingLines, pickingListOrders, pickingLists, productLocations, products, stockReservations } from '../../database/schema';
 import { CompaniesService } from '../../core/companies';
 import { InventoryService } from '../inventory/inventory.service';
 import { DocumentsService } from './documents.service';
 import { PdfService } from './pdf.service';
+import { compareLocation, locationLabel } from '../master-data/locations';
 import { distribute } from './picking-calc';
 
 /**
@@ -186,6 +187,7 @@ export class PickingService {
       .where(eq(pickingListOrders.pickingId, id))
       .orderBy(asc(documents.date), asc(documents.systemEntryDate), asc(documents.number));
     const ids = orders.map((o) => o.id);
+    const warehouseId = list.warehouseId ?? (await this.inventory.defaultWarehouse(companyId)).id;
     const raw = ids.length
       ? await this.db
           .select({
@@ -202,10 +204,14 @@ export class PickingService {
             resReserved: stockReservations.quantity,
             resPicked: stockReservations.pickedQuantity,
             trackStock: products.trackStock,
+            aisle: productLocations.aisle,
+            rack: productLocations.rack,
+            level: productLocations.level,
           })
           .from(documentLines)
           .leftJoin(stockReservations, eq(stockReservations.lineId, documentLines.id))
           .leftJoin(products, eq(products.id, documentLines.productId))
+          .leftJoin(productLocations, and(eq(productLocations.productId, documentLines.productId), eq(productLocations.warehouseId, warehouseId)))
           .where(inArray(documentLines.documentId, ids))
           .orderBy(documentLines.productCode, documentLines.lineNumber)
       : [];
@@ -225,14 +231,18 @@ export class PickingService {
     const byOrder = orders.map((o) => ({
       ...o,
       ready: o.status === 'N' && ready.has(o.id),
-      lines: lines.filter((l) => l.documentId === o.id && l.trackStock).sort((a, b) => a.lineNumber - b.lineNumber),
+      // pela ordem do percurso no armazém (corredor, rack, nível)
+      lines: lines
+        .filter((l) => l.documentId === o.id && l.trackStock)
+        .map((l) => ({ ...l, location: locationLabel(l) }))
+        .sort((a, b) => compareLocation(a, b) || a.code.localeCompare(b.code) || a.lineNumber - b.lineNumber),
     }));
     // TOTAL: agrupado por artigo, com a distribuição pelas encomendas
-    const byProduct = new Map<string, { productId: string; code: string; description: string; unit: string; ordered: Decimal; reserved: Decimal; picked: Decimal | null; orders: { documentId: string; fullNumber: string; customerName: string; reservationId: string | null; ordered: string; reserved: string; picked: string | null }[] }>();
+    const byProduct = new Map<string, { productId: string; code: string; description: string; unit: string; aisle: string; rack: string; level: string; location: string; ordered: Decimal; reserved: Decimal; picked: Decimal | null; orders: { documentId: string; fullNumber: string; customerName: string; reservationId: string | null; ordered: string; reserved: string; picked: string | null }[] }>();
     for (const l of [...lines].sort((a, b) => (order.get(a.documentId) ?? 0) - (order.get(b.documentId) ?? 0))) {
       if (!l.trackStock || !l.productId) continue;
       const o = orders.find((x) => x.id === l.documentId)!;
-      const p = byProduct.get(l.productId) ?? { productId: l.productId, code: l.code, description: l.description, unit: l.unit, ordered: new Decimal(0), reserved: new Decimal(0), picked: null, orders: [] };
+      const p = byProduct.get(l.productId) ?? { productId: l.productId, code: l.code, description: l.description, unit: l.unit, aisle: l.aisle ?? '', rack: l.rack ?? '', level: l.level ?? '', location: locationLabel(l), ordered: new Decimal(0), reserved: new Decimal(0), picked: null, orders: [] };
       p.ordered = p.ordered.plus(dec(l.ordered));
       p.reserved = p.reserved.plus(dec(l.reserved));
       if (l.picked != null) p.picked = (p.picked ?? new Decimal(0)).plus(dec(l.picked));
@@ -240,7 +250,7 @@ export class PickingService {
       byProduct.set(l.productId, p);
     }
     const productsList = [...byProduct.values()]
-      .sort((a, b) => a.code.localeCompare(b.code))
+      .sort((a, b) => compareLocation(a, b) || a.code.localeCompare(b.code))
       .map((p) => ({ ...p, ordered: p.ordered.toString(), reserved: p.reserved.toString(), picked: p.picked?.toString() ?? null }));
     return { ...list, orders: byOrder, products: productsList };
   }

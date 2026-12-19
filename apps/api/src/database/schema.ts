@@ -16,6 +16,7 @@
  */
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   boolean,
   date,
   index,
@@ -144,7 +145,7 @@ export const salespeople = pgTable(
   (t) => [uniqueIndex('salespeople_uq').on(t.companyId, t.code)],
 );
 
-/** Marcas / parceiros (ex.: fornecedores representados) */
+/** Marcas dos artigos */
 export const brands = pgTable(
   'brands',
   {
@@ -196,6 +197,36 @@ export const customers = pgTable(
   ],
 );
 
+/** Parceiros (ex.: fornecedores ou casas representadas), em separado das marcas */
+export const partners = pgTable(
+  'partners',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 200 }).notNull(),
+    taxId: varchar('tax_id', { length: 20 }).notNull().default(''),
+    /** Prefixo do código de artigo que identifica o parceiro (ex.: U81) */
+    productCodePrefix: varchar('product_code_prefix', { length: 20 }).notNull().default(''),
+    active: boolean('active').notNull().default(true),
+  },
+  (t) => [uniqueIndex('partners_uq').on(t.companyId, t.code)],
+);
+
+/** Famílias de artigos em árvore: família > subfamília > ... (sem limite de níveis) */
+export const productFamilies = pgTable(
+  'product_families',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    parentId: uuid('parent_id').references((): AnyPgColumn => productFamilies.id),
+    code: varchar('code', { length: 20 }).notNull().default(''),
+    name: varchar('name', { length: 60 }).notNull(),
+    active: boolean('active').notNull().default(true),
+  },
+  (t) => [index('product_families_parent_idx').on(t.companyId, t.parentId)],
+);
+
 /** Tipo de artigo SAF-T: P produto, S serviço, O outros, E impostos especiais, I impostos/taxas */
 export const products = pgTable(
   'products',
@@ -207,8 +238,11 @@ export const products = pgTable(
     type: varchar('type', { length: 1 }).notNull().default('P'),
     unit: varchar('unit', { length: 10 }).notNull().default('UN'),
     barcode: varchar('barcode', { length: 60 }).notNull().default(''),
-    family: varchar('family', { length: 60 }).notNull().default(''),
+    /** Caminho completo da família (ex.: "Bebidas > Vinhos > Tintos"), mantido a partir de familyId */
+    family: varchar('family', { length: 250 }).notNull().default(''),
+    familyId: uuid('family_id').references(() => productFamilies.id, { onDelete: 'set null' }),
     brandId: uuid('brand_id').references(() => brands.id),
+    partnerId: uuid('partner_id').references(() => partners.id),
     price: price('price'),
     taxRateId: uuid('tax_rate_id').references(() => taxRates.id),
     exemptionCode: varchar('exemption_code', { length: 3 }),
@@ -262,6 +296,20 @@ export const stockLevels = pgTable(
     warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id, { onDelete: 'cascade' }),
     quantity: qty('quantity'),
     updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.productId, t.warehouseId] })],
+);
+
+/** Localização do artigo em cada armazém (ex.: corredor 1, rack 3, nível 2) — ordena o percurso do picking */
+export const productLocations = pgTable(
+  'product_locations',
+  {
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
+    warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id, { onDelete: 'cascade' }),
+    aisle: varchar('aisle', { length: 20 }).notNull().default(''),
+    rack: varchar('rack', { length: 20 }).notNull().default(''),
+    level: varchar('level', { length: 20 }).notNull().default(''),
   },
   (t) => [primaryKey({ columns: [t.productId, t.warehouseId] })],
 );

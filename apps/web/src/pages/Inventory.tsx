@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dmy, eur, n2, qty, today } from '../lib/format';
+import { FamilySelect } from '../components/families';
 import { Badge, DataTable, Field, Modal, PageHead, ProductPicker, type ProductRef, Tabs, useAction, useForm } from '../components/ui';
+
+const locLabel = (l: any) => [l.aisle && `Corredor ${l.aisle}`, l.rack && `Rack ${l.rack}`, l.level && `Nível ${l.level}`].filter(Boolean).join(' · ');
 
 const PRODUCT_TYPES: Record<string, string> = { P: 'Produto', S: 'Serviço', O: 'Outro', E: 'Imposto especial', I: 'Imposto/taxa' };
 const MOVE_TYPES: Record<string, string> = { IN: 'Entrada', OUT: 'Saída', ADJUST: 'Inventário', TRANSFER: 'Transferência', SALE: 'Venda', RETURN: 'Devolução', CANCEL: 'Estorno' };
@@ -14,14 +17,24 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
   const { data: rates = [] } = useQuery({ queryKey: ['taxes'], queryFn: () => get('/taxes') });
   const { data: exemptions = [] } = useQuery({ queryKey: ['exemptions'], queryFn: () => get('/taxes/exemptions') });
   const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: () => get('/brands') });
+  const { data: partners = [] } = useQuery({ queryKey: ['/partners'], queryFn: () => get('/partners') });
+  const { data: warehouses = [] } = useQuery({ queryKey: ['/inventory/warehouses'], queryFn: () => get('/inventory/warehouses') });
+  // localização por armazém: lida do artigo completo
+  const [locs, setLocs] = useState<Record<string, { aisle: string; rack: string; level: string }> | null>(initial?.id ? null : {});
+  useEffect(() => {
+    if (initial?.id) get(`/products/${initial.id}`).then((d: any) => setLocs(Object.fromEntries((d.locations ?? []).map((l: any) => [l.warehouseId, l]))));
+  }, [initial?.id]);
+  const setLoc = (wh: string, k: 'aisle' | 'rack' | 'level', v: string) => setLocs((x) => ({ ...(x ?? {}), [wh]: { aisle: '', rack: '', level: '', ...(x?.[wh] ?? {}), [k]: v } }));
+  const activeWh = warehouses.filter((w: any) => w.active !== false);
   const f = useForm({
     code: '',
     description: '',
     type: 'P',
     unit: 'UN',
     barcode: '',
-    family: '',
+    familyId: '',
     brandId: '',
+    partnerId: '',
     price: '0',
     taxRateId: '',
     exemptionCode: '',
@@ -50,8 +63,9 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
                 type: v.type,
                 unit: v.unit,
                 barcode: v.barcode,
-                family: v.family,
+                familyId: v.familyId || null,
                 brandId: v.brandId || null,
+                partnerId: v.partnerId || null,
                 price: String(v.price).replace(',', '.'),
                 taxRateId: v.taxRateId,
                 exemptionCode: exempt ? v.exemptionCode || null : null,
@@ -59,6 +73,7 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
                 minStock: String(v.minStock).replace(',', '.'),
                 averageCost: String(v.averageCost).replace(',', '.'),
                 active: v.active,
+                ...(locs ? { locations: activeWh.map((w: any) => ({ warehouseId: w.id, aisle: locs[w.id]?.aisle ?? '', rack: locs[w.id]?.rack ?? '', level: locs[w.id]?.level ?? '' })) } : {}),
               };
               if (initial?.id) await put(`/products/${initial.id}`, body);
               else await post('/products', body);
@@ -118,7 +133,7 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
             </select>
           </Field>
         )}
-        <Field label="Marca / parceiro">
+        <Field label="Marca">
           <select {...f.bind('brandId')}>
             <option value="">—</option>
             {brands.map((b: any) => (
@@ -128,8 +143,18 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
             ))}
           </select>
         </Field>
+        <Field label="Parceiro">
+          <select {...f.bind('partnerId')}>
+            <option value="">—</option>
+            {partners.map((b: any) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        </Field>
         <Field label="Família">
-          <input {...f.bind('family')} />
+          <FamilySelect value={f.values.familyId ?? ''} onChange={(v) => f.set('familyId', v)} />
         </Field>
         <Field label="Código de barras">
           <input {...f.bind('barcode')} />
@@ -141,6 +166,27 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
           <input inputMode="decimal" {...f.bind('averageCost')} />
         </Field>
       </div>
+      {f.values.type === 'P' && activeWh.length > 0 && (
+        <div className="locations mt">
+          <h4>Localização no armazém</h4>
+          {activeWh.map((w: any) => (
+            <div key={w.id} className="loc-row">
+              {activeWh.length > 1 && <span className="loc-wh">{w.name}</span>}
+              {(
+                [
+                  ['aisle', 'Corredor'],
+                  ['rack', 'Rack / estante'],
+                  ['level', 'Nível / prateleira'],
+                ] as const
+              ).map(([k, label]) => (
+                <Field key={k} label={label}>
+                  <input disabled={!locs} value={locs?.[w.id]?.[k] ?? ''} onChange={(e) => setLoc(w.id, k, e.target.value)} placeholder={k === 'aisle' ? 'ex.: 1' : k === 'rack' ? 'ex.: 3' : 'ex.: B'} />
+                </Field>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="row mt">
         <label className="field check">
           <input type="checkbox" {...f.check('trackStock')} disabled={f.values.type !== 'P'} /> Controla stock
@@ -156,8 +202,9 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
 export function Products() {
   const { can } = useAuth();
   const [q, setQ] = useState('');
+  const [familyId, setFamilyId] = useState('');
   const [edit, setEdit] = useState<any>(null);
-  const { data } = useQuery({ queryKey: ['products', q], queryFn: () => get('/products' + qs({ q, all: 1 })) });
+  const { data } = useQuery({ queryKey: ['products', q, familyId], queryFn: () => get('/products' + qs({ q, all: 1, familyId })) });
   return (
     <>
       <PageHead title="Artigos" sub="Produtos e serviços, preços, IVA e stock">
@@ -167,19 +214,39 @@ export function Products() {
           </button>
         )}
       </PageHead>
-      <div className="card" style={{ marginBottom: 16 }}>
+      <div className="card row" style={{ marginBottom: 16, flexWrap: 'wrap' }}>
         <input style={{ maxWidth: 400 }} placeholder="Pesquisar por código, descrição ou código de barras" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div style={{ maxWidth: 300 }}>
+          <FamilySelect value={familyId} onChange={setFamilyId} empty="Todas as famílias" showPath={false} />
+        </div>
       </div>
       <div className="card flush">
         <DataTable
           rows={data}
-          onRow={can('MANAGER') ? (p: any) => setEdit({ ...p, price: String(Number(p.price)), minStock: String(Number(p.minStock)), averageCost: String(Number(p.averageCost)), brandId: p.brandId ?? '', exemptionCode: p.exemptionCode ?? '' }) : undefined}
+          onRow={can('MANAGER') ? (p: any) => setEdit({ ...p, price: String(Number(p.price)), minStock: String(Number(p.minStock)), averageCost: String(Number(p.averageCost)), brandId: p.brandId ?? '', partnerId: p.partnerId ?? '', familyId: p.familyId ?? '', exemptionCode: p.exemptionCode ?? '' }) : undefined}
           rowClass={(p: any) => (p.active ? '' : 'cancelled')}
           columns={[
-            { h: 'Código', r: (p: any) => <strong>{p.code}</strong> },
-            { h: 'Descrição', r: (p: any) => p.description },
-            { h: 'Tipo', r: (p: any) => PRODUCT_TYPES[p.type] },
+            {
+              h: 'Código',
+              r: (p: any) => (
+                <>
+                  <strong style={{ whiteSpace: 'nowrap' }}>{p.code}</strong>
+                  {p.type !== 'P' && <div className="muted family-path">{PRODUCT_TYPES[p.type]}</div>}
+                </>
+              ),
+            },
+            {
+              h: 'Descrição',
+              r: (p: any) => (
+                <div style={{ minWidth: 220 }}>
+                  {p.description}
+                  {p.family && <div className="muted family-path">{p.family.split(' > ').join(' › ')}</div>}
+                  {p.location && <div className="muted family-path">{locLabel(p.location)}</div>}
+                </div>
+              ),
+            },
             { h: 'Marca', r: (p: any) => p.brandName ?? '' },
+            { h: 'Parceiro', r: (p: any) => p.partnerName ?? '' },
             { h: 'Preço', num: true, r: (p: any) => eur(p.price) },
             { h: 'IVA', num: true, r: (p: any) => `${n2(p.taxPercentage)}%` },
             { h: 'Custo médio', num: true, r: (p: any) => (p.trackStock ? eur(p.averageCost) : '') },

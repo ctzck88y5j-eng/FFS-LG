@@ -290,3 +290,19 @@ input.num { text-align: right; }
 .theme-preview .pv-main { padding: 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .theme-preview .pv-btn { width: 54px; height: 14px; border-radius: 4px; }
 .theme-preview .pv-line { width: 90%; height: 5px; border-radius: 3px; background: #0001; }
+
+/* Árvore de famílias */
+.family-tree { border-top: 1px solid var(--border, #e3e7ec); }
+.family-row { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border, #eef1f4); min-height: 40px; }
+.family-row:hover { background: var(--primary-bg); }
+.family-row.cancelled { opacity: 0.55; }
+.family-toggle { width: 28px; height: 28px; flex: none; border: 0; background: none; color: var(--primary); font-size: 15px; cursor: pointer; border-radius: 4px; }
+button.family-toggle:hover { background: #fff; }
+.family-name { flex: 1; cursor: default; }
+.family-count { font-size: 12.5px; white-space: nowrap; }
+.family-actions { display: flex; gap: 4px; }
+.family-path { display: block; font-size: 12px; font-weight: 400; margin-top: 2px; }
+.pick-loc { font-weight: 600; white-space: nowrap; }
+.locations h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted, #667); text-transform: uppercase; letter-spacing: .04em; }
+.loc-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; margin-bottom: 8px; }
+.loc-row .loc-wh { grid-column: 1 / -1; font-weight: 600; font-size: 13px; }

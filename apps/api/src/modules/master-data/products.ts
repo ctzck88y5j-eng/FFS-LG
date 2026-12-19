@@ -1,12 +1,21 @@
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
-import { IsBoolean, IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length } from 'class-validator';
-import { and, asc, desc, eq, ilike, or, sql, type SQLWrapper } from 'drizzle-orm';
+import { Type } from 'class-transformer';
+import { IsArray, IsBoolean, IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length, MaxLength, ValidateNested } from 'class-validator';
+import { and, asc, desc, eq, ilike, inArray, or, sql, type SQLWrapper } from 'drizzle-orm';
 import { AuditService } from '../../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { likePattern } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { brands, customerPrices, documentLines, products, stockLevels, taxRates } from '../../database/schema';
+import { FamiliesService } from './families';
+import { brands, customerPrices, partners, productLocations, warehouses, documentLines, products, stockLevels, taxRates } from '../../database/schema';
+
+export class LocationDto {
+  @IsUUID() warehouseId: string;
+  @IsOptional() @IsString() @MaxLength(20) aisle?: string;
+  @IsOptional() @IsString() @MaxLength(20) rack?: string;
+  @IsOptional() @IsString() @MaxLength(20) level?: string;
+}
 
 export class ProductDto {
   @IsString() @Length(1, 60) code: string;
@@ -15,7 +24,9 @@ export class ProductDto {
   @IsOptional() @IsString() @Length(1, 10) unit?: string;
   @IsOptional() @IsString() barcode?: string;
   @IsOptional() @IsString() family?: string;
+  @IsOptional() @IsUUID() familyId?: string | null;
   @IsOptional() @IsUUID() brandId?: string | null;
+  @IsOptional() @IsUUID() partnerId?: string | null;
   @IsNumberString() price: string;
   @IsUUID() taxRateId: string;
   @IsOptional() @IsString() exemptionCode?: string | null;
@@ -23,6 +34,8 @@ export class ProductDto {
   @IsOptional() @IsNumberString() minStock?: string;
   @IsOptional() @IsNumberString() averageCost?: string;
   @IsOptional() @IsBoolean() active?: boolean;
+  /** Localização em cada armazém */
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => LocationDto) locations?: LocationDto[];
 }
 
 
@@ -46,6 +59,7 @@ export class ProductsService {
   constructor(
     @InjectDb() private readonly db: Database,
     private readonly audit: AuditService,
+    private readonly families: FamiliesService,
   ) {}
 
   /**
@@ -53,8 +67,9 @@ export class ProductsService {
    * ordem e sem ligar a acentos ("agua 20" encontra "Água Tónica 20cl").
    * customerId: junta o histórico de compras do cliente e põe primeiro os artigos que ele mais compra.
    */
-  list(companyId: string, q?: string, includeInactive = false, customerId?: string) {
+  async list(companyId: string, q?: string, includeInactive = false, customerId?: string, familyId?: string) {
     const conds = [eq(products.companyId, companyId)];
+    if (familyId) conds.push(inArray(products.familyId, await this.families.descendants(companyId, familyId)));
     if (!includeInactive) conds.push(eq(products.active, true));
     for (const word of searchWords(q)) {
       const p = likePattern(word);
@@ -71,12 +86,17 @@ export class ProductsService {
         taxPercentage: taxRates.percentage,
         taxCode: taxRates.code,
         brandName: brands.name,
+        partnerName: partners.name,
         stock: sql<string>`coalesce((select sum(${stockLevels.quantity}) from ${stockLevels} where ${stockLevels.productId} = "products"."id"), 0)`,
         bought,
+        location: sql<{ aisle: string; rack: string; level: string } | null>`(select json_build_object('aisle', pl.aisle, 'rack', pl.rack, 'level', pl.level)
+          from product_locations pl join warehouses w on w.id = pl.warehouse_id
+          where pl.product_id = "products"."id" and w.is_default limit 1)`,
       })
       .from(products)
       .leftJoin(taxRates, eq(taxRates.id, products.taxRateId))
       .leftJoin(brands, eq(brands.id, products.brandId))
+      .leftJoin(partners, eq(partners.id, products.partnerId))
       .where(and(...conds))
       .orderBy(...(customerId ? [desc(bought)] : []), asc(products.code))
       .limit(1000)
@@ -87,6 +107,8 @@ export class ProductsService {
           taxPercentage: r.taxPercentage,
           taxCode: r.taxCode,
           brandName: r.brandName,
+          partnerName: r.partnerName,
+          location: r.location,
           stock: r.stock,
           history: r.bought > 0 ? { count: r.bought, ...last.get(r.product.id) } : null,
         }));
@@ -118,17 +140,45 @@ export class ProductsService {
     return p;
   }
 
+  /** Artigo com a localização em cada armazém. */
+  async detail(companyId: string, id: string) {
+    const p = await this.get(companyId, id);
+    const locations = await this.db.select().from(productLocations).where(eq(productLocations.productId, id));
+    return { ...p, locations };
+  }
+
+  private async saveLocations(companyId: string, productId: string, list?: LocationDto[]) {
+    if (!list) return;
+    const whs = new Set((await this.db.select({ id: warehouses.id }).from(warehouses).where(eq(warehouses.companyId, companyId))).map((w) => w.id));
+    for (const l of list) {
+      if (!whs.has(l.warehouseId)) throw bad('Armazém inválido');
+      const v = { aisle: (l.aisle ?? '').trim(), rack: (l.rack ?? '').trim(), level: (l.level ?? '').trim() };
+      if (!v.aisle && !v.rack && !v.level) {
+        await this.db.delete(productLocations).where(and(eq(productLocations.productId, productId), eq(productLocations.warehouseId, l.warehouseId)));
+        continue;
+      }
+      await this.db
+        .insert(productLocations)
+        .values({ companyId, productId, warehouseId: l.warehouseId, ...v })
+        .onConflictDoUpdate({ target: [productLocations.productId, productLocations.warehouseId], set: v });
+    }
+  }
+
   private async check(companyId: string, dto: ProductDto) {
     const [t] = await this.db.select().from(taxRates).where(and(eq(taxRates.companyId, companyId), eq(taxRates.id, dto.taxRateId)));
     if (!t) throw bad('Taxa de IVA inválida');
     if ((t.code === 'ISE' || t.code === 'OUT') && !dto.exemptionCode) throw bad('Artigos isentos exigem motivo de isenção');
     if (t.code !== 'ISE' && t.code !== 'OUT') dto.exemptionCode = null;
     if (dto.type && dto.type !== 'P') dto.trackStock = false;
+    dto.familyId = dto.familyId || null;
+    dto.family = (await this.families.pathOf(companyId, dto.familyId)).slice(0, 250);
   }
 
   async create(ctx: CompanyContext, user: AuthUser, dto: ProductDto) {
     await this.check(ctx.companyId, dto);
-    const [p] = await this.db.insert(products).values({ ...dto, companyId: ctx.companyId }).returning();
+    const { locations, ...data } = dto;
+    const [p] = await this.db.insert(products).values({ ...data, companyId: ctx.companyId }).returning();
+    await this.saveLocations(ctx.companyId, p.id, locations);
     await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'product', entityId: p.id });
     return p;
   }
@@ -140,7 +190,9 @@ export class ProductsService {
       const [{ n }] = await this.db.select({ n: sql<number>`count(*)::int` }).from(documentLines).where(eq(documentLines.productId, id));
       if (n > 0) throw bad('Não é possível alterar o código de um artigo já usado em documentos');
     }
-    const [p] = await this.db.update(products).set({ ...dto, updatedAt: new Date() }).where(eq(products.id, id)).returning();
+    const { locations, ...data } = dto;
+    const [p] = await this.db.update(products).set({ ...data, updatedAt: new Date() }).where(eq(products.id, id)).returning();
+    await this.saveLocations(ctx.companyId, id, locations);
     await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'product', entityId: id });
     return p;
   }
@@ -172,14 +224,20 @@ export class ProductsService {
 @Controller('products')
 export class ProductsController {
   constructor(private readonly svc: ProductsService) {}
-  @Get() list(@Company() c: CompanyContext, @Query('q') q?: string, @Query('all') all?: string, @Query('customerId') customerId?: string) {
-    return this.svc.list(c.companyId, q, all === '1', isUuid(customerId) ? customerId : undefined);
+  @Get() list(
+    @Company() c: CompanyContext,
+    @Query('q') q?: string,
+    @Query('all') all?: string,
+    @Query('customerId') customerId?: string,
+    @Query('familyId') familyId?: string,
+  ) {
+    return this.svc.list(c.companyId, q, all === '1', isUuid(customerId) ? customerId : undefined, isUuid(familyId) ? familyId : undefined);
   }
   @Get('suggestions') suggestions(@Company() c: CompanyContext, @Query('customerId') customerId?: string) {
     return isUuid(customerId) ? this.svc.suggestions(c.companyId, customerId!) : [];
   }
   @Get(':id') get(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
-    return this.svc.get(c.companyId, id);
+    return this.svc.detail(c.companyId, id);
   }
   @Get(':id/price') price(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Query('customerId') customerId?: string) {
     return this.svc.priceFor(c.companyId, id, customerId || undefined);

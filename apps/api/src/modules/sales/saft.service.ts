@@ -130,7 +130,7 @@ export class SaftService {
       const pe = mf.ele('Product');
       pe.ele('ProductType').txt(p.type);
       pe.ele('ProductCode').txt(p.code);
-      if (p.family) pe.ele('ProductGroup').txt(p.family);
+      if (p.family) pe.ele('ProductGroup').txt(p.family.slice(0, 50));
       pe.ele('ProductDescription').txt(p.description);
       pe.ele('ProductNumberCode').txt(p.barcode || p.code);
     }

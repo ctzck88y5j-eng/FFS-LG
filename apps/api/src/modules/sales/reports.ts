@@ -74,10 +74,12 @@ export class ReportsService {
   async sales(companyId: string, by: string, from: string, to: string) {
     const dims: Record<string, string> = {
       salesperson: `coalesce(sp.name, 'Sem vendedor')`,
-      brand: `coalesce(b.name, 'Outros')`,
+      brand: `coalesce(b.name, 'Sem marca')`,
+      partner: `coalesce(pa.name, 'Sem parceiro')`,
       customer: `d.customer_name`,
       product: `l.product_code || ' · ' || l.description`,
       family: `coalesce(nullif(p.family, ''), 'Sem família')`,
+      family1: `coalesce(nullif(split_part(p.family, ' > ', 1), ''), 'Sem família')`,
       segment: `coalesce(nullif(c.segment, ''), 'Sem tipo')`,
       city: `coalesce(nullif(c.city, ''), 'Sem localidade')`,
     };
@@ -90,6 +92,7 @@ export class ReportsService {
       join documents d on d.id = l.document_id
       left join products p on p.id = l.product_id
       left join brands b on b.id = p.brand_id
+      left join partners pa on pa.id = p.partner_id
       left join salespeople sp on sp.id = d.salesperson_id
       left join customers c on c.id = d.customer_id
       where d.company_id = ${companyId} and ${SALES_DOCS} and d.date between ${from} and ${to}
