@@ -7,7 +7,7 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../
 import { bad, notFound } from '../../common/errors';
 import { todayIso } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { customers, documents, leads, tasks, visits } from '../../database/schema';
+import { attachments, customers, documents, leads, proposals, tasks, visits } from '../../database/schema';
 import { ContactDto, CustomersService } from '../master-data/customers';
 
 export const LEAD_STATUS = ['Novo', 'Contactado', 'Em negociação', 'Convertido', 'Perdido'] as const;
@@ -117,6 +117,9 @@ export class CrmService {
       notes: l.notes,
     });
     await this.db.update(leads).set({ status: 'Convertido', convertedCustomerId: c.id, updatedAt: new Date() }).where(eq(leads.id, id));
+    // a pasta de documentos e as propostas do prospeto passam para o novo cliente
+    await this.db.update(attachments).set({ customerId: c.id }).where(and(eq(attachments.companyId, ctx.companyId), eq(attachments.leadId, id)));
+    await this.db.update(proposals).set({ customerId: c.id }).where(and(eq(proposals.companyId, ctx.companyId), eq(proposals.leadId, id)));
     await this.db.update(visits).set({ customerId: c.id }).where(eq(visits.leadId, id));
     await this.db.update(tasks).set({ customerId: c.id }).where(eq(tasks.leadId, id));
     await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CONVERT', entity: 'lead', entityId: id, data: { customerId: c.id } });

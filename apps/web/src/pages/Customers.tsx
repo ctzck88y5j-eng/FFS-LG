@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { del, get, post, put, qs } from '../lib/api';
 import { DOC_NAMES, dmy, eur, n2, SEGMENTS, today, WEEK_DAYS } from '../lib/format';
+import { Attachments, Proposals } from '../components/ClientFiles';
 import { Badge, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, Tabs, useAction, useForm } from '../components/ui';
 
 const blank = {
@@ -222,7 +223,7 @@ export function CustomerList() {
   );
 }
 
-type Tab = 'resumo' | 'conta' | 'artigos' | 'visitas' | 'pendentes' | 'precos';
+type Tab = 'resumo' | 'conta' | 'artigos' | 'visitas' | 'pendentes' | 'precos' | 'documentos' | 'propostas';
 
 export function CustomerView() {
   const { id } = useParams();
@@ -285,6 +286,8 @@ export function CustomerView() {
             ['visitas', 'Visitas'],
             ['pendentes', 'Pendentes'],
             ['precos', 'Preços especiais'],
+            ['documentos', '📁 Documentos'],
+            ['propostas', '📁 Propostas'],
           ]}
         />
       </div>
@@ -351,6 +354,8 @@ export function CustomerView() {
       {tab === 'visitas' && <CustomerVisits customerId={c.id} />}
       {tab === 'pendentes' && <TaskList customerId={c.id} />}
       {tab === 'precos' && <CustomerPrices customerId={c.id} />}
+      {tab === 'documentos' && <Attachments owner={{ customerId: c.id }} folder="documentos" title="Documentos do cliente" hint="Certidão do registo comercial, contratos, licenças, declarações… Com data de validade, o documento fica a vermelho quando caduca." />}
+      {tab === 'propostas' && <Proposals owner={{ customerId: c.id }} />}
       {edit && <CustomerForm initial={c} onClose={() => setEdit(false)} />}
     </>
   );

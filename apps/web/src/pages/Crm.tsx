@@ -5,6 +5,7 @@ import { del, get, post, put, qs } from '../lib/api';
 import { dmy, eur, SEGMENTS, today, WEEK_DAYS } from '../lib/format';
 import { Badge, DataTable, Field, Modal, PageHead, useAction, useForm } from '../components/ui';
 import { TaskList } from './Customers';
+import { Attachments, Proposals } from '../components/ClientFiles';
 
 const LEAD_STATUS = ['Novo', 'Contactado', 'Em negociação', 'Convertido', 'Perdido'];
 const todayName = () => WEEK_DAYS[(new Date().getDay() + 6) % 7] ?? 'Segunda';
@@ -267,7 +268,26 @@ function LeadForm({ initial, onClose }: { initial?: any; onClose: () => void }) 
           <TaskList leadId={initial.id} />
         </div>
       )}
+      {initial?.id && <LeadFolders leadId={initial.id} />}
     </Modal>
+  );
+}
+
+/** Pastas do prospeto: documentos e propostas (passam para o cliente quando é convertido) */
+function LeadFolders({ leadId }: { leadId: string }) {
+  const [tab, setTab] = useState<'documentos' | 'propostas'>('propostas');
+  return (
+    <div className="mt">
+      <div className="folder-tabs">
+        <button className={`btn${tab === 'propostas' ? ' primary' : ''}`} onClick={() => setTab('propostas')}>
+          📁 Propostas
+        </button>
+        <button className={`btn${tab === 'documentos' ? ' primary' : ''}`} onClick={() => setTab('documentos')}>
+          📁 Documentos
+        </button>
+      </div>
+      {tab === 'propostas' ? <Proposals owner={{ leadId }} /> : <Attachments owner={{ leadId }} folder="documentos" title="Documentos do prospeto" />}
+    </div>
   );
 }
 

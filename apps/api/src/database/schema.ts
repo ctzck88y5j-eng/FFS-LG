@@ -17,6 +17,7 @@
 import { sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
+  customType,
   boolean,
   date,
   index,
@@ -649,6 +650,76 @@ export const tasks = pgTable('tasks', {
   assignedTo: uuid('assigned_to'),
   createdBy: uuid('created_by'),
   createdAt: createdAt(),
+});
+
+/** Conteúdo binário de ficheiros (guardado na base de dados: funciona em qualquer alojamento) */
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+
+/**
+ * Anexos de clientes e prospetos, por pasta: "documentos" (ex.: certidão do registo comercial)
+ * ou "propostas" (propostas recebidas/enviadas em ficheiro).
+ */
+export const attachments = pgTable(
+  'attachments',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'cascade' }),
+    leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'set null' }),
+    folder: varchar('folder', { length: 20 }).notNull().default('documentos'),
+    name: varchar('name', { length: 200 }).notNull(),
+    mimeType: varchar('mime_type', { length: 100 }).notNull().default('application/octet-stream'),
+    size: integer('size').notNull().default(0),
+    description: varchar('description', { length: 200 }).notNull().default(''),
+    /** Validade (ex.: certidão permanente válida 1 ano) */
+    expiresAt: date('expires_at'),
+    data: bytea('data').notNull(),
+    uploadedBy: uuid('uploaded_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('attachments_customer_idx').on(t.companyId, t.customerId), index('attachments_lead_idx').on(t.companyId, t.leadId)],
+);
+
+/** Propostas comerciais a clientes ou prospetos (documento comercial, sem valor fiscal) */
+export const proposals = pgTable(
+  'proposals',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    year: integer('year').notNull(),
+    number: integer('number').notNull(),
+    customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'cascade' }),
+    leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'set null' }),
+    /** Nome e morada do destinatário no momento da proposta */
+    recipientName: varchar('recipient_name', { length: 200 }).notNull(),
+    recipientInfo: varchar('recipient_info', { length: 400 }).notNull().default(''),
+    date: date('date').notNull(),
+    validUntil: date('valid_until'),
+    title: varchar('title', { length: 200 }).notNull().default(''),
+    intro: text('intro').notNull().default(''),
+    conditions: text('conditions').notNull().default(''),
+    closing: text('closing').notNull().default(''),
+    /** Rascunho, Enviada, Aceite, Recusada */
+    status: varchar('status', { length: 20 }).notNull().default('Rascunho'),
+    lines: jsonb('lines').notNull().default(sql`'[]'::jsonb`),
+    netTotal: money('net_total'),
+    taxTotal: money('tax_total'),
+    grossTotal: money('gross_total'),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('proposals_number_uq').on(t.companyId, t.year, t.number)],
+);
+
+/** Formulário-tipo das propostas (textos por omissão da empresa) */
+export const proposalTemplates = pgTable('proposal_templates', {
+  companyId: uuid('company_id').primaryKey().references(() => companies.id, { onDelete: 'cascade' }),
+  title: varchar('title', { length: 200 }).notNull().default('Proposta comercial'),
+  intro: text('intro').notNull().default(''),
+  conditions: text('conditions').notNull().default(''),
+  closing: text('closing').notNull().default(''),
+  validityDays: integer('validity_days').notNull().default(30),
 });
 
 // ─────────────────────────── purchases ───────────────────────────

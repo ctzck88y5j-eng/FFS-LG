@@ -64,6 +64,13 @@
       "when": 1797717737750,
       "tag": "0008_discount2",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797718869271,
+      "tag": "0009_proposals",
+      "breakpoints": true
     }
   ]
 }
