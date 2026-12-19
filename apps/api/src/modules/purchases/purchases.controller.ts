@@ -4,7 +4,16 @@ import { ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsNumberString, I
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { PAYMENT_METHODS } from '../sales/fiscal/document-types';
 import { SimulationService } from '../simulation/simulation.service';
+import { InvoiceReaderService } from './invoice-reader';
 import { PURCHASE_TYPES, PurchasesService, type PurchaseType } from './purchases.service';
+
+class ReadInvoiceDto {
+  /** Conteúdo do código QR da AT, lido no browser */
+  @IsOptional() @IsString() @MaxLength(2000) qr?: string;
+  @IsOptional() @IsString() @MaxLength(60) mediaType?: string;
+  /** Ficheiro em base64 (PDF ou imagem), até ~24 MB */
+  @IsOptional() @IsString() @MaxLength(26_000_000) data?: string;
+}
 
 class PurchaseLineDto {
   @IsUUID() productId: string;
@@ -53,7 +62,16 @@ export class PurchasesController {
   constructor(
     private readonly svc: PurchasesService,
     private readonly sim: SimulationService,
+    private readonly reader: InvoiceReaderService,
   ) {}
+
+  /** Lê uma fatura de fornecedor (QR da AT e, se configurado, linhas pelo Claude). Não grava nada. */
+  @Get('read-invoice') readStatus() {
+    return { aiAvailable: this.reader.aiAvailable };
+  }
+  @Post('read-invoice') read(@Company() c: CompanyContext, @Body() dto: ReadInvoiceDto) {
+    return this.reader.read(c.companyId, dto);
+  }
 
   @Post('preview') preview(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: PurchaseDto) {
     return this.sim.run(c.companyId, (tx) => this.svc.issue(c, u, dto, tx));

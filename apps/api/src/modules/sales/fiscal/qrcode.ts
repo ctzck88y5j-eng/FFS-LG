@@ -67,3 +67,68 @@ export function buildQrCodeString(q: QrInput): string {
   if (q.otherInfo) parts.push(`S:${q.otherInfo}`);
   return parts.join('*');
 }
+
+// ─────────────── leitura (faturas de fornecedores) ───────────────
+
+export interface ParsedQr {
+  issuerTaxId: string;
+  customerTaxId: string;
+  documentType: string;
+  status: string;
+  date: string; // AAAA-MM-DD
+  fullNumber: string;
+  atcud: string;
+  /** Bases e IVA por espaço fiscal e taxa (RED/INT/NOR/ISE) */
+  taxes: Array<{ region: string; code: 'ISE' | 'RED' | 'INT' | 'NOR'; base: string; tax: string }>;
+  notSubject: string;
+  taxTotal: string;
+  grossTotal: string;
+}
+
+/** Lê o conteúdo de um código QR de fatura português (A:…*B:…*…). Devolve null se não for um QR da AT. */
+export function parseQrCodeString(raw: string): ParsedQr | null {
+  const map = new Map<string, string>();
+  for (const part of (raw ?? '').trim().split('*')) {
+    const i = part.indexOf(':');
+    if (i > 0) map.set(part.slice(0, i).trim().toUpperCase(), part.slice(i + 1).trim());
+  }
+  const need = ['A', 'B', 'D', 'F', 'G', 'O'];
+  if (need.some((k) => !map.has(k))) return null;
+  const n = (v?: string) => {
+    const d = new Decimal((v ?? '0').replace(',', '.') || '0');
+    return d.toFixed(2);
+  };
+  const ymd = map.get('F')!;
+  if (!/^\d{8}$/.test(ymd)) return null;
+  const taxes: ParsedQr['taxes'] = [];
+  for (const letter of ['I', 'J', 'K']) {
+    const region = map.get(`${letter}1`);
+    if (!region || region === '0') continue;
+    const add = (code: ParsedQr['taxes'][number]['code'], b: number, t?: number) => {
+      const base = map.get(`${letter}${b}`);
+      if (base == null) return;
+      taxes.push({ region, code, base: n(base), tax: t ? n(map.get(`${letter}${t}`)) : '0.00' });
+    };
+    add('ISE', 2);
+    add('RED', 3, 4);
+    add('INT', 5, 6);
+    add('NOR', 7, 8);
+  }
+  try {
+    return {
+      issuerTaxId: map.get('A')!,
+      customerTaxId: map.get('B')!,
+      documentType: map.get('D')!,
+      status: map.get('E') ?? 'N',
+      date: `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`,
+      fullNumber: map.get('G')!,
+      atcud: map.get('H') ?? '',
+      taxes,
+      notSubject: n(map.get('L')),
+      taxTotal: n(map.get('N')),
+      grossTotal: n(map.get('O')),
+    };
+  } catch {
+    return null;
+  }
+}

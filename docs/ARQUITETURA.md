@@ -24,7 +24,7 @@ src/
     sales/                  séries, documentos, recibos, PDF, SAF-T, relatórios
       fiscal/               funções puras e testadas: NIF, totais, assinatura, ATCUD, QR
     crm/                    prospetos, visitas, pendentes, agenda
-    purchases/              fornecedores, documentos de compra (ECF/VGR/VFT/VNC), pagamentos, sugestão
+    purchases/              fornecedores, documentos de compra (ECF/VGR/VFT/VNC), pagamentos, sugestão, leitura de faturas (QR da AT + API Claude)
     treasury/               contas, movimentos, extratos e conciliação, previsão (serviço global)
     hr/                     colaboradores, ausências, IRS, processamento salarial
       payroll-calc.ts       cálculo puro e testado: feriados, dias úteis, subsídios, SS, IRS

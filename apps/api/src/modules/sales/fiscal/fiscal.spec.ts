@@ -1,7 +1,7 @@
 import Decimal from 'decimal.js';
 import { buildAtcud, buildFullNumber, isValidSeriesCode, isValidValidationCode } from './atcud';
 import { isValidPortugueseNif } from './nif';
-import { buildQrCodeString } from './qrcode';
+import { buildQrCodeString, parseQrCodeString } from './qrcode';
 import { buildHashMessage, formatSystemEntryDate, generateKeyPair, hashExcerpt, signMessage, verifySignature } from './signature';
 import { computeTotals } from './totals';
 
@@ -101,5 +101,29 @@ describe('QR code', () => {
     });
     expect(qr).toContain('B:999999990');
     expect(qr).toContain('I1:0*N:0.00');
+  });
+});
+
+describe('Leitura do QR code (faturas de fornecedores)', () => {
+  it('lê o QR da especificação AT', () => {
+    const q = parseQrCodeString('A:599900016*B:599900024*C:PT*D:FT*E:N*F:20260315*G:FT 2026A/1*H:CSDF7T5H-1*I1:PT*I2:20.00*I3:50.00*I4:3.00*I7:100.00*I8:23.00*N:26.00*O:196.00*Q:aKUZ*R:0');
+    expect(q).not.toBeNull();
+    expect(q!.issuerTaxId).toBe('599900016');
+    expect(q!.date).toBe('2026-03-15');
+    expect(q!.fullNumber).toBe('FT 2026A/1');
+    expect(q!.taxes).toEqual([
+      { region: 'PT', code: 'ISE', base: '20.00', tax: '0.00' },
+      { region: 'PT', code: 'RED', base: '50.00', tax: '3.00' },
+      { region: 'PT', code: 'NOR', base: '100.00', tax: '23.00' },
+    ]);
+    expect(q!.grossTotal).toBe('196.00');
+  });
+  it('lê Açores e Madeira no mesmo documento', () => {
+    const q = parseQrCodeString('A:1*B:2*C:PT*D:FT*E:N*F:20260101*G:FT A/9*H:0*J1:PT-AC*J7:10.00*J8:1.60*K1:PT-MA*K5:10*K6:1.2*N:2.80*O:22.80*Q:0*R:0');
+    expect(q!.taxes.map((t) => `${t.region}/${t.code}/${t.base}/${t.tax}`)).toEqual(['PT-AC/NOR/10.00/1.60', 'PT-MA/INT/10.00/1.20']);
+  });
+  it('recusa texto que não é QR da AT', () => {
+    expect(parseQrCodeString('https://exemplo.pt')).toBeNull();
+    expect(parseQrCodeString('A:1*B:2')).toBeNull();
   });
 });

@@ -9,7 +9,7 @@ import { config } from './config';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  app.useBodyParser('json', { limit: '25mb' });
+  app.useBodyParser('json', { limit: '30mb' }); // faturas de fornecedores em PDF (até 18 MB, em base64)
   app.setGlobalPrefix('api');
   app.enableCors({ origin: config.corsOrigin.split(','), credentials: true });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: false }));

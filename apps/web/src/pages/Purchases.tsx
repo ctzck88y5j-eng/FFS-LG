@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { get, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { scanInvoiceFile } from '../lib/invoiceScan';
 import { EffectsView, type Simulation } from '../components/Effects';
 import { DOC_NAMES, dmy, eur, n2, PAYMENT, purchaseStatus, qty, today } from '../lib/format';
 import { Badge, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, SupplierPicker, type SupplierRef, useAction, useForm } from '../components/ui';
@@ -277,9 +278,30 @@ export function PurchaseList() {
   );
 }
 
-type PLine = { key: number; product: ProductRef | null; productId: string; description: string; quantity: string; unitCost: string; discountPct: string; taxPercentage: string; originLineId?: string | null };
+type PLine = { key: number; product: ProductRef | null; productId: string; description: string; quantity: string; unitCost: string; discountPct: string; taxPercentage: string; originLineId?: string | null; scanned?: boolean };
 let pKey = 1;
 const emptyPLine = (): PLine => ({ key: pKey++, product: null, productId: '', description: '', quantity: '1', unitCost: '0', discountPct: '0', taxPercentage: '0' });
+
+interface ReadResult {
+  aiAvailable: boolean;
+  aiUsed: boolean;
+  qr: { issuerTaxId: string; fullNumber: string; atcud: string; date: string; grossTotal: string } | null;
+  supplier: { id: string; name: string; taxId: string } | null;
+  supplierTaxId: string | null;
+  supplierName: string | null;
+  reference: string | null;
+  date: string | null;
+  dueDate: string | null;
+  lines: Array<{ productId: string | null; productCode: string | null; productDescription: string | null; match: string | null; code: string | null; description: string; quantity: string; unitCost: string; discountPct: string; taxPercentage: string }>;
+  expected: { taxes: Array<{ region: string; code: string; base: string; tax: string }>; grossTotal: string } | null;
+  warnings: string[];
+}
+/** Taxas de IVA por espaço fiscal, para comparar as bases do QR com as linhas */
+const QR_RATES: Record<string, Record<string, number>> = {
+  PT: { NOR: 23, INT: 13, RED: 6, ISE: 0 },
+  'PT-AC': { NOR: 16, INT: 9, RED: 4, ISE: 0 },
+  'PT-MA': { NOR: 22, INT: 12, RED: 4, ISE: 0 },
+};
 
 export function PurchaseForm() {
   const nav = useNavigate();
@@ -296,6 +318,9 @@ export function PurchaseForm() {
   const [notes, setNotes] = useState('');
   const [origin, setOrigin] = useState<{ id: string; fullNumber: string } | null>(null);
   const [lines, setLines] = useState<PLine[]>([emptyPLine()]);
+  const [scan, setScan] = useState<ReadResult | null>(null);
+  const [scanning, setScanning] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
   const { data: warehouses = [] } = useQuery({ queryKey: ['warehouses'], queryFn: () => get('/inventory/warehouses') });
 
   useEffect(() => {
@@ -313,11 +338,54 @@ export function PurchaseForm() {
       })().catch(() => {});
   }, []); // eslint-disable-line
 
+  const readInvoice = (file: File) =>
+    run(async () => {
+      try {
+        setScanning('A procurar o código QR…');
+        const f = await scanInvoiceFile(file);
+        setScanning(f.qr ? 'QR lido. A preparar o lançamento…' : 'A ler a fatura…');
+        const r = await post<ReadResult>('/purchases/read-invoice', f);
+        setScan(r);
+        if (r.reference) setRef(r.reference);
+        if (r.date) setDate(r.date);
+        if (r.dueDate) setDueDate(r.dueDate);
+        if (r.supplier) setSupplier(await get<SupplierRef>(`/suppliers/${r.supplier.id}`));
+        if (r.lines.length)
+          setLines([
+            ...r.lines.map((l) => ({
+              key: pKey++,
+              product: l.productId ? ({ id: l.productId, code: l.productCode ?? '', description: l.productDescription ?? l.description } as ProductRef) : null,
+              productId: l.productId ?? '',
+              description: l.productDescription ?? l.description,
+              quantity: String(Number(l.quantity)),
+              unitCost: String(Number(l.unitCost)),
+              discountPct: String(Number(l.discountPct)),
+              taxPercentage: String(Number(l.taxPercentage)),
+              scanned: true,
+            })),
+            emptyPLine(),
+          ]);
+      } finally {
+        setScanning('');
+        if (fileRef.current) fileRef.current.value = '';
+      }
+    });
+  const createScannedSupplier = () =>
+    run(async () => {
+      if (!scan?.supplierTaxId) return;
+      const name = window.prompt('Nome do fornecedor', scan.supplierName ?? '')?.trim();
+      if (!name) return;
+      const sup = await post<{ id: string }>('/suppliers', { name, taxId: scan.supplierTaxId });
+      setSupplier(await get<SupplierRef>(`/suppliers/${sup.id}`));
+      setScan({ ...scan, supplier: { id: sup.id, name, taxId: scan.supplierTaxId }, warnings: scan.warnings.filter((w) => !w.includes('ainda não existe')) });
+    }, 'Fornecedor criado');
+
   const setLine = (key: number, patch: Partial<PLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const pick = (key: number, p: ProductRef | null) => {
     if (!p) return;
     get(`/products/${p.id}`).then((full) => {
-      setLine(key, { product: p, productId: p.id, description: p.description, unitCost: String(Number(full.lastCost ?? 0)), taxPercentage: String(Number(p.taxPercentage)) });
+      const scanned = lines.find((l) => l.key === key)?.scanned;
+      setLine(key, scanned ? { product: p, productId: p.id, description: p.description } : { product: p, productId: p.id, description: p.description, unitCost: String(Number(full.lastCost ?? 0)), taxPercentage: String(Number(p.taxPercentage)) });
       setLines((ls) => (ls[ls.length - 1].productId ? [...ls, emptyPLine()] : ls));
     });
   };
@@ -362,6 +430,14 @@ export function PurchaseForm() {
         <button className="btn" onClick={() => nav(-1)}>
           Cancelar
         </button>
+        {(type === 'VFT' || type === 'VNC') && (
+          <>
+            <input ref={fileRef} type="file" accept="image/*,application/pdf" hidden onChange={(e) => e.target.files?.[0] && readInvoice(e.target.files[0])} />
+            <button className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>
+              {scanning ? 'A ler…' : 'Ler fatura (foto ou PDF)'}
+            </button>
+          </>
+        )}
         <button className="btn" disabled={busy || !supplier || !calc.length} onClick={simulate}>
           Pré-visualizar
         </button>
@@ -391,6 +467,8 @@ export function PurchaseForm() {
           <EffectsView effects={preview.effects} provisional />
         </Modal>
       )}
+      {scanning && <div className="sim-banner">{scanning}</div>}
+      {scan && <ScanPanel scan={scan} lines={calc} onCreateSupplier={createScannedSupplier} onClose={() => setScan(null)} busy={busy} />}
       <div className="card">
         <div className="form-grid">
           <Field label="Tipo">
@@ -405,15 +483,15 @@ export function PurchaseForm() {
           <Field label="Fornecedor" className="span-2">
             <SupplierPicker value={supplier} onChange={setSupplier} placeholder="Nome ou NIF" autoFocus={!supplier} />
           </Field>
-          <Field label={type === 'VFT' ? 'N.º da fatura do fornecedor (obrigatório)' : 'Referência do fornecedor'}>
-            <input value={ref} onChange={(e) => setRef(e.target.value)} />
+          <Field label={type === 'VFT' ? 'N.º da fatura do fornecedor *' : 'Referência do fornecedor'}>
+            <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder={type === 'VFT' ? 'Obrigatório' : ''} />
           </Field>
           <Field label="Data">
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
           {(type === 'VFT' || type === 'ECF') && (
-            <Field label={type === 'ECF' ? 'Entrega prevista' : 'Vencimento (vazio = prazo do fornecedor)'}>
-              <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+            <Field label={type === 'ECF' ? 'Entrega prevista' : 'Vencimento'}>
+              <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} title={type === 'ECF' ? undefined : 'Vazio = prazo de pagamento do fornecedor'} />
             </Field>
           )}
           <Field label="Armazém">
@@ -860,5 +938,63 @@ export function Reorder() {
         ))
       )}
     </>
+  );
+}
+
+/** Resultado da leitura da fatura: avisos, origem dos dados e conferência dos totais com o QR. */
+function ScanPanel({ scan, lines, onCreateSupplier, onClose, busy }: { scan: ReadResult; lines: Array<{ net: number; tax: number; taxPercentage: string }>; onCreateSupplier: () => void; onClose: () => void; busy: boolean }) {
+  const net = lines.reduce((s, l) => s + l.net, 0);
+  const tax = lines.reduce((s, l) => s + l.tax, 0);
+  const gross = Math.round((net + tax) * 100) / 100;
+  const expected = scan.expected ? Number(scan.expected.grossTotal) : null;
+  const diff = expected == null ? null : Math.round((expected - gross) * 100) / 100;
+  const byRate = new Map<number, number>();
+  for (const t of scan.expected?.taxes ?? []) {
+    const rate = QR_RATES[t.region]?.[t.code] ?? 0;
+    byRate.set(rate, (byRate.get(rate) ?? 0) + Number(t.base));
+  }
+  const linesByRate = new Map<number, number>();
+  for (const l of lines) linesByRate.set(Number(l.taxPercentage), (linesByRate.get(Number(l.taxPercentage)) ?? 0) + l.net);
+  return (
+    <div className="card scan-panel">
+      <div className="scan-head">
+        <h3>Lido da fatura</h3>
+        <button className="btn sm" onClick={onClose}>
+          Fechar
+        </button>
+      </div>
+      <p className="muted" style={{ margin: '0 0 8px' }}>
+        {scan.qr ? `Código QR da AT: ${scan.qr.fullNumber} · NIF ${scan.qr.issuerTaxId} · ${dmy(scan.qr.date)}. ` : 'Sem código QR. '}
+        {scan.aiUsed ? `Linhas lidas automaticamente: ${scan.lines.length}. Confira-as antes de registar.` : ''}
+      </p>
+      {scan.warnings.map((w) => (
+        <div key={w} className="scan-warn">
+          {w}
+        </div>
+      ))}
+      {!scan.supplier && scan.supplierTaxId && (
+        <button className="btn" disabled={busy} onClick={onCreateSupplier}>
+          Criar fornecedor com NIF {scan.supplierTaxId}
+        </button>
+      )}
+      {expected != null && (
+        <div className={`scan-check ${diff === 0 ? 'ok' : ''}`}>
+          <strong>{diff === 0 ? 'Os totais conferem com a fatura.' : `Total da fatura ${eur(expected)} · total das linhas ${eur(gross)} · diferença ${eur(diff ?? 0)}`}</strong>
+          {byRate.size > 0 && diff !== 0 && (
+            <ul>
+              {[...byRate.entries()].map(([rate, base]) => {
+                const got = Math.round((linesByRate.get(rate) ?? 0) * 100) / 100;
+                return (
+                  <li key={rate}>
+                    IVA {rate}%: base na fatura {eur(base)}, nas linhas {eur(got)}
+                    {Math.abs(base - got) >= 0.01 ? ` (faltam ${eur(base - got)})` : ' ✓'}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
