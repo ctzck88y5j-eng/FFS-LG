@@ -13,7 +13,7 @@ export const config = {
   /** Versão da chave (HashControl no SAF-T) */
   signingKeyVersion: process.env.SIGNING_KEY_VERSION ?? '1',
   software: {
-    name: process.env.SOFTWARE_NAME ?? 'FFS ERP',
+    name: process.env.SOFTWARE_NAME ?? 'To Mate',
     version: process.env.SOFTWARE_VERSION ?? '0.1.0',
     producerTaxId: process.env.SOFTWARE_PRODUCER_TAX_ID ?? '999999990',
     /** N.º de certificado atribuído pela AT ("0" enquanto não certificado) */

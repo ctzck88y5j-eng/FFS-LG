@@ -1,4 +1,4 @@
-# FFS ERP — ambiente de simulação
+# To Mate — ambiente de simulação
 
 Este ambiente é privado (só a sua conta GitHub o vê) e serve para experimentar e melhorar o programa.
 

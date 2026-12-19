@@ -1,4 +1,4 @@
-# FFS ERP
+# To Mate
 
 Programa de faturação português (preparado para certificação AT) que evolui para um ERP modular:
 vendas, stocks, CRM, compras, logística, tesouraria e recursos humanos; a seguir, contabilidade.
@@ -59,7 +59,7 @@ Testes: `pnpm --filter @erp/api test` (núcleo fiscal: NIF, totais, hash, ATCUD,
 O repositório traz um `Dockerfile` (API e interface web no mesmo endereço) e um `render.yaml`.
 
 **Como aplicação no iPad/iPhone:** abra o endereço no Safari → botão **Partilhar** → **Adicionar ao ecrã principal**.
-Fica com o ícone FFS ERP e abre em ecrã inteiro, como uma aplicação.
+Fica com o ícone To Mate e abre em ecrã inteiro, como uma aplicação.
 
 1. Crie conta em [render.com](https://render.com) e ligue o GitHub.
 2. **New → Blueprint** → escolha este repositório e o ramo → **Apply**. É criada a base de dados e o serviço web.

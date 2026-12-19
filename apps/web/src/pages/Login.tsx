@@ -21,11 +21,14 @@ export function Login() {
           run(() => (setup ? register(f.values) : login(f.values.email, f.values.password)));
         }}
       >
-        <div className="brand" style={{ color: 'var(--dark)', padding: '0 0 16px' }}>
-          <div className="brand-logo" style={{ color: '#fff' }}>
-            F
+        <div className="login-brand">
+          <img src="/logo.svg" alt="" />
+          <div>
+            <div className="login-name">
+              To <span className="brand-accent">Mate</span>
+            </div>
+            <div className="muted small">Tudo junto num só programa</div>
           </div>
-          FFS ERP
         </div>
         <h2>{setup ? 'Configuração inicial' : 'Entrar'}</h2>
         {setup && <p className="muted small">Crie o primeiro administrador e a empresa. Pode adicionar outras empresas e utilizadores depois.</p>}

@@ -95,8 +95,10 @@ export function Layout() {
       <header className="appbar">
         <div className="appbar-top">
           <div className="brand">
-            <div className="brand-logo">F</div>
-            <span className="brand-name">FFS ERP</span>
+            <img className="brand-logo" src="/logo.svg" alt="" />
+            <span className="brand-name">
+              To <span className="brand-accent">Mate</span>
+            </span>
           </div>
           <div className="appbar-user">
             {companies.length > 1 ? (

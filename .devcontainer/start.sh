@@ -20,4 +20,4 @@ if [ -n "$CODESPACE_NAME" ] && command -v gh > /dev/null; then
   ' > /tmp/ports.log 2>&1 < /dev/null &
   echo "Endereço do programa: https://${CODESPACE_NAME}-3000.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
 fi
-echo "A arrancar (1-2 min)… depois abra o separador PORTS → porta 3000 (FFS ERP). Registos: /tmp/api.log e /tmp/web.log"
+echo "A arrancar (1-2 min)… depois abra o separador PORTS → porta 3000 (To Mate). Registos: /tmp/api.log e /tmp/web.log"
