@@ -5,8 +5,9 @@ import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { DOC_NAMES, n2 } from '../lib/format';
 import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction, useForm } from '../components/ui';
+import { currentTheme, setTheme, THEMES, type ThemeId } from '../lib/theme';
 
-type Tab = 'testes' | 'empresa' | 'series' | 'iva' | 'vendedores' | 'marcas' | 'armazens' | 'utilizadores' | 'importar' | 'auditoria';
+type Tab = 'testes' | 'empresa' | 'series' | 'iva' | 'vendedores' | 'marcas' | 'armazens' | 'utilizadores' | 'importar' | 'auditoria' | 'aparencia';
 
 export function Settings() {
   const { can } = useAuth();
@@ -21,6 +22,7 @@ export function Settings() {
         onChange={setTab}
         tabs={[
           ['empresa', 'Empresa'],
+          ['aparencia', 'Aparência'],
           ['series', 'Séries e ATCUD'],
           ['iva', 'Taxas de IVA'],
           ['vendedores', 'Vendedores'],
@@ -34,6 +36,7 @@ export function Settings() {
       />
       {!can('MANAGER') && <div className="alert">Só pode consultar. Alterações exigem perfil de gestor ou administrador.</div>}
       {tab === 'empresa' && <CompanyTab />}
+      {tab === 'aparencia' && <AppearanceTab />}
       {tab === 'testes' && <SandboxTab />}
       {tab === 'series' && <SeriesTab />}
       {tab === 'iva' && <TaxesTab />}
@@ -610,6 +613,46 @@ function SandboxTab() {
           Tudo o que foi feito na cópia atual é apagado e substituído por uma cópia nova da empresa real.
         </Modal>
       )}
+    </div>
+  );
+}
+
+/** Cor da interface, guardada neste dispositivo */
+function AppearanceTab() {
+  const [cur, setCur] = useState<ThemeId>(currentTheme());
+  const choose = (id: ThemeId) => {
+    setTheme(id);
+    setCur(id);
+  };
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>Cor do programa</h3>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        A escolha muda logo e fica guardada neste dispositivo (no iPad e no computador pode ter cores diferentes). Todas as cores foram
+        verificadas para serem fáceis de ler.
+      </p>
+      <div className="themes">
+        {THEMES.map((t) => (
+          <button key={t.id} type="button" className={`theme-card${cur === t.id ? ' on' : ''}`} onClick={() => choose(t.id)} aria-pressed={cur === t.id}>
+            <div className="theme-preview">
+              <div className="pv-side" style={{ background: t.dark }}>
+                <i style={{ width: '70%' }} />
+                <i style={{ width: '50%', background: t.primary }} />
+                <i style={{ width: '60%' }} />
+              </div>
+              <div className="pv-main" style={{ background: t.bg }}>
+                <span className="pv-btn" style={{ background: t.primary }} />
+                <span className="pv-line" />
+                <span className="pv-line" style={{ width: '60%' }} />
+              </div>
+            </div>
+            <strong>
+              {t.name} {cur === t.id && <span className="badge green">em uso</span>}
+            </strong>
+            <span className="muted small">{t.desc}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

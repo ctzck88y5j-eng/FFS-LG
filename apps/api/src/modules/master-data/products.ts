@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { IsBoolean, IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length } from 'class-validator';
-import { and, asc, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, or, sql, type SQLWrapper } from 'drizzle-orm';
 import { AuditService } from '../../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
@@ -25,6 +25,22 @@ export class ProductDto {
   @IsOptional() @IsBoolean() active?: boolean;
 }
 
+
+const ACCENTS = 'áàâãäéèêëíìîïóòôõöúùûüçñ';
+const PLAIN = 'aaaaaeeeeiiiiooooouuuucn';
+const isUuid = (v?: string) => !!v && /^[0-9a-f-]{36}$/i.test(v);
+/** minúsculas e sem acentos (em SQL) */
+const fold = (col: SQLWrapper) => sql`translate(lower(${col}), ${ACCENTS}, ${PLAIN})`;
+/** palavras da pesquisa, em minúsculas e sem acentos */
+export const searchWords = (q?: string) =>
+  (q ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 6);
+
 @Injectable()
 export class ProductsService {
   constructor(
@@ -32,13 +48,23 @@ export class ProductsService {
     private readonly audit: AuditService,
   ) {}
 
-  list(companyId: string, q?: string, includeInactive = false) {
+  /**
+   * Artigos. q: cada palavra tem de aparecer no código, na descrição ou no código de barras, por qualquer
+   * ordem e sem ligar a acentos ("agua 20" encontra "Água Tónica 20cl").
+   * customerId: junta o histórico de compras do cliente e põe primeiro os artigos que ele mais compra.
+   */
+  list(companyId: string, q?: string, includeInactive = false, customerId?: string) {
     const conds = [eq(products.companyId, companyId)];
     if (!includeInactive) conds.push(eq(products.active, true));
-    if (q) {
-      const p = likePattern(q);
-      conds.push(or(ilike(products.code, p), ilike(products.description, p), ilike(products.barcode, p))!);
+    for (const word of searchWords(q)) {
+      const p = likePattern(word);
+      conds.push(or(sql`${fold(products.code)} like ${p}`, sql`${fold(products.description)} like ${p}`, ilike(products.barcode, p))!);
     }
+    const bought = customerId
+      ? sql<number>`(select count(distinct d.id)::int from document_lines l join documents d on d.id = l.document_id
+          where l.product_id = "products"."id" and d.company_id = ${companyId} and d.customer_id = ${customerId}
+            and d.status <> 'A' and d.document_type in ('FT','FS','FR') and d.date >= current_date - 365)`
+      : sql<number>`0`;
     return this.db
       .select({
         product: products,
@@ -46,14 +72,44 @@ export class ProductsService {
         taxCode: taxRates.code,
         brandName: brands.name,
         stock: sql<string>`coalesce((select sum(${stockLevels.quantity}) from ${stockLevels} where ${stockLevels.productId} = "products"."id"), 0)`,
+        bought,
       })
       .from(products)
       .leftJoin(taxRates, eq(taxRates.id, products.taxRateId))
       .leftJoin(brands, eq(brands.id, products.brandId))
       .where(and(...conds))
-      .orderBy(asc(products.code))
+      .orderBy(...(customerId ? [desc(bought)] : []), asc(products.code))
       .limit(1000)
-      .then((rows) => rows.map((r) => ({ ...r.product, taxPercentage: r.taxPercentage, taxCode: r.taxCode, brandName: r.brandName, stock: r.stock })));
+      .then(async (rows) => {
+        const last = customerId ? await this.lastPurchases(companyId, customerId, rows.filter((r) => r.bought > 0).map((r) => r.product.id)) : new Map();
+        return rows.map((r) => ({
+          ...r.product,
+          taxPercentage: r.taxPercentage,
+          taxCode: r.taxCode,
+          brandName: r.brandName,
+          stock: r.stock,
+          history: r.bought > 0 ? { count: r.bought, ...last.get(r.product.id) } : null,
+        }));
+      });
+  }
+
+  /** Última compra de cada artigo pelo cliente (data, quantidade e preço). */
+  private async lastPurchases(companyId: string, customerId: string, productIds: string[]) {
+    const map = new Map<string, { lastDate: string; lastQty: string; lastPrice: string }>();
+    if (!productIds.length) return map;
+    const rows = await this.db.execute(sql`
+      select distinct on (l.product_id) l.product_id as "productId", d.date as "lastDate", l.quantity as "lastQty", l.unit_price as "lastPrice"
+      from document_lines l join documents d on d.id = l.document_id
+      where d.company_id = ${companyId} and d.customer_id = ${customerId} and d.status <> 'A' and d.document_type in ('FT','FS','FR')
+        and l.product_id in (${sql.join(productIds.map((id) => sql`${id}::uuid`), sql`, `)})
+      order by l.product_id, d.date desc, d.system_entry_date desc`);
+    for (const r of ((rows as any).rows ?? rows) as any[]) map.set(r.productId, { lastDate: String(r.lastDate).slice(0, 10), lastQty: r.lastQty, lastPrice: r.lastPrice });
+    return map;
+  }
+
+  /** Sugestões para um documento: o que o cliente compra mais vezes (últimos 12 meses). */
+  async suggestions(companyId: string, customerId: string) {
+    return (await this.list(companyId, undefined, false, customerId)).filter((p) => p.history).slice(0, 12);
   }
 
   async get(companyId: string, id: string) {
@@ -116,8 +172,11 @@ export class ProductsService {
 @Controller('products')
 export class ProductsController {
   constructor(private readonly svc: ProductsService) {}
-  @Get() list(@Company() c: CompanyContext, @Query('q') q?: string, @Query('all') all?: string) {
-    return this.svc.list(c.companyId, q, all === '1');
+  @Get() list(@Company() c: CompanyContext, @Query('q') q?: string, @Query('all') all?: string, @Query('customerId') customerId?: string) {
+    return this.svc.list(c.companyId, q, all === '1', isUuid(customerId) ? customerId : undefined);
+  }
+  @Get('suggestions') suggestions(@Company() c: CompanyContext, @Query('customerId') customerId?: string) {
+    return isUuid(customerId) ? this.svc.suggestions(c.companyId, customerId!) : [];
   }
   @Get(':id') get(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.get(c.companyId, id);

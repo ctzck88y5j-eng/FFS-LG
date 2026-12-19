@@ -6,6 +6,9 @@ import { App } from './App';
 import { ToastProvider } from './components/ui';
 import { AuthProvider } from './lib/auth';
 import './styles.css';
+import { applyTheme } from './lib/theme';
+
+applyTheme();
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: false } } });
 

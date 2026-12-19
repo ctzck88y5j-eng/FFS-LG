@@ -213,6 +213,25 @@ export function DocumentForm() {
     setLines((ls) => (ls[ls.length - 1].productId ? [...ls, emptyLine()] : ls));
   };
 
+  // Sugestões: os artigos que o cliente costuma comprar (toque para acrescentar com a última quantidade)
+  const suggestFor = customer && ['FT', 'FS', 'FR', 'NE', 'OR', 'GT', 'GR'].includes(type) ? customer.id : undefined;
+  const { data: suggestions = [] } = useQuery<ProductRef[]>({
+    queryKey: ['suggestions', suggestFor],
+    queryFn: () => get('/products/suggestions' + qs({ customerId: suggestFor })),
+    enabled: !!suggestFor,
+  });
+  const notInLines = suggestions.filter((p) => !lines.some((l) => l.productId === p.id));
+  const addSuggested = async (p: ProductRef) => {
+    let key = lines.find((l) => !l.productId)?.key;
+    if (key == null) {
+      const nl = emptyLine();
+      key = nl.key;
+      setLines((ls) => [...ls, nl]);
+    }
+    await pickProduct(key, p);
+    if (p.history?.lastQty) setLine(key, { quantity: String(Number(p.history.lastQty)) });
+  };
+
   const calc = lines
     .filter((l) => l.productId)
     .map((l) => {
@@ -454,7 +473,7 @@ export function DocumentForm() {
                   <tr key={l.key}>
                     <td>
                       {l.product || !l.productId ? (
-                        <ProductPicker value={l.product} onChange={(p) => pickProduct(l.key, p)} placeholder="Código ou descrição" />
+                        <ProductPicker value={l.product} onChange={(p) => pickProduct(l.key, p)} placeholder="Código ou descrição" customerId={suggestFor} />
                       ) : (
                         <span className="muted">{l.description}</span>
                       )}
@@ -497,6 +516,19 @@ export function DocumentForm() {
             </tbody>
           </table>
         </div>
+        {notInLines.length > 0 && (
+          <div className="suggest">
+            <span className="suggest-title">Costuma comprar:</span>
+            {notInLines.map((p) => (
+              <button key={p.id} type="button" className="suggest-chip" onClick={() => addSuggested(p)} title={`Comprou ${p.history?.count} vez(es) nos últimos 12 meses`}>
+                + {p.description}
+                <small>
+                  {qty(p.history?.lastQty)} × {eur(p.history?.lastPrice)}
+                </small>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="row mt" style={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
           <div className="grow" style={{ maxWidth: 520 }}>
             <button className="btn small" onClick={() => setLines((ls) => [...ls, emptyLine()])}>

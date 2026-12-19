@@ -170,12 +170,14 @@ function Combo<T extends { id: string }>({
   endpoint,
   label,
   extra,
-}: ComboProps<T> & { endpoint: string; label: (t: T) => string; extra?: (t: T) => ReactNode }) {
+  params,
+  group,
+}: ComboProps<T> & { endpoint: string; label: (t: T) => string; extra?: (t: T) => ReactNode; params?: Record<string, string | undefined>; group?: (t: T) => string }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [hl, setHl] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
-  const { data = [] } = useQuery<T[]>({ queryKey: [endpoint, q], queryFn: () => get(endpoint + qs({ q })), enabled: open });
+  const { data = [] } = useQuery<T[]>({ queryKey: [endpoint, q, params], queryFn: () => get(endpoint + qs({ q, ...params })), enabled: open, placeholderData: (prev) => prev });
   useEffect(() => {
     const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
     document.addEventListener('mousedown', close);
@@ -212,9 +214,12 @@ function Combo<T extends { id: string }>({
         <div className="combo-list">
           {list.length === 0 && <div className="combo-item muted">Sem resultados</div>}
           {list.map((t, i) => (
-            <div key={t.id} className={`combo-item${i === hl ? ' hl' : ''}`} onMouseDown={() => choose(t)} onMouseEnter={() => setHl(i)}>
-              <span>{label(t)}</span>
-              {extra && <span className="muted small">{extra(t)}</span>}
+            <div key={t.id}>
+              {group && (i === 0 || group(list[i - 1]) !== group(t)) && <div className="combo-group">{group(t)}</div>}
+              <div className={`combo-item${i === hl ? ' hl' : ''}`} onMouseDown={() => choose(t)} onMouseEnter={() => setHl(i)}>
+                <span>{label(t)}</span>
+                {extra && <span className="muted small">{extra(t)}</span>}
+              </div>
             </div>
           ))}
         </div>
@@ -259,14 +264,25 @@ export interface ProductRef {
   trackStock: boolean;
   stock: string;
   exemptionCode: string | null;
+  /** Histórico de compras do cliente escolhido (últimos 12 meses) */
+  history?: { count: number; lastDate?: string; lastQty?: string; lastPrice?: string } | null;
 }
-export function ProductPicker(p: ComboProps<ProductRef>) {
+const ddmm = (iso?: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
+/** Artigos: a pesquisa filtra a cada letra; com cliente, os que ele compra aparecem primeiro. */
+export function ProductPicker(p: ComboProps<ProductRef> & { customerId?: string }) {
+  const { customerId, ...rest } = p;
   return (
     <Combo<ProductRef>
-      {...p}
+      {...rest}
       endpoint="/products"
+      params={customerId ? { customerId } : undefined}
+      group={customerId ? (x) => (x.history ? 'Este cliente costuma comprar' : 'Outros artigos') : undefined}
       label={(x) => `${x.code} · ${x.description}`}
-      extra={(x) => `${eur(x.price)}${x.trackStock ? ` · stock ${qty(x.stock)}` : ''}`}
+      extra={(x) =>
+        x.history
+          ? `últ. ${ddmm(x.history.lastDate)}: ${qty(x.history.lastQty)} × ${eur(x.history.lastPrice)}${x.trackStock ? ` · stock ${qty(x.stock)}` : ''}`
+          : `${eur(x.price)}${x.trackStock ? ` · stock ${qty(x.stock)}` : ''}`
+      }
     />
   );
 }
