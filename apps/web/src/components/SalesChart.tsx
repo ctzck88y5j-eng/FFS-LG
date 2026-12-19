@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { Exportable } from './ui';
 import { compact, eur, monthName } from '../lib/format';
 
 /**
@@ -48,24 +49,26 @@ export function SalesChart({ data }: { data: Array<{ month: string; net: string;
         </button>
       </div>
       {asTable ? (
-        <table>
-          <thead>
-            <tr>
-              <th>Mês</th>
-              <th className="num">Vendas</th>
-              <th className="num">Ano anterior</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.map((d) => (
-              <tr key={d.month}>
-                <td>{d.month}</td>
-                <td className="num">{eur(d.net)}</td>
-                <td className="num">{eur(d.prev)}</td>
+        <Exportable>
+          <table>
+            <thead>
+              <tr>
+                <th>Mês</th>
+                <th className="num">Vendas</th>
+                <th className="num">Ano anterior</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {data.map((d) => (
+                <tr key={d.month}>
+                  <td>{d.month}</td>
+                  <td className="num">{eur(d.net)}</td>
+                  <td className="num">{eur(d.prev)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Exportable>
       ) : (
         <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Vendas líquidas por mês" onMouseLeave={() => setHover(null)}>
           {ticks.map((t) => (

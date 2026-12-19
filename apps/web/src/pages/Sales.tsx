@@ -19,6 +19,7 @@ import {
   SupplierPicker,
   type SupplierRef,
   useAction,
+  PrintPdf,
 } from '../components/ui';
 
 const TYPES = ['FT', 'FR', 'FS', 'NC', 'ND', 'OR', 'NE', 'GT', 'GR', 'GA', 'GD'];
@@ -711,9 +712,7 @@ export function DocumentView() {
           </span>
         }
       >
-        <button className="btn" onClick={() => pdf(1)}>
-          PDF original
-        </button>
+        <PrintPdf path={`/documents/${d.id}/pdf?copy=1`} fileName={`${d.fullNumber.replace(/[\\/ ]+/g, '_')}.pdf`} />
         <button className="btn" onClick={() => pdf(2)}>
           Duplicado
         </button>
@@ -1044,9 +1043,7 @@ export function Receipts() {
           onClose={() => setView(null)}
           footer={
             <>
-              <button className="btn" onClick={() => run(() => openFile(`/receipts/${view.id}/pdf`))}>
-                PDF
-              </button>
+              <PrintPdf path={`/receipts/${view.id}/pdf`} fileName={`${view.fullNumber.replace(/[\\/ ]+/g, '_')}.pdf`} />
               {view.status === 'N' && can('MANAGER') && (
                 <button
                   className="btn danger"

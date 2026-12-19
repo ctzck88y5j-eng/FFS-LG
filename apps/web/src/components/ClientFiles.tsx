@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { del, get, openFile, post, put, qs } from '../lib/api';
 import { dmy, eur, today } from '../lib/format';
-import { Badge, DataTable, Field, Modal, ProductPicker, type ProductRef, useAction } from './ui';
+import { Badge, DataTable, Field, Modal, PrintPdf, ProductPicker, type ProductRef, useAction } from './ui';
 
 /** Dono da pasta: um cliente ou um prospeto */
 export type Owner = { customerId?: string; leadId?: string };
@@ -205,16 +205,9 @@ export function Proposals({ owner }: { owner: Owner }) {
               h: '',
               w: 64,
               r: (p: any) => (
-                <button
-                  className="btn icon"
-                  title="PDF"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    run(() => openFile(`/proposals/${p.id}/pdf`));
-                  }}
-                >
-                  PDF
-                </button>
+                <span className="row" style={{ gap: 4, flexWrap: 'nowrap', justifyContent: 'flex-end' }}>
+                  <PrintPdf small path={`/proposals/${p.id}/pdf`} fileName={`proposta_${p.year}-${p.number}.pdf`} label="" />
+                </span>
               ),
             },
           ]}

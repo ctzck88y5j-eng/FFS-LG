@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { get, qs } from '../lib/api';
+import { get, openFile, printFile, qs } from '../lib/api';
 import { eur, qty } from '../lib/format';
 
 // ───────────── Avisos ─────────────
@@ -348,6 +348,8 @@ export function DataTable<T>({
   rowClass,
   empty,
   footer,
+  exportTitle,
+  noExport,
 }: {
   rows: T[] | undefined;
   columns: Array<{ h: string; r: (t: T) => ReactNode; num?: boolean; w?: number }>;
@@ -355,34 +357,117 @@ export function DataTable<T>({
   rowClass?: (t: T) => string;
   empty?: string;
   footer?: ReactNode;
+  /** título do ficheiro exportado (por omissão, o título da página) */
+  exportTitle?: string;
+  noExport?: boolean;
 }) {
   if (!rows) return <Loading />;
   if (!rows.length) return <Empty>{empty}</Empty>;
   return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            {columns.map((c) => (
-              <th key={c.h} className={c.num ? 'num' : ''} style={c.w ? { width: c.w } : undefined}>
-                {c.h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((t, i) => (
-            <tr key={(t as { id?: string }).id ?? i} className={`${onRow ? 'click' : ''} ${rowClass?.(t) ?? ''}`} onClick={onRow ? () => onRow(t) : undefined}>
+    <Exportable title={exportTitle} disabled={noExport}>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
               {columns.map((c) => (
-                <td key={c.h} className={c.num ? 'num' : ''}>
-                  {c.r(t)}
-                </td>
+                <th key={c.h} className={c.num ? 'num' : ''} style={c.w ? { width: c.w } : undefined}>
+                  {c.h}
+                </th>
               ))}
             </tr>
-          ))}
-          {footer}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((t, i) => (
+              <tr key={(t as { id?: string }).id ?? i} className={`${onRow ? 'click' : ''} ${rowClass?.(t) ?? ''}`} onClick={onRow ? () => onRow(t) : undefined}>
+                {columns.map((c) => (
+                  <td key={c.h} className={c.num ? 'num' : ''}>
+                    {c.r(t)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+            {footer}
+          </tbody>
+        </table>
+      </div>
+    </Exportable>
+  );
+}
+
+/** Botões "Excel" e "PDF" por cima de uma tabela: exportam o que está no ecrã (filtros e ordenação incluídos). */
+export function Exportable({ title, children, disabled }: { title?: string; children: ReactNode; disabled?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const toast = useToast();
+  const [busy, setBusy] = useState<'' | 'xlsx' | 'pdf'>('');
+  if (disabled) return <>{children}</>;
+  const go = async (kind: 'xlsx' | 'pdf') => {
+    if (!ref.current) return;
+    setBusy(kind);
+    try {
+      const { readTable, toExcel, toPdf } = await import('../lib/exportTable');
+      const d = readTable(ref.current, title);
+      if (!d || !d.rows.length) throw new Error('Não há linhas para exportar');
+      await (kind === 'xlsx' ? toExcel(d) : toPdf(d));
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy('');
+    }
+  };
+  return (
+    <div ref={ref} className="exportable">
+      <div className="export-bar no-print">
+        <button type="button" className="export-btn" disabled={!!busy} onClick={() => go('xlsx')} title="Exportar para Excel">
+          {busy === 'xlsx' ? '…' : '⤓'} Excel
+        </button>
+        <button type="button" className="export-btn" disabled={!!busy} onClick={() => go('pdf')} title="Exportar para PDF">
+          {busy === 'pdf' ? '…' : '⤓'} PDF
+        </button>
+      </div>
+      {children}
     </div>
+  );
+}
+
+/** Par de botões para documentos em PDF: imprimir (escolhe a impressora) ou guardar o PDF. */
+export function PrintPdf({ path, fileName, label = 'Imprimir', small }: { path: string; fileName: string; label?: string; small?: boolean }) {
+  const { run } = useAction();
+  const cls = `btn${small ? ' small' : ''}`;
+  return (
+    <>
+      <button type="button" className={cls} onClick={(e) => (e.stopPropagation(), run(() => printFile(path)))} title="Imprimir numa impressora">
+        🖨 {label}
+      </button>
+      <button type="button" className={cls} onClick={(e) => (e.stopPropagation(), run(() => openFile(path, fileName)))} title="Guardar em PDF">
+        ⤓ PDF
+      </button>
+    </>
+  );
+}
+
+/** Imprimir a página (impressoras) ou guardar as tabelas da página em PDF. */
+export function PrintPage({ title }: { title?: string }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const pdf = async () => {
+    setBusy(true);
+    try {
+      const { pagePdf } = await import('../lib/exportTable');
+      await pagePdf(document.querySelector('main') ?? document.body, title);
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" className="btn" onClick={() => window.print()}>
+        🖨 Imprimir
+      </button>
+      <button type="button" className="btn" disabled={busy} onClick={pdf}>
+        {busy ? '…' : '⤓'} PDF
+      </button>
+    </>
   );
 }

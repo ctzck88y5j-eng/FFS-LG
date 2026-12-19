@@ -89,3 +89,30 @@ export const qs = (o: Record<string, string | number | boolean | undefined | nul
   const p = Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '');
   return p.length ? '?' + p.map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
 };
+
+/** iPad/iPhone: o Safari não imprime PDF dentro de uma moldura; abre-se o PDF e imprime-se pelo botão Partilhar. */
+export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+/** Envia um PDF autenticado diretamente para a janela de impressão (escolha da impressora). */
+export async function printFile(path: string) {
+  if (isIOS()) return openFile(path);
+  const res = await fetch(BASE + path, { headers: headers(false) });
+  if (!res.ok) throw new ApiError(res.statusText, res.status);
+  const url = URL.createObjectURL(await res.blob());
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+  frame.src = url;
+  frame.onload = () => {
+    try {
+      frame.contentWindow?.focus();
+      frame.contentWindow?.print();
+    } catch {
+      window.open(url, '_blank');
+    }
+    setTimeout(() => {
+      frame.remove();
+      URL.revokeObjectURL(url);
+    }, 120_000);
+  };
+  document.body.appendChild(frame);
+}

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { get, openFile, post, qs } from '../lib/api';
 import { DELIVERY, DOC_NAMES, dmy, dmyhm, eur, MOVEMENT_TYPES, qty, STATUS } from '../lib/format';
-import { Badge, DataTable, Field, Loading, PageHead, useAction } from '../components/ui';
+import { Badge, DataTable, Field, Loading, PageHead, PrintPage, useAction } from '../components/ui';
 
 /** Lista de documentos de transporte */
 export function Guides() {
@@ -225,9 +225,7 @@ export function Picking() {
             {
               h: '',
               w: 36,
-              r: (o: any) => (
-                <input type="checkbox" disabled={!canPick(o)} checked={sel.has(o.id)} onChange={() => toggle(o.id)} onClick={(e) => e.stopPropagation()} />
-              ),
+              r: (o: any) => <input type="checkbox" disabled={!canPick(o)} checked={sel.has(o.id)} onChange={() => toggle(o.id)} onClick={(e) => e.stopPropagation()} />,
             },
             { h: 'Encomenda', r: (o: any) => <strong>{o.fullNumber}</strong> },
             { h: 'Data', r: (o: any) => dmy(o.date) },
@@ -303,7 +301,11 @@ export function PickingView() {
       const body =
         p.mode === 'TOTAL'
           ? { products: p.products.map((x: any) => ({ productId: x.productId, picked: val(x.productId, x.reserved, null) || '0' })) }
-          : { lines: p.orders.flatMap((o: any) => o.lines.filter((l: any) => l.reservationId).map((l: any) => ({ reservationId: l.reservationId, picked: val(l.reservationId, l.reserved, null) || '0' }))) };
+          : {
+              lines: p.orders.flatMap((o: any) =>
+                o.lines.filter((l: any) => l.reservationId).map((l: any) => ({ reservationId: l.reservationId, picked: val(l.reservationId, l.reserved, null) || '0' })),
+              ),
+            };
       await post(`/picking/${id}/complete`, body);
       qc.invalidateQueries();
     }, 'Picking concluído');
@@ -316,7 +318,16 @@ export function PickingView() {
     });
   const qtyInput = (key: string, reserved: string, done: string | null) =>
     open ? (
-      <input className="pick-qty" type="number" inputMode="decimal" min={0} max={Number(reserved)} step="any" value={val(key, reserved, done)} onChange={(e) => setPicked({ ...picked, [key]: e.target.value })} />
+      <input
+        className="pick-qty"
+        type="number"
+        inputMode="decimal"
+        min={0}
+        max={Number(reserved)}
+        step="any"
+        value={val(key, reserved, done)}
+        onChange={(e) => setPicked({ ...picked, [key]: e.target.value })}
+      />
     ) : (
       <strong>{qty(done)}</strong>
     );
@@ -348,9 +359,7 @@ export function PickingView() {
         <Link className="btn" to="/logistica/picking">
           Voltar
         </Link>
-        <button className="btn" onClick={() => window.print()}>
-          Imprimir
-        </button>
+        <PrintPage />
         {open && (
           <>
             <button className="btn" disabled={busy} onClick={cancel}>
@@ -463,8 +472,8 @@ export function PickingView() {
             </div>
           </div>
           <p className="muted small">
-            As faturas saem com as quantidades separadas no picking e o stock sai nesse momento. Se faltou alguma coisa, a encomenda fica «Em
-            espera» com o resto, que volta a ser reservado quando entrar stock.
+            As faturas saem com as quantidades separadas no picking e o stock sai nesse momento. Se faltou alguma coisa, a encomenda fica «Em espera» com o resto, que volta a ser
+            reservado quando entrar stock.
             {invoices.length > 0 && ' Depois de faturar, toque em «Imprimir faturas» para as abrir todas num só PDF.'}
           </p>
           {errors.map((e) => (

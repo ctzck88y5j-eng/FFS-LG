@@ -4,7 +4,7 @@ import { del, get, openFile, post, put, qs } from '../lib/api';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { dmy, eur, today } from '../lib/format';
-import { Badge, DataTable, Field, Loading, Modal, PageHead, Tabs, useAction, useForm } from '../components/ui';
+import { Badge, DataTable, Exportable, Field, Loading, Modal, PageHead, PrintPdf, Tabs, useAction, useForm } from '../components/ui';
 
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const RUN_STATUS: Record<string, string> = { DRAFT: 'Rascunho', CLOSED: 'Fechado', PAID: 'Pago' };
@@ -302,7 +302,17 @@ function Absences() {
               {
                 h: '',
                 r: (a: any) => (
-                  <button className="btn small danger" disabled={busy} onClick={() => confirm('Apagar esta ausência?') && run(async () => { await del(`/hr/absences/${a.id}`); qc.invalidateQueries(); }, 'Ausência apagada')}>
+                  <button
+                    className="btn small danger"
+                    disabled={busy}
+                    onClick={() =>
+                      confirm('Apagar esta ausência?') &&
+                      run(async () => {
+                        await del(`/hr/absences/${a.id}`);
+                        qc.invalidateQueries();
+                      }, 'Ausência apagada')
+                    }
+                  >
                     Apagar
                   </button>
                 ),
@@ -326,7 +336,17 @@ function AbsenceForm({ types, onClose }: { types: Record<string, string>; onClos
       title="Registar ausência"
       onClose={onClose}
       footer={
-        <button className="btn primary" disabled={busy || !f.values.employeeId} onClick={() => run(async () => { await post('/hr/absences', f.values); qc.invalidateQueries(); onClose(); }, 'Ausência registada')}>
+        <button
+          className="btn primary"
+          disabled={busy || !f.values.employeeId}
+          onClick={() =>
+            run(async () => {
+              await post('/hr/absences', f.values);
+              qc.invalidateQueries();
+              onClose();
+            }, 'Ausência registada')
+          }
+        >
           Guardar
         </button>
       }
@@ -361,7 +381,9 @@ function AbsenceForm({ types, onClose }: { types: Record<string, string>; onClos
           <input {...f.bind('notes')} />
         </Field>
       </div>
-      <p className="muted small">Faltas injustificadas descontam 1/30 do vencimento por dia útil; baixa e licença parental por dia de calendário. Nenhuma ausência dá direito a subsídio de refeição.</p>
+      <p className="muted small">
+        Faltas injustificadas descontam 1/30 do vencimento por dia útil; baixa e licença parental por dia de calendário. Nenhuma ausência dá direito a subsídio de refeição.
+      </p>
     </Modal>
   );
 }
@@ -388,7 +410,17 @@ function Payroll() {
           ))}
         </select>
         <input type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} style={{ width: 100 }} aria-label="Ano" />
-        <button className="btn primary" disabled={busy} onClick={() => run(async () => { const r = await post('/hr/payroll', { year, month }); qc.invalidateQueries(); setSel(r.id); }, 'Processamento criado')}>
+        <button
+          className="btn primary"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              const r = await post('/hr/payroll', { year, month });
+              qc.invalidateQueries();
+              setSel(r.id);
+            }, 'Processamento criado')
+          }
+        >
           Processar mês
         </button>
         <span className="grow" />
@@ -402,7 +434,11 @@ function Payroll() {
           </select>
         ) : null}
       </div>
-      {current ? <PayrollRun id={current} onDeleted={() => setSel(null)} /> : <div className="card empty">Ainda não há processamentos. Escolha o mês e clique em "Processar mês".</div>}
+      {current ? (
+        <PayrollRun id={current} onDeleted={() => setSel(null)} />
+      ) : (
+        <div className="card empty">Ainda não há processamentos. Escolha o mês e clique em "Processar mês".</div>
+      )}
     </>
   );
 }
@@ -457,7 +493,18 @@ function PayrollRun({ id, onDeleted }: { id: string; onDeleted: () => void }) {
             <button className="btn primary" disabled={busy} onClick={() => act('close', 'Processamento fechado')}>
               Fechar processamento
             </button>
-            <button className="btn danger" disabled={busy} onClick={() => confirm('Apagar este processamento?') && run(async () => { await del(`/hr/payroll/${id}`); qc.invalidateQueries(); onDeleted(); }, 'Apagado')}>
+            <button
+              className="btn danger"
+              disabled={busy}
+              onClick={() =>
+                confirm('Apagar este processamento?') &&
+                run(async () => {
+                  await del(`/hr/payroll/${id}`);
+                  qc.invalidateQueries();
+                  onDeleted();
+                }, 'Apagado')
+              }
+            >
               Apagar
             </button>
           </>
@@ -480,9 +527,7 @@ function PayrollRun({ id, onDeleted }: { id: string; onDeleted: () => void }) {
           </button>
         )}
         <span className="grow" />
-        <button className="btn" onClick={() => run(() => openFile(`/hr/payroll/${id}/pdf`))}>
-          Recibos (PDF)
-        </button>
+        <PrintPdf path={`/hr/payroll/${id}/pdf`} fileName={`recibos_${r.year}_${String(r.month).padStart(2, '0')}.pdf`} label="Imprimir recibos" />
         <button className="btn" onClick={() => run(() => openFile(`/hr/payroll/${id}/transfers`, `transferencias_${r.year}_${String(r.month).padStart(2, '0')}.csv`))}>
           Ficheiro de transferências
         </button>
@@ -514,9 +559,14 @@ function PayrollRun({ id, onDeleted }: { id: string; onDeleted: () => void }) {
             {
               h: '',
               r: (p: any) => (
-                <button className="btn small" onClick={(e) => { e.stopPropagation(); run(() => openFile(`/hr/payroll/${id}/pdf?payslip=${p.id}`)); }}>
-                  PDF
-                </button>
+                <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                  <PrintPdf
+                    small
+                    path={`/hr/payroll/${id}/pdf?payslip=${p.id}`}
+                    fileName={`recibo_${r.year}_${String(r.month).padStart(2, '0')}_${(p.name ?? 'funcionario').replace(/\s+/g, '_')}.pdf`}
+                    label=""
+                  />
+                </span>
               ),
             },
           ]}
@@ -546,7 +596,9 @@ function AdjustmentsForm({ runId, slip, onClose }: { runId: string; slip: any; o
           disabled={busy}
           onClick={() =>
             run(async () => {
-              await put(`/hr/payroll/${runId}/payslips/${slip.id}/adjustments`, { adjustments: rows.filter((r) => r.description && Number(r.amount)).map((r) => ({ ...r, amount: String(r.amount) })) });
+              await put(`/hr/payroll/${runId}/payslips/${slip.id}/adjustments`, {
+                adjustments: rows.filter((r) => r.description && Number(r.amount)).map((r) => ({ ...r, amount: String(r.amount) })),
+              });
               qc.invalidateQueries();
               onClose();
             }, 'Recibo recalculado')
@@ -569,7 +621,14 @@ function AdjustmentsForm({ runId, slip, onClose }: { runId: string; slip: any; o
       {rows.map((r, i) => (
         <div className="row" key={i} style={{ marginBottom: 6 }}>
           <input style={{ maxWidth: 260 }} placeholder="Descrição" value={r.description} onChange={(e) => set(i, { description: e.target.value })} />
-          <input style={{ width: 110 }} className="right" inputMode="decimal" placeholder="Valor (− desconto)" value={r.amount} onChange={(e) => set(i, { amount: e.target.value.replace(',', '.') })} />
+          <input
+            style={{ width: 110 }}
+            className="right"
+            inputMode="decimal"
+            placeholder="Valor (− desconto)"
+            value={r.amount}
+            onChange={(e) => set(i, { amount: e.target.value.replace(',', '.') })}
+          />
           <label className="field check">
             <input type="checkbox" checked={r.irs} onChange={(e) => set(i, { irs: e.target.checked })} /> IRS
           </label>
@@ -605,7 +664,17 @@ function PayForm({ runId, onClose }: { runId: string; onClose: () => void }) {
       title="Pagamento dos vencimentos"
       onClose={onClose}
       footer={
-        <button className="btn primary" disabled={busy} onClick={() => run(async () => { await post(`/hr/payroll/${runId}/pay`, { accountId: accountId || undefined, paymentDate: date }); qc.invalidateQueries(); onClose(); }, 'Pagamento registado na tesouraria')}>
+        <button
+          className="btn primary"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              await post(`/hr/payroll/${runId}/pay`, { accountId: accountId || undefined, paymentDate: date });
+              qc.invalidateQueries();
+              onClose();
+            }, 'Pagamento registado na tesouraria')
+          }
+        >
           Confirmar
         </button>
       }
@@ -708,7 +777,17 @@ function HrSettings() {
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <strong>Tabela {t.table}</strong>
               {can('ADMIN') && (
-                <button className="btn small danger" disabled={busy} onClick={() => confirm(`Apagar a tabela ${t.table}?`) && run(async () => { await del(`/hr/irs/${year}/${encodeURIComponent(t.table)}`); qc.invalidateQueries(); })}>
+                <button
+                  className="btn small danger"
+                  disabled={busy}
+                  onClick={() =>
+                    confirm(`Apagar a tabela ${t.table}?`) &&
+                    run(async () => {
+                      await del(`/hr/irs/${year}/${encodeURIComponent(t.table)}`);
+                      qc.invalidateQueries();
+                    })
+                  }
+                >
                   Apagar
                 </button>
               )}
@@ -727,12 +806,31 @@ function HrSettings() {
         {can('ADMIN') && (
           <>
             <Field label={`Importar tabelas ${year} (CSV: tabela;ate;taxa;parcela;dependente)`}>
-              <textarea value={csv} onChange={(e) => setCsv(e.target.value)} placeholder={'tabela;ate;taxa;parcela;dependente\nI;920;0;0;0\nI;1042;12,5;115;21,43\n…\nI;;48;…;21,43'} style={{ minHeight: 120, fontFamily: 'monospace' }} />
+              <textarea
+                value={csv}
+                onChange={(e) => setCsv(e.target.value)}
+                placeholder={'tabela;ate;taxa;parcela;dependente\nI;920;0;0;0\nI;1042;12,5;115;21,43\n…\nI;;48;…;21,43'}
+                style={{ minHeight: 120, fontFamily: 'monospace' }}
+              />
             </Field>
-            <button className="btn mt" disabled={busy || !csv.trim()} onClick={() => run(async () => { const r = await post(`/hr/irs/${year}`, { csv }); qc.invalidateQueries(); setCsv(''); return r; }, 'Tabelas importadas')}>
+            <button
+              className="btn mt"
+              disabled={busy || !csv.trim()}
+              onClick={() =>
+                run(async () => {
+                  const r = await post(`/hr/irs/${year}`, { csv });
+                  qc.invalidateQueries();
+                  setCsv('');
+                  return r;
+                }, 'Tabelas importadas')
+              }
+            >
               Importar
             </button>
-            <p className="muted small">Copie os escalões do despacho anual das tabelas de retenção na fonte (continente, Açores ou Madeira, conforme a empresa). Escalões com parcela a abater variável devem ser verificados.</p>
+            <p className="muted small">
+              Copie os escalões do despacho anual das tabelas de retenção na fonte (continente, Açores ou Madeira, conforme a empresa). Escalões com parcela a abater variável devem
+              ser verificados.
+            </p>
           </>
         )}
       </div>
@@ -743,7 +841,13 @@ function HrSettings() {
 function SettingsForm({ s, disabled }: { s: any; disabled: boolean }) {
   const qc = useQueryClient();
   const { run, busy } = useAction();
-  const f = useForm({ mealExemptCash: s.mealExemptCash, mealExemptCard: s.mealExemptCard, holidaySubsidyMonth: String(s.holidaySubsidyMonth), christmasSubsidyMonth: String(s.christmasSubsidyMonth), extraHolidays: (s.extraHolidays ?? []).join(', ') });
+  const f = useForm({
+    mealExemptCash: s.mealExemptCash,
+    mealExemptCard: s.mealExemptCard,
+    holidaySubsidyMonth: String(s.holidaySubsidyMonth),
+    christmasSubsidyMonth: String(s.christmasSubsidyMonth),
+    extraHolidays: (s.extraHolidays ?? []).join(', '),
+  });
   return (
     <div className="card">
       <h2>Parâmetros de processamento</h2>
@@ -788,7 +892,9 @@ function SettingsForm({ s, disabled }: { s: any; disabled: boolean }) {
                 mealExemptCard: String(v.mealExemptCard),
                 holidaySubsidyMonth: Number(v.holidaySubsidyMonth),
                 christmasSubsidyMonth: Number(v.christmasSubsidyMonth),
-                extraHolidays: String(v.extraHolidays).split(/[,\s]+/).filter(Boolean),
+                extraHolidays: String(v.extraHolidays)
+                  .split(/[,\s]+/)
+                  .filter(Boolean),
               });
               qc.invalidateQueries();
             }, 'Parâmetros guardados')
@@ -797,7 +903,10 @@ function SettingsForm({ s, disabled }: { s: any; disabled: boolean }) {
           Guardar
         </button>
       )}
-      <p className="muted small">Confirme anualmente os limites de isenção do subsídio de refeição. Os feriados nacionais (incluindo Sexta-feira Santa, Páscoa e Corpo de Deus) são calculados automaticamente.</p>
+      <p className="muted small">
+        Confirme anualmente os limites de isenção do subsídio de refeição. Os feriados nacionais (incluindo Sexta-feira Santa, Páscoa e Corpo de Deus) são calculados
+        automaticamente.
+      </p>
     </div>
   );
 }
@@ -819,7 +928,16 @@ function PayrollSimulator() {
   const [employeeId, setEmployeeId] = useState('');
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
-  const f = useForm({ baseSalary: '1000', mealAllowanceDaily: '6.00', mealAllowanceType: 'CARD', irsTable: 'I', irsDependents: '0', irsFixedRate: '', subsidyMode: 'FULL', hireDate: `${now.getFullYear() - 1}-01-01` });
+  const f = useForm({
+    baseSalary: '1000',
+    mealAllowanceDaily: '6.00',
+    mealAllowanceType: 'CARD',
+    irsTable: 'I',
+    irsDependents: '0',
+    irsFixedRate: '',
+    subsidyMode: 'FULL',
+    hireDate: `${now.getFullYear() - 1}-01-01`,
+  });
   const [useRecorded, setUseRecorded] = useState(true);
   const [absenceDays, setAbsenceDays] = useState<Record<string, string>>({});
   const [adjustments, setAdjustments] = useState<Array<{ description: string; amount: string; irs: boolean; ss: boolean }>>([]);
@@ -853,7 +971,11 @@ function PayrollSimulator() {
         employeeId: employeeId || undefined,
         useRecordedAbsences: !!employeeId && useRecorded,
         overrides: { ...v, irsDependents: Number(v.irsDependents) || 0, irsFixedRate: v.irsFixedRate || null },
-        absenceDays: Object.fromEntries(Object.entries(absenceDays).filter(([, n]) => Number(n) > 0).map(([k, n]) => [k, Number(n)])),
+        absenceDays: Object.fromEntries(
+          Object.entries(absenceDays)
+            .filter(([, n]) => Number(n) > 0)
+            .map(([k, n]) => [k, Number(n)]),
+        ),
         adjustments: adjustments.filter((a) => Number(a.amount)),
         targetNet: targetNet || undefined,
       });
@@ -945,7 +1067,12 @@ function PayrollSimulator() {
                 <input inputMode="decimal" value={a.amount} onChange={(e) => setAdjustments(adjustments.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} />
               </Field>
               <label className="field check">
-                <input type="checkbox" checked={a.irs && a.ss} onChange={(e) => setAdjustments(adjustments.map((x, j) => (j === i ? { ...x, irs: e.target.checked, ss: e.target.checked } : x)))} /> IRS/SS
+                <input
+                  type="checkbox"
+                  checked={a.irs && a.ss}
+                  onChange={(e) => setAdjustments(adjustments.map((x, j) => (j === i ? { ...x, irs: e.target.checked, ss: e.target.checked } : x)))}
+                />{' '}
+                IRS/SS
               </label>
               <button className="btn icon" aria-label="Remover" onClick={() => setAdjustments(adjustments.filter((_, j) => j !== i))}>
                 ✕
@@ -975,7 +1102,9 @@ function PayrollSimulator() {
               </div>
             )}
             {!result.hasIrsTable && !f.values.irsFixedRate && (
-              <div className="alert">Não há tabela de IRS {f.values.irsTable} para {year}: importe-a em Parâmetros e tabelas IRS (a retenção aparece a zero).</div>
+              <div className="alert">
+                Não há tabela de IRS {f.values.irsTable} para {year}: importe-a em Parâmetros e tabelas IRS (a retenção aparece a zero).
+              </div>
             )}
             {r.warnings.map((w: string) => (
               <div className="alert" key={w}>
@@ -1000,68 +1129,73 @@ function PayrollSimulator() {
               <h2 style={{ marginTop: 0 }}>
                 Recibo simulado · {MONTHS[month - 1]} {year}
               </h2>
-              <table className="compact">
-                <thead>
-                  <tr>
-                    <th>Descrição</th>
-                    <th className="num">Qtd.</th>
-                    <th className="num">Abonos</th>
-                    <th className="num">Descontos</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {r.items
-                    .filter((it: any) => it.kind !== 'INFO' || it.code === 'FERIAS' || it.code === 'SREF_TRIB')
-                    .map((it: any, i: number) => (
-                      <tr key={i} className={it.kind === 'INFO' ? 'muted' : ''}>
-                        <td>{it.description}</td>
-                        <td className="num">{it.quantity ?? ''}</td>
-                        <td className="num">{it.kind === 'EARNING' ? eur(it.amount) : it.code === 'SREF_TRIB' ? `(${eur(it.amount)})` : ''}</td>
-                        <td className="num">{it.kind === 'DEDUCTION' ? eur(it.amount) : ''}</td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
+              <Exportable>
+                <table className="compact">
+                  <thead>
+                    <tr>
+                      <th>Descrição</th>
+                      <th className="num">Qtd.</th>
+                      <th className="num">Abonos</th>
+                      <th className="num">Descontos</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {r.items
+                      .filter((it: any) => it.kind !== 'INFO' || it.code === 'FERIAS' || it.code === 'SREF_TRIB')
+                      .map((it: any, i: number) => (
+                        <tr key={i} className={it.kind === 'INFO' ? 'muted' : ''}>
+                          <td>{it.description}</td>
+                          <td className="num">{it.quantity ?? ''}</td>
+                          <td className="num">{it.kind === 'EARNING' ? eur(it.amount) : it.code === 'SREF_TRIB' ? `(${eur(it.amount)})` : ''}</td>
+                          <td className="num">{it.kind === 'DEDUCTION' ? eur(it.amount) : ''}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </Exportable>
               <p className="muted small">
                 Dias úteis trabalhados: {r.workedDays} · Base TSU {eur(r.ssBase)} · Rendimento sujeito a IRS {eur(r.irsBase)} · TSU da empresa {eur(r.employerSs)}
               </p>
             </div>
             <div className="card">
               <h2 style={{ marginTop: 0 }}>Projeção anual (sem ausências nem prémios)</h2>
-              <table className="compact">
-                <thead>
-                  <tr>
-                    <th>Mês</th>
-                    <th className="num">Ilíquido</th>
-                    <th className="num">IRS</th>
-                    <th className="num">Líquido</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.annual.months.map((m: any) => (
-                    <tr key={m.month}>
-                      <td>{MONTHS[m.month - 1]}</td>
-                      <td className="num">{eur(m.gross)}</td>
-                      <td className="num">{eur(m.irs)}</td>
-                      <td className="num">{eur(m.net)}</td>
+              <Exportable>
+                <table className="compact">
+                  <thead>
+                    <tr>
+                      <th>Mês</th>
+                      <th className="num">Ilíquido</th>
+                      <th className="num">IRS</th>
+                      <th className="num">Líquido</th>
                     </tr>
-                  ))}
-                  <tr>
-                    <td>
-                      <strong>Ano</strong>
-                    </td>
-                    <td className="num">
-                      <strong>{eur(result.annual.grossTotal)}</strong>
-                    </td>
-                    <td className="num">{eur(result.annual.irs)}</td>
-                    <td className="num">
-                      <strong>{eur(result.annual.net)}</strong>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {result.annual.months.map((m: any) => (
+                      <tr key={m.month}>
+                        <td>{MONTHS[m.month - 1]}</td>
+                        <td className="num">{eur(m.gross)}</td>
+                        <td className="num">{eur(m.irs)}</td>
+                        <td className="num">{eur(m.net)}</td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td>
+                        <strong>Ano</strong>
+                      </td>
+                      <td className="num">
+                        <strong>{eur(result.annual.grossTotal)}</strong>
+                      </td>
+                      <td className="num">{eur(result.annual.irs)}</td>
+                      <td className="num">
+                        <strong>{eur(result.annual.net)}</strong>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </Exportable>
               <p className="muted small">
-                Segurança Social do trabalhador {eur(result.annual.ss)} · TSU da empresa {eur(result.annual.employerSs)} · <strong>custo anual para a empresa {eur(result.annual.companyCost)}</strong>
+                Segurança Social do trabalhador {eur(result.annual.ss)} · TSU da empresa {eur(result.annual.employerSs)} ·{' '}
+                <strong>custo anual para a empresa {eur(result.annual.companyCost)}</strong>
               </p>
             </div>
           </>

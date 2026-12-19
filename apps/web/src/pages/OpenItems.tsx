@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Fragment, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CustomerPicker, type CustomerRef, Empty, Field, Loading, PageHead, SupplierPicker, type SupplierRef } from '../components/ui';
+import { CustomerPicker, type CustomerRef, Empty, Exportable, Field, Loading, PageHead, PrintPage, SupplierPicker, type SupplierRef } from '../components/ui';
 import { get, qs } from '../lib/api';
 import { DOC_NAMES, dmy, eur, WEEK_DAYS } from '../lib/format';
 
@@ -80,9 +80,7 @@ function OpenItems({ kind }: { kind: Kind }) {
         title={isC ? 'Documentos pendentes de clientes' : 'Documentos pendentes de fornecedores'}
         sub={isC ? 'Faturas e notas de débito por receber; notas de crédito por utilizar' : 'Faturas por pagar e notas de crédito por descontar'}
       >
-        <button className="btn" onClick={() => window.print()}>
-          Imprimir
-        </button>
+        <PrintPage />
       </PageHead>
 
       <div className="card no-print">
@@ -176,123 +174,127 @@ function OpenItems({ kind }: { kind: Kind }) {
         ) : !groups.length ? (
           <Empty>Sem documentos pendentes.</Empty>
         ) : view === 'entidade' ? (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th style={{ width: 28 }} />
-                  <th>{isC ? 'Cliente' : 'Fornecedor'}</th>
-                  {isC && <th>Vendedor</th>}
-                  {isC && <th>Visita</th>}
-                  <th className="num">Doc.</th>
-                  <th>Venc. mais antigo</th>
-                  <th className="num">Atraso</th>
-                  <th className="num">Vencido</th>
-                  <th className="num">Em dívida</th>
-                  <th className="no-print" />
-                </tr>
-              </thead>
-              <tbody>
-                {groups.map((g) => (
-                  <Fragment key={g.partnerId}>
-                    <tr className="click" onClick={() => setExpanded((x) => ({ ...x, [g.partnerId]: !x[g.partnerId] }))}>
-                      <td>{expanded[g.partnerId] ? '▾' : '▸'}</td>
+          <Exportable>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style={{ width: 28 }} />
+                    <th>{isC ? 'Cliente' : 'Fornecedor'}</th>
+                    {isC && <th>Vendedor</th>}
+                    {isC && <th>Visita</th>}
+                    <th className="num">Doc.</th>
+                    <th>Venc. mais antigo</th>
+                    <th className="num">Atraso</th>
+                    <th className="num">Vencido</th>
+                    <th className="num">Em dívida</th>
+                    <th className="no-print" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {groups.map((g) => (
+                    <Fragment key={g.partnerId}>
+                      <tr className="click" onClick={() => setExpanded((x) => ({ ...x, [g.partnerId]: !x[g.partnerId] }))}>
+                        <td>{expanded[g.partnerId] ? '▾' : '▸'}</td>
+                        <td>
+                          <Link to={partnerLink(g.partnerId)} onClick={(e) => e.stopPropagation()}>
+                            <strong>{g.name}</strong>
+                          </Link>
+                          <div className="muted small">{[g.city, g.phone].filter(Boolean).join(' · ')}</div>
+                        </td>
+                        {isC && <td>{g.salesperson ?? <span className="muted">—</span>}</td>}
+                        {isC && <td>{g.visitDay ? `${g.visitDay}${g.visitOrder ? ` · ${g.visitOrder}.º` : ''}` : <span className="muted">—</span>}</td>}
+                        <td className="num">{g.count}</td>
+                        <td>{dmy(g.oldestDue)}</td>
+                        <td className="num">{late(g.maxDays)}</td>
+                        <td className="num" style={{ color: Number(g.overdue) > 0 ? 'var(--red)' : undefined }}>
+                          {Number(g.overdue) ? eur(g.overdue) : ''}
+                        </td>
+                        <td className="num">
+                          <strong>{eur(g.total)}</strong>
+                        </td>
+                        <td className="no-print" style={{ textAlign: 'right' }}>
+                          {isC && Number(g.total) > 0 && (
+                            <Link className="btn" to={`/vendas/recibos?customer=${g.partnerId}`} onClick={(e) => e.stopPropagation()}>
+                              Receber
+                            </Link>
+                          )}
+                          {!isC && Number(g.total) > 0 && (
+                            <Link className="btn" to={`/compras/pagamentos?supplier=${g.partnerId}`} onClick={(e) => e.stopPropagation()}>
+                              Pagar
+                            </Link>
+                          )}
+                        </td>
+                      </tr>
+                      {expanded[g.partnerId] &&
+                        g.items.map((i: any) => (
+                          <tr key={i.id} className="sub-row">
+                            <td />
+                            <td colSpan={isC ? 3 : 1}>
+                              <Link to={docLink(i)}>{i.fullNumber}</Link>{' '}
+                              <span className="muted small">
+                                · {docName(i.documentType)}
+                                {i.supplierReference ? ` · ref. ${i.supplierReference}` : ''} · {dmy(i.date)}
+                              </span>
+                            </td>
+                            <td className="num muted small">{eur(i.grossTotal)}</td>
+                            <td>{dmy(i.dueDate)}</td>
+                            <td className="num">{late(i.daysOverdue)}</td>
+                            <td />
+                            <td className="num">{eur(i.openAmount)}</td>
+                            <td className="no-print" />
+                          </tr>
+                        ))}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Exportable>
+        ) : (
+          <Exportable>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Documento</th>
+                    <th>{isC ? 'Cliente' : 'Fornecedor'}</th>
+                    <th>Data</th>
+                    <th>Vencimento</th>
+                    <th className="num">Atraso</th>
+                    <th className="num">Total</th>
+                    <th className="num">Pendente</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {docs.map((i: any) => (
+                    <tr key={i.id}>
                       <td>
-                        <Link to={partnerLink(g.partnerId)} onClick={(e) => e.stopPropagation()}>
-                          <strong>{g.name}</strong>
+                        <Link to={docLink(i)}>
+                          <strong>{i.fullNumber}</strong>
                         </Link>
-                        <div className="muted small">{[g.city, g.phone].filter(Boolean).join(' · ')}</div>
+                        <div className="muted small">
+                          {docName(i.documentType)}
+                          {i.supplierReference ? ` · ref. ${i.supplierReference}` : ''}
+                        </div>
                       </td>
-                      {isC && <td>{g.salesperson ?? <span className="muted">—</span>}</td>}
-                      {isC && <td>{g.visitDay ? `${g.visitDay}${g.visitOrder ? ` · ${g.visitOrder}.º` : ''}` : <span className="muted">—</span>}</td>}
-                      <td className="num">{g.count}</td>
-                      <td>{dmy(g.oldestDue)}</td>
-                      <td className="num">{late(g.maxDays)}</td>
-                      <td className="num" style={{ color: Number(g.overdue) > 0 ? 'var(--red)' : undefined }}>
-                        {Number(g.overdue) ? eur(g.overdue) : ''}
+                      <td>
+                        <Link to={partnerLink(i.partnerId)}>{i.partnerName}</Link>
+                        {isC && <div className="muted small">{[i.salesperson, i.visitDay].filter(Boolean).join(' · ')}</div>}
                       </td>
+                      <td>{dmy(i.date)}</td>
+                      <td>{dmy(i.dueDate)}</td>
+                      <td className="num">{late(i.daysOverdue)}</td>
+                      <td className="num">{eur(i.grossTotal)}</td>
                       <td className="num">
-                        <strong>{eur(g.total)}</strong>
-                      </td>
-                      <td className="no-print" style={{ textAlign: 'right' }}>
-                        {isC && Number(g.total) > 0 && (
-                          <Link className="btn" to={`/vendas/recibos?customer=${g.partnerId}`} onClick={(e) => e.stopPropagation()}>
-                            Receber
-                          </Link>
-                        )}
-                        {!isC && Number(g.total) > 0 && (
-                          <Link className="btn" to={`/compras/pagamentos?supplier=${g.partnerId}`} onClick={(e) => e.stopPropagation()}>
-                            Pagar
-                          </Link>
-                        )}
+                        <strong>{eur(i.openAmount)}</strong>
                       </td>
                     </tr>
-                    {expanded[g.partnerId] &&
-                      g.items.map((i: any) => (
-                        <tr key={i.id} className="sub-row">
-                          <td />
-                          <td colSpan={isC ? 3 : 1}>
-                            <Link to={docLink(i)}>{i.fullNumber}</Link>{' '}
-                            <span className="muted small">
-                              · {docName(i.documentType)}
-                              {i.supplierReference ? ` · ref. ${i.supplierReference}` : ''} · {dmy(i.date)}
-                            </span>
-                          </td>
-                          <td className="num muted small">{eur(i.grossTotal)}</td>
-                          <td>{dmy(i.dueDate)}</td>
-                          <td className="num">{late(i.daysOverdue)}</td>
-                          <td />
-                          <td className="num">{eur(i.openAmount)}</td>
-                          <td className="no-print" />
-                        </tr>
-                      ))}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Documento</th>
-                  <th>{isC ? 'Cliente' : 'Fornecedor'}</th>
-                  <th>Data</th>
-                  <th>Vencimento</th>
-                  <th className="num">Atraso</th>
-                  <th className="num">Total</th>
-                  <th className="num">Pendente</th>
-                </tr>
-              </thead>
-              <tbody>
-                {docs.map((i: any) => (
-                  <tr key={i.id}>
-                    <td>
-                      <Link to={docLink(i)}>
-                        <strong>{i.fullNumber}</strong>
-                      </Link>
-                      <div className="muted small">
-                        {docName(i.documentType)}
-                        {i.supplierReference ? ` · ref. ${i.supplierReference}` : ''}
-                      </div>
-                    </td>
-                    <td>
-                      <Link to={partnerLink(i.partnerId)}>{i.partnerName}</Link>
-                      {isC && <div className="muted small">{[i.salesperson, i.visitDay].filter(Boolean).join(' · ')}</div>}
-                    </td>
-                    <td>{dmy(i.date)}</td>
-                    <td>{dmy(i.dueDate)}</td>
-                    <td className="num">{late(i.daysOverdue)}</td>
-                    <td className="num">{eur(i.grossTotal)}</td>
-                    <td className="num">
-                      <strong>{eur(i.openAmount)}</strong>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Exportable>
         )}
       </div>
     </>
