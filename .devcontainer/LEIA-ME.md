@@ -7,5 +7,9 @@ Este ambiente é privado (só a sua conta GitHub o vê) e serve para experimenta
 3. Entre com **demo@ffs.pt** / **demo1234**.
 4. Menu **Ferramentas**: Verificação e correções, Simulador salarial, Empresa de testes.
 
+**Safari / iPhone / iPad:** a porta 5173 é tornada pública automaticamente, porque o Safari bloqueia os cookies
+das portas privadas. O endereço é difícil de adivinhar e o programa pede login, mas não o partilhe e mude a
+palavra-passe de demonstração (ou volte a pôr a porta em *Private* no separador PORTS se usar Chrome/Edge).
+
 Os dados ficam guardados enquanto o ambiente existir. Para recomeçar do zero, apague o codespace e crie outro.
 Se o programa não responder: num terminal, `bash .devcontainer/start.sh` (registos em `/tmp/api.log` e `/tmp/web.log`).
