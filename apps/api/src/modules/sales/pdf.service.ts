@@ -177,7 +177,7 @@ export class PdfService {
           l.description,
           `${num(l.quantity, 3)} ${l.unit}`,
           price(l.unitPrice),
-          new Decimal(l.discountPct).isZero() ? '' : `${num(l.discountPct)}%`,
+          [l.discountPct, (l as { discount2Pct?: string }).discount2Pct ?? '0'].filter((x) => !new Decimal(x).isZero()).map((x) => `${num(x)}%`).join(' + '),
           l.exemptionCode ? l.exemptionCode : `${num(l.taxPercentage)}%`,
           eur(l.netAmount),
         ];

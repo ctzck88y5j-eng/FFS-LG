@@ -1,11 +1,23 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { get, qs } from '../lib/api';
-import { eur, qty } from '../lib/format';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import { useQuery } from "@tanstack/react-query";
+import { get, qs } from "../lib/api";
+import { eur, qty } from "../lib/format";
 
 // ───────────── Avisos ─────────────
 type Toast = { id: number; text: string; error?: boolean };
-const ToastCtx = createContext<(text: string, error?: boolean) => void>(() => {});
+const ToastCtx = createContext<(text: string, error?: boolean) => void>(
+  () => {},
+);
 export const useToast = () => useContext(ToastCtx);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -13,14 +25,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((text: string, error = false) => {
     const id = Date.now() + Math.random();
     setItems((x) => [...x, { id, text, error }]);
-    setTimeout(() => setItems((x) => x.filter((t) => t.id !== id)), error ? 7000 : 3500);
+    setTimeout(
+      () => setItems((x) => x.filter((t) => t.id !== id)),
+      error ? 7000 : 3500,
+    );
   }, []);
   return (
     <ToastCtx.Provider value={push}>
       {children}
       <div className="toast-wrap" role="status">
         {items.map((t) => (
-          <div key={t.id} className={`toast${t.error ? ' error' : ''}`}>
+          <div key={t.id} className={`toast${t.error ? " error" : ""}`}>
             {t.text}
           </div>
         ))}
@@ -53,7 +68,15 @@ export function useAction() {
 }
 
 // ───────────── Estrutura ─────────────
-export function PageHead({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
+export function PageHead({
+  title,
+  sub,
+  children,
+}: {
+  title: string;
+  sub?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
     <div className="page-head">
       <div>
@@ -65,11 +88,25 @@ export function PageHead({ title, sub, children }: { title: string; sub?: ReactN
   );
 }
 
-export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: Array<[T, string]>; value: T; onChange: (v: T) => void }) {
+export function Tabs<T extends string>({
+  tabs,
+  value,
+  onChange,
+}: {
+  tabs: Array<[T, string]>;
+  value: T;
+  onChange: (v: T) => void;
+}) {
   return (
     <div className="tabs" role="tablist">
       {tabs.map(([k, label]) => (
-        <button key={k} role="tab" aria-selected={value === k} className={value === k ? 'active' : ''} onClick={() => onChange(k)}>
+        <button
+          key={k}
+          role="tab"
+          aria-selected={value === k}
+          className={value === k ? "active" : ""}
+          onClick={() => onChange(k)}
+        >
           {label}
         </button>
       ))}
@@ -77,15 +114,34 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: Array<
   );
 }
 
-export function Modal({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+export function Modal({
+  title,
+  onClose,
+  children,
+  footer,
+  wide,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  wide?: boolean;
+}) {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-label={title}>
+    <div
+      className="overlay"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        className={`modal${wide ? " wide" : ""}`}
+        role="dialog"
+        aria-label={title}
+      >
         <div className="modal-head">
           <h2 style={{ margin: 0 }}>{title}</h2>
           <button className="btn icon" onClick={onClose} aria-label="Fechar">
@@ -99,16 +155,28 @@ export function Modal({ title, onClose, children, footer, wide }: { title: strin
   );
 }
 
-export function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+export function Field({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <label className={`field ${className ?? ''}`}>
+    <label className={`field ${className ?? ""}`}>
       {label}
       {children}
     </label>
   );
 }
 
-export function Empty({ children = 'Sem registos.' }: { children?: ReactNode }) {
+export function Empty({
+  children = "Sem registos.",
+}: {
+  children?: ReactNode;
+}) {
   return <div className="empty">{children}</div>;
 }
 
@@ -117,41 +185,67 @@ export function Loading() {
 }
 
 const STATUS_COLORS: Record<string, string> = {
-  N: 'green',
-  A: 'red',
-  F: 'blue',
-  PENDING: 'orange',
-  IN_TRANSIT: 'blue',
-  DELIVERED: 'green',
-  FAILED: 'red',
-  DRAFT: 'orange',
-  CLOSED: 'blue',
-  PAID: 'green',
-  Rutura: 'red',
-  'Falta próxima': 'orange',
-  'Abaixo do mínimo': 'orange',
-  Excesso: 'purple',
-  Parado: '',
-  OK: 'green',
-  Novo: 'blue',
-  Contactado: 'teal',
-  'Em negociação': 'orange',
-  Convertido: 'green',
-  Perdido: 'red',
+  N: "green",
+  A: "red",
+  F: "blue",
+  PENDING: "orange",
+  IN_TRANSIT: "blue",
+  DELIVERED: "green",
+  FAILED: "red",
+  DRAFT: "orange",
+  CLOSED: "blue",
+  PAID: "green",
+  Rutura: "red",
+  "Falta próxima": "orange",
+  "Abaixo do mínimo": "orange",
+  Excesso: "purple",
+  Parado: "",
+  OK: "green",
+  Novo: "blue",
+  Contactado: "teal",
+  "Em negociação": "orange",
+  Convertido: "green",
+  Perdido: "red",
 };
-export function Badge({ value, label, color }: { value?: string; label?: string; color?: string }) {
-  return <span className={`badge ${color ?? STATUS_COLORS[value ?? ''] ?? ''}`}>{label ?? value}</span>;
+export function Badge({
+  value,
+  label,
+  color,
+}: {
+  value?: string;
+  label?: string;
+  color?: string;
+}) {
+  return (
+    <span className={`badge ${color ?? STATUS_COLORS[value ?? ""] ?? ""}`}>
+      {label ?? value}
+    </span>
+  );
 }
 
 /** Formulário controlado simples */
 export function useForm<T extends Record<string, any>>(initial: T) {
   const [values, setValues] = useState<T>(initial);
   const bind = (k: keyof T) => ({
-    value: (values[k] ?? '') as string,
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setValues((v) => ({ ...v, [k]: e.target.value })),
+    value: (values[k] ?? "") as string,
+    onChange: (
+      e: React.ChangeEvent<
+        HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+      >,
+    ) => setValues((v) => ({ ...v, [k]: e.target.value })),
   });
-  const check = (k: keyof T) => ({ checked: !!values[k], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValues((v) => ({ ...v, [k]: e.target.checked })) });
-  return { values, setValues, bind, check, set: (k: keyof T, v: unknown) => setValues((x) => ({ ...x, [k]: v })) };
+  const check = (k: keyof T) => ({
+    checked: !!values[k],
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+      setValues((v) => ({ ...v, [k]: e.target.checked })),
+  });
+  return {
+    values,
+    setValues,
+    bind,
+    check,
+    set: (k: keyof T, v: unknown) => setValues((x) => ({ ...x, [k]: v })),
+  };
 }
 
 // ───────────── Pesquisa de clientes e artigos ─────────────
@@ -172,21 +266,75 @@ function Combo<T extends { id: string }>({
   extra,
   params,
   group,
-}: ComboProps<T> & { endpoint: string; label: (t: T) => string; extra?: (t: T) => ReactNode; params?: Record<string, string | undefined>; group?: (t: T) => string }) {
-  const [q, setQ] = useState('');
+  display,
+}: ComboProps<T> & {
+  endpoint: string;
+  label: (t: T) => string;
+  extra?: (t: T) => ReactNode;
+  params?: Record<string, string | undefined>;
+  group?: (t: T) => string;
+  /** texto da caixa fechada (por omissão, o mesmo da lista) */
+  display?: (t: T) => string;
+}) {
+  const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [hl, setHl] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
-  const { data = [] } = useQuery<T[]>({ queryKey: [endpoint, q, params], queryFn: () => get(endpoint + qs({ q, ...params })), enabled: open, placeholderData: (prev) => prev });
+  const listRef = useRef<HTMLDivElement>(null);
+  // A lista abre por cima de tudo (fora da tabela), para não ficar cortada nem escondida
+  const [pos, setPos] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    maxHeight: number;
+    up: boolean;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const r = ref.current?.getBoundingClientRect();
+      if (!r) return;
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      const below = vh - r.bottom - 8;
+      const up = below < 200 && r.top > below;
+      const width = Math.min(Math.max(r.width, 420), window.innerWidth - 16);
+      setPos({
+        left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
+        top: up ? r.top - 2 : r.bottom + 2,
+        width,
+        maxHeight: Math.min(320, (up ? r.top : below) - 8),
+        up,
+      });
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+      window.visualViewport?.removeEventListener("resize", place);
+    };
+  }, [open]);
+  const { data = [] } = useQuery<T[]>({
+    queryKey: [endpoint, q, params],
+    queryFn: () => get(endpoint + qs({ q, ...params })),
+    enabled: open,
+    placeholderData: (prev) => prev,
+  });
   useEffect(() => {
-    const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    const close = (e: MouseEvent) =>
+      ref.current &&
+      !ref.current.contains(e.target as Node) &&
+      !listRef.current?.contains(e.target as Node) &&
+      setOpen(false);
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
   }, []);
   const choose = (t: T) => {
     onChange(t);
     setOpen(false);
-    setQ('');
+    setQ("");
   };
   const list = data.slice(0, 50);
   return (
@@ -194,7 +342,7 @@ function Combo<T extends { id: string }>({
       <input
         autoFocus={autoFocus}
         placeholder={placeholder}
-        value={open ? q : value ? label(value) : ''}
+        value={open ? q : value ? (display ?? label)(value) : ""}
         onFocus={() => setOpen(true)}
         onChange={(e) => {
           setQ(e.target.value);
@@ -202,28 +350,51 @@ function Combo<T extends { id: string }>({
           setHl(0);
         }}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') setHl((h) => Math.min(h + 1, list.length - 1));
-          else if (e.key === 'ArrowUp') setHl((h) => Math.max(h - 1, 0));
-          else if (e.key === 'Enter' && list[hl]) {
+          if (e.key === "ArrowDown")
+            setHl((h) => Math.min(h + 1, list.length - 1));
+          else if (e.key === "ArrowUp") setHl((h) => Math.max(h - 1, 0));
+          else if (e.key === "Enter" && list[hl]) {
             e.preventDefault();
             choose(list[hl]);
-          } else if (e.key === 'Escape') setOpen(false);
+          } else if (e.key === "Escape") setOpen(false);
         }}
       />
-      {open && (
-        <div className="combo-list">
-          {list.length === 0 && <div className="combo-item muted">Sem resultados</div>}
-          {list.map((t, i) => (
-            <div key={t.id}>
-              {group && (i === 0 || group(list[i - 1]) !== group(t)) && <div className="combo-group">{group(t)}</div>}
-              <div className={`combo-item${i === hl ? ' hl' : ''}`} onMouseDown={() => choose(t)} onMouseEnter={() => setHl(i)}>
-                <span>{label(t)}</span>
-                {extra && <span className="muted small">{extra(t)}</span>}
+      {open &&
+        pos &&
+        createPortal(
+          <div
+            ref={listRef}
+            className="combo-list floating"
+            style={{
+              left: pos.left,
+              width: pos.width,
+              maxHeight: pos.maxHeight,
+              ...(pos.up
+                ? { top: 'auto', bottom: window.innerHeight - pos.top }
+                : { top: pos.top, bottom: 'auto' }),
+            }}
+          >
+            {list.length === 0 && (
+              <div className="combo-item muted">Sem resultados</div>
+            )}
+            {list.map((t, i) => (
+              <div key={t.id}>
+                {group && (i === 0 || group(list[i - 1]) !== group(t)) && (
+                  <div className="combo-group">{group(t)}</div>
+                )}
+                <div
+                  className={`combo-item${i === hl ? " hl" : ""}`}
+                  onMouseDown={() => choose(t)}
+                  onMouseEnter={() => setHl(i)}
+                >
+                  <span>{label(t)}</span>
+                  {extra && <span className="muted small">{extra(t)}</span>}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -238,7 +409,16 @@ export interface CustomerRef {
   defaultDiscountPct: string;
 }
 export function CustomerPicker(p: ComboProps<CustomerRef>) {
-  return <Combo<CustomerRef> {...p} endpoint="/customers" label={(c) => `${c.name}`} extra={(c) => `${c.taxId === '999999990' ? 'Consumidor final' : c.taxId} · ${c.city}`} />;
+  return (
+    <Combo<CustomerRef>
+      {...p}
+      endpoint="/customers"
+      label={(c) => `${c.name}`}
+      extra={(c) =>
+        `${c.taxId === "999999990" ? "Consumidor final" : c.taxId} · ${c.city}`
+      }
+    />
+  );
 }
 
 export interface SupplierRef {
@@ -250,7 +430,14 @@ export interface SupplierRef {
   paymentTermsDays: number;
 }
 export function SupplierPicker(p: ComboProps<SupplierRef>) {
-  return <Combo<SupplierRef> {...p} endpoint="/suppliers" label={(c) => c.name} extra={(c) => `${c.taxId || 'sem NIF'} · ${c.city}`} />;
+  return (
+    <Combo<SupplierRef>
+      {...p}
+      endpoint="/suppliers"
+      label={(c) => c.name}
+      extra={(c) => `${c.taxId || "sem NIF"} · ${c.city}`}
+    />
+  );
 }
 
 export interface ProductRef {
@@ -265,23 +452,37 @@ export interface ProductRef {
   stock: string;
   exemptionCode: string | null;
   /** Histórico de compras do cliente escolhido (últimos 12 meses) */
-  history?: { count: number; lastDate?: string; lastQty?: string; lastPrice?: string } | null;
+  history?: {
+    count: number;
+    lastDate?: string;
+    lastQty?: string;
+    lastPrice?: string;
+  } | null;
 }
-const ddmm = (iso?: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
+const ddmm = (iso?: string) =>
+  iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "";
 /** Artigos: a pesquisa filtra a cada letra; com cliente, os que ele compra aparecem primeiro. */
-export function ProductPicker(p: ComboProps<ProductRef> & { customerId?: string }) {
-  const { customerId, ...rest } = p;
+export function ProductPicker(
+  p: ComboProps<ProductRef> & { customerId?: string; codeOnly?: boolean },
+) {
+  const { customerId, codeOnly, ...rest } = p;
   return (
     <Combo<ProductRef>
       {...rest}
       endpoint="/products"
       params={customerId ? { customerId } : undefined}
-      group={customerId ? (x) => (x.history ? 'Este cliente costuma comprar' : 'Outros artigos') : undefined}
+      group={
+        customerId
+          ? (x) =>
+              x.history ? "Este cliente costuma comprar" : "Outros artigos"
+          : undefined
+      }
       label={(x) => `${x.code} · ${x.description}`}
+      display={codeOnly ? (x) => x.code : undefined}
       extra={(x) =>
         x.history
-          ? `últ. ${ddmm(x.history.lastDate)}: ${qty(x.history.lastQty)} × ${eur(x.history.lastPrice)}${x.trackStock ? ` · stock ${qty(x.stock)}` : ''}`
-          : `${eur(x.price)}${x.trackStock ? ` · stock ${qty(x.stock)}` : ''}`
+          ? `últ. ${ddmm(x.history.lastDate)}: ${qty(x.history.lastQty)} × ${eur(x.history.lastPrice)}${x.trackStock ? ` · stock ${qty(x.stock)}` : ""}`
+          : `${eur(x.price)}${x.trackStock ? ` · stock ${qty(x.stock)}` : ""}`
       }
     />
   );
@@ -297,7 +498,12 @@ export function DataTable<T>({
   footer,
 }: {
   rows: T[] | undefined;
-  columns: Array<{ h: string; r: (t: T) => ReactNode; num?: boolean; w?: number }>;
+  columns: Array<{
+    h: string;
+    r: (t: T) => ReactNode;
+    num?: boolean;
+    w?: number;
+  }>;
   onRow?: (t: T) => void;
   rowClass?: (t: T) => string;
   empty?: string;
@@ -311,7 +517,11 @@ export function DataTable<T>({
         <thead>
           <tr>
             {columns.map((c) => (
-              <th key={c.h} className={c.num ? 'num' : ''} style={c.w ? { width: c.w } : undefined}>
+              <th
+                key={c.h}
+                className={c.num ? "num" : ""}
+                style={c.w ? { width: c.w } : undefined}
+              >
                 {c.h}
               </th>
             ))}
@@ -319,9 +529,13 @@ export function DataTable<T>({
         </thead>
         <tbody>
           {rows.map((t, i) => (
-            <tr key={(t as { id?: string }).id ?? i} className={`${onRow ? 'click' : ''} ${rowClass?.(t) ?? ''}`} onClick={onRow ? () => onRow(t) : undefined}>
+            <tr
+              key={(t as { id?: string }).id ?? i}
+              className={`${onRow ? "click" : ""} ${rowClass?.(t) ?? ""}`}
+              onClick={onRow ? () => onRow(t) : undefined}
+            >
               {columns.map((c) => (
-                <td key={c.h} className={c.num ? 'num' : ''}>
+                <td key={c.h} className={c.num ? "num" : ""}>
                   {c.r(t)}
                 </td>
               ))}

@@ -13,6 +13,7 @@ class LineDto {
   @IsNumberString() quantity: string;
   @IsOptional() @IsNumberString() unitPrice?: string;
   @IsOptional() @IsNumberString() discountPct?: string;
+  @IsOptional() @IsNumberString() discount2Pct?: string;
 }
 class ShipDto {
   @IsOptional() @IsString() address?: string;

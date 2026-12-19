@@ -460,6 +460,8 @@ export const documentLines = pgTable(
     unit: varchar('unit', { length: 10 }).notNull().default('UN'),
     unitPrice: price('unit_price'),
     discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+    /** 2.º desconto, aplicado em cascata sobre o valor já com o 1.º desconto */
+    discount2Pct: numeric('discount2_pct', { precision: 5, scale: 2 }).notNull().default('0'),
     grossAmount: money('gross_amount'),
     discountAmount: money('discount_amount'),
     netAmount: money('net_amount'),

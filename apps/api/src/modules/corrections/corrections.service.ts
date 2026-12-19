@@ -25,6 +25,7 @@ export interface LineInput {
   quantity: string;
   unitPrice?: string;
   discountPct?: string;
+  discount2Pct?: string;
 }
 
 export interface InvoiceFix {
@@ -525,7 +526,7 @@ export class CorrectionsService {
   }
 }
 
-const line = (l: { productId: string | null; description?: string; quantity: string; unitPrice?: string | null; discountPct?: string | null; exemptionCode?: string | null; originLineId?: string | null }) => {
+const line = (l: { productId: string | null; description?: string; quantity: string; unitPrice?: string | null; discountPct?: string | null; discount2Pct?: string | null; exemptionCode?: string | null; originLineId?: string | null }) => {
   if (!l.productId) throw bad('Linha sem artigo');
   return {
     productId: l.productId,
@@ -533,6 +534,7 @@ const line = (l: { productId: string | null; description?: string; quantity: str
     quantity: l.quantity,
     unitPrice: l.unitPrice ?? undefined,
     discountPct: l.discountPct ?? undefined,
+    discount2Pct: l.discount2Pct ?? undefined,
     exemptionCode: l.exemptionCode ?? undefined,
     originLineId: l.originLineId ?? undefined,
   };

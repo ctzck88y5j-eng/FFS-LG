@@ -37,6 +37,7 @@ export interface IssueLineInput {
   quantity: string;
   unitPrice?: string;
   discountPct?: string;
+  discount2Pct?: string;
   taxRateId?: string;
   exemptionCode?: string;
   originLineId?: string;
@@ -267,6 +268,8 @@ export class DocumentsService {
         if (unitPrice.lt(0)) throw bad(`Linha ${i + 1}: preço não pode ser negativo`);
         const discountPct = dec(l.discountPct ?? customer?.defaultDiscountPct ?? 0);
         if (discountPct.lt(0) || discountPct.gt(100)) throw bad(`Linha ${i + 1}: desconto inválido`);
+        const discount2Pct = dec(l.discount2Pct ?? 0);
+        if (discount2Pct.lt(0) || discount2Pct.gt(100)) throw bad(`Linha ${i + 1}: 2.º desconto inválido`);
         const rate = rateMap.get(l.taxRateId ?? p.taxRateId ?? '');
         if (!rate) throw bad(`Linha ${i + 1}: artigo ${p.code} sem taxa de IVA`);
         let exemptionCode: string | null = null;
@@ -277,11 +280,11 @@ export class DocumentsService {
           if (!ex) throw bad(`Linha ${i + 1}: falta o motivo de isenção de IVA`);
           exemptionReason = `${ex.description} (${ex.legalReference})`.slice(0, 200);
         }
-        return { product: p, qty, unitPrice, discountPct, rate, exemptionCode, exemptionReason, description: (l.description || p.description).slice(0, 200), originLineId: l.originLineId ?? null };
+        return { product: p, qty, unitPrice, discountPct, discount2Pct, rate, exemptionCode, exemptionReason, description: (l.description || p.description).slice(0, 200), originLineId: l.originLineId ?? null };
       });
 
       const totals = computeTotals(
-        prepared.map((l) => ({ quantity: l.qty, unitPrice: l.unitPrice, discountPct: l.discountPct, taxPercentage: l.rate.percentage, taxCode: l.rate.code, taxRegion: l.rate.region })),
+        prepared.map((l) => ({ quantity: l.qty, unitPrice: l.unitPrice, discountPct: l.discountPct, discount2Pct: l.discount2Pct, taxPercentage: l.rate.percentage, taxCode: l.rate.code, taxRegion: l.rate.region })),
       );
       if (totals.grossTotal.lt(0)) throw bad('Total negativo');
 
@@ -409,6 +412,7 @@ export class DocumentsService {
           unit: l.product.unit,
           unitPrice: s6(l.unitPrice),
           discountPct: s2(l.discountPct),
+          discount2Pct: s2(l.discount2Pct),
           grossAmount: s2(totals.lines[i].grossAmount),
           discountAmount: s2(totals.lines[i].discountAmount),
           netAmount: s2(totals.lines[i].netAmount),
@@ -604,6 +608,8 @@ export class DocumentsService {
       lines: d.lines
         .map((l) => ({
           productId: l.productId,
+          productCode: l.productCode,
+          unit: l.unit,
           description: l.description,
           quantity: isCredit
             ? dec(l.quantity).minus(creditedByLine.get(l.id) ?? 0).toString()
@@ -613,6 +619,7 @@ export class DocumentsService {
               : l.quantity,
           unitPrice: l.unitPrice,
           discountPct: l.discountPct,
+          discount2Pct: l.discount2Pct,
           exemptionCode: l.exemptionCode,
           originLineId: isCredit || fromOrder ? l.id : null,
         }))

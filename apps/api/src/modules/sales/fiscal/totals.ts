@@ -6,6 +6,8 @@ export interface LineInput {
   quantity: Decimal.Value;
   unitPrice: Decimal.Value;
   discountPct?: Decimal.Value;
+  /** 2.º desconto em cascata: líquido = bruto × (1 − d1) × (1 − d2) */
+  discount2Pct?: Decimal.Value;
   taxPercentage: Decimal.Value;
   taxCode: string;
   taxRegion: string;
@@ -50,7 +52,8 @@ export function computeTotals(lines: LineInput[]): DocumentTotals {
 
   for (const l of lines) {
     const gross = round2(new Decimal(l.quantity).mul(l.unitPrice));
-    const disc = round2(gross.mul(new Decimal(l.discountPct ?? 0)).div(100));
+    const keep = new Decimal(100).minus(l.discountPct ?? 0).mul(new Decimal(100).minus(l.discount2Pct ?? 0)).div(10000);
+    const disc = round2(gross.minus(gross.mul(keep)));
     const net = gross.minus(disc);
     const pct = new Decimal(l.taxPercentage);
     const lineTax = round2(net.mul(pct).div(100));

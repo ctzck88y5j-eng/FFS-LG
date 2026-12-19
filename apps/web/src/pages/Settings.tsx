@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { del, get, post, put } from '../lib/api';
+import { del, get, openFile, post, put } from '../lib/api';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { DOC_NAMES, n2 } from '../lib/format';
@@ -32,7 +32,7 @@ export function Settings() {
           ['parceiros', 'Parceiros'],
           ['armazens', 'Armazéns'],
           ['utilizadores', 'Utilizadores'],
-          ['importar', 'Importar dados'],
+          ['importar', 'Importar / exportar'],
           ['auditoria', 'Registo de atividade'],
           ['testes', 'Empresa de testes'],
         ]}
@@ -465,6 +465,7 @@ function UsersTab() {
 
 function ImportTab() {
   const qc = useQueryClient();
+  const { can } = useAuth();
   const { run, busy } = useAction();
   const [result, setResult] = useState<any>(null);
   const [setStock, setSetStock] = useState(true);
@@ -483,25 +484,45 @@ function ImportTab() {
       return r;
     }, 'Importação concluída');
   };
+  const download = (kind: 'customers' | 'products', name: string) => run(() => openFile(`/export/${kind}.csv`, name));
+  const today = new Date().toISOString().slice(0, 10);
+  const Actions = ({ kind, name }: { kind: 'customers' | 'products'; name: string }) => (
+    <div className="row mt" style={{ flexWrap: 'wrap' }}>
+      <button className="btn" disabled={busy} onClick={() => download(kind, `${name}_${today}.csv`)}>
+        ⬇ Exportar (descarregar ficheiro)
+      </button>
+      {can('MANAGER') && (
+        <label className={`btn primary file-btn${busy ? ' disabled' : ''}`}>
+          ⬆ Importar (enviar ficheiro)
+          <input type="file" accept=".csv,.txt,text/csv,text/plain" disabled={busy} onChange={upload(kind)} />
+        </label>
+      )}
+    </div>
+  );
   return (
     <div className="grid grid-2">
+      <div className="card" style={{ gridColumn: '1 / -1' }}>
+        <p className="muted small" style={{ margin: 0 }}>
+          <strong>Exportar</strong> descarrega um ficheiro CSV (abre no Excel ou no Numbers) com as mesmas colunas que a importação aceita: pode descarregar, corrigir e voltar a enviar.{' '}
+          <strong>Importar</strong> envia um ficheiro CSV separado por <code>;</code>, <code>,</code> ou tabulação, com cabeçalho. No Excel ou Numbers use «Exportar / Guardar como → CSV».
+        </p>
+      </div>
       <div className="card">
         <h2>Clientes</h2>
         <p className="muted small">
-          CSV (separado por ; , ou tab) com cabeçalho. Colunas reconhecidas: <code>codigo, nome, nif/contribuinte, morada, cp/codigo postal, localidade, pais, email, telefone</code>. Clientes
-          existentes (pelo NIF ou código) são atualizados; o nome não é alterado.
+          Colunas: <code>codigo, nome, nif, morada, codigo postal, localidade, pais, email, telefone, prazo, desconto, tipo, ativo</code>. Os clientes que já existem (pelo NIF ou pelo código) são atualizados; o nome não é alterado.
         </p>
-        <input type="file" accept=".csv,.txt" disabled={busy} onChange={upload('customers')} />
+        <Actions kind="customers" name="clientes" />
       </div>
       <div className="card">
         <h2>Artigos e stock</h2>
         <p className="muted small">
-          Colunas reconhecidas: <code>codigo/cod, descricao/artigo, unidade, preco/pvp, iva, custo, stock/quantidade, marca, parceiro, corredor, rack, nivel, familia (ex.: <code>Bebidas &gt; Vinhos &gt; Tintos</code>), ean</code>. A marca é atribuída pelo prefixo do código.
+          Colunas: <code>codigo, descricao, tipo, unidade, preco, iva, custo, stock, familia, marca, parceiro, corredor, rack, nivel, ean, ativo</code>. A família pode vir com o caminho completo (ex.: <code>Bebidas &gt; Vinhos &gt; Tintos</code>); sem marca ou parceiro, são atribuídos pelo prefixo do código.
         </p>
         <label className="field check">
-          <input type="checkbox" checked={setStock} onChange={(e) => setSetStock(e.target.checked)} /> Acertar o stock do armazém principal para a quantidade do ficheiro
+          <input type="checkbox" checked={setStock} onChange={(e) => setSetStock(e.target.checked)} /> Ao importar, acertar o stock do armazém principal para a quantidade do ficheiro
         </label>
-        <input type="file" accept=".csv,.txt" disabled={busy} onChange={upload('products')} className="mt" />
+        <Actions kind="products" name="artigos" />
       </div>
       {result && (
         <div className="card">

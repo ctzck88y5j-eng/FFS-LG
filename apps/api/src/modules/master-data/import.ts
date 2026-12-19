@@ -99,6 +99,10 @@ export class ImportService {
         country,
         email: pick(r, 'email', 'mail').slice(0, 200),
         phone: pick(r, 'telefone', 'telemovel', 'phone', 'tel').slice(0, 50),
+        ...(pick(r, 'prazo', 'prazopagamento', 'paymenttermsdays') ? { paymentTermsDays: Math.max(0, Math.round(Number(parseNumber(pick(r, 'prazo', 'prazopagamento', 'paymenttermsdays'))))) } : {}),
+        ...(pick(r, 'desconto', 'descontohabitual') ? { defaultDiscountPct: parseNumber(pick(r, 'desconto', 'descontohabitual')) } : {}),
+        ...(pick(r, 'tipo', 'segmento', 'tipocliente') ? { segment: pick(r, 'tipo', 'segmento', 'tipocliente').slice(0, 60) } : {}),
+        ...(pick(r, 'ativo') ? { active: !/^(n|nao|0|false)$/i.test(pick(r, 'ativo')) } : {}),
       };
       const [existing] = taxId
         ? await this.db.select().from(customers).where(and(eq(customers.companyId, companyId), eq(customers.taxId, taxId)))
@@ -147,6 +151,8 @@ export class ImportService {
         description: description || code,
         unit: (pick(r, 'unidade', 'uni', 'un', 'unit') || 'UN').slice(0, 10),
         barcode: pick(r, 'ean', 'codigobarras', 'barcode').slice(0, 60),
+        ...(/^[PSOEI]$/.test(pick(r, 'tipo')) ? { type: pick(r, 'tipo'), ...(pick(r, 'tipo') !== 'P' ? { trackStock: false } : {}) } : {}),
+        ...(pick(r, 'ativo') ? { active: !/^(n|nao|0|false)$/i.test(pick(r, 'ativo')) } : {}),
         ...(pick(r, 'preco', 'pvp', 'price', 'precovenda') ? { price: parseNumber(pick(r, 'preco', 'pvp', 'price', 'precovenda')) } : {}),
         ...(rate ? { taxRateId: rate.id } : {}),
         ...(brand ? { brandId: brand.id } : {}),

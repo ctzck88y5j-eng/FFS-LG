@@ -306,3 +306,11 @@ button.family-toggle:hover { background: #fff; }
 .locations h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted, #667); text-transform: uppercase; letter-spacing: .04em; }
 .loc-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; margin-bottom: 8px; }
 .loc-row .loc-wh { grid-column: 1 / -1; font-weight: 600; font-size: 13px; }
+.combo-list.floating { position: fixed; right: auto; margin: 0; z-index: 1000; }
+table.lines { table-layout: fixed; width: 100%; min-width: 700px; }
+table.lines input, table.lines select { width: 100%; min-width: 0; }
+table.lines th { white-space: normal; padding: 8px 6px; letter-spacing: 0; line-height: 1.2; vertical-align: bottom; }
+table.lines td { padding: 4px 4px; }
+.file-btn { position: relative; overflow: hidden; }
+.file-btn input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
+.file-btn.disabled { opacity: .5; pointer-events: none; }

@@ -1,10 +1,28 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { get, openFile, post, qs } from '../lib/api';
-import { useAuth } from '../lib/auth';
-import { EffectsView, type Simulation } from '../components/Effects';
-import { DELIVERY, DOC_NAMES, dmy, dmyhm, eur, localDateTime, MOVEMENT_TYPES, n2, PAYMENT, qty, STATUS, today } from '../lib/format';
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
+import { get, openFile, post, qs } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { EffectsView, type Simulation } from "../components/Effects";
+import {
+  DELIVERY,
+  DOC_NAMES,
+  dmy,
+  dmyhm,
+  eur,
+  localDateTime,
+  MOVEMENT_TYPES,
+  n2,
+  PAYMENT,
+  qty,
+  STATUS,
+  today,
+} from "../lib/format";
 import {
   Badge,
   CustomerPicker,
@@ -19,27 +37,63 @@ import {
   SupplierPicker,
   type SupplierRef,
   useAction,
-} from '../components/ui';
+} from "../components/ui";
 
-const TYPES = ['FT', 'FR', 'FS', 'NC', 'ND', 'OR', 'NE', 'GT', 'GR', 'GA', 'GD'];
+const TYPES = [
+  "FT",
+  "FR",
+  "FS",
+  "NC",
+  "ND",
+  "OR",
+  "NE",
+  "GT",
+  "GR",
+  "GA",
+  "GD",
+];
 
 // ───────────────────────── Lista de documentos ─────────────────────────
 export function DocumentList() {
   const nav = useNavigate();
-  const [f, setF] = useState({ type: '', q: '', from: '', to: '', status: '', open: '' });
-  const { data } = useQuery({ queryKey: ['documents', f], queryFn: () => get('/documents' + qs(f)) });
+  const [f, setF] = useState({
+    type: "",
+    q: "",
+    from: "",
+    to: "",
+    status: "",
+    open: "",
+  });
+  const { data } = useQuery({
+    queryKey: ["documents", f],
+    queryFn: () => get("/documents" + qs(f)),
+  });
   const totals = useMemo(() => {
-    const ok = (data ?? []).filter((d: any) => d.status !== 'A');
-    const sign = (d: any) => (d.documentType === 'NC' ? -1 : ['OR', 'NE'].includes(d.documentType) ? 0 : 1);
+    const ok = (data ?? []).filter((d: any) => d.status !== "A");
+    const sign = (d: any) =>
+      d.documentType === "NC"
+        ? -1
+        : ["OR", "NE"].includes(d.documentType)
+          ? 0
+          : 1;
     return {
-      net: ok.reduce((s: number, d: any) => s + sign(d) * Number(d.netTotal), 0),
-      gross: ok.reduce((s: number, d: any) => s + sign(d) * Number(d.grossTotal), 0),
+      net: ok.reduce(
+        (s: number, d: any) => s + sign(d) * Number(d.netTotal),
+        0,
+      ),
+      gross: ok.reduce(
+        (s: number, d: any) => s + sign(d) * Number(d.grossTotal),
+        0,
+      ),
       open: ok.reduce((s: number, d: any) => s + Number(d.openAmount), 0),
     };
   }, [data]);
   return (
     <>
-      <PageHead title="Documentos de venda" sub="Faturas, notas de crédito/débito, orçamentos e encomendas">
+      <PageHead
+        title="Documentos de venda"
+        sub="Faturas, notas de crédito/débito, orçamentos e encomendas"
+      >
         <Link className="btn primary" to="/vendas/novo">
           + Novo documento
         </Link>
@@ -47,10 +101,17 @@ export function DocumentList() {
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="form-grid">
           <Field label="Pesquisar">
-            <input placeholder="Número, cliente ou NIF" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
+            <input
+              placeholder="Número, cliente ou NIF"
+              value={f.q}
+              onChange={(e) => setF({ ...f, q: e.target.value })}
+            />
           </Field>
           <Field label="Tipo">
-            <select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
+            <select
+              value={f.type}
+              onChange={(e) => setF({ ...f, type: e.target.value })}
+            >
               <option value="">Todos</option>
               <option value="FT,FS,FR,ND,NC">Só faturação</option>
               {TYPES.map((t) => (
@@ -61,13 +122,24 @@ export function DocumentList() {
             </select>
           </Field>
           <Field label="De">
-            <input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />
+            <input
+              type="date"
+              value={f.from}
+              onChange={(e) => setF({ ...f, from: e.target.value })}
+            />
           </Field>
           <Field label="Até">
-            <input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} />
+            <input
+              type="date"
+              value={f.to}
+              onChange={(e) => setF({ ...f, to: e.target.value })}
+            />
           </Field>
           <Field label="Estado">
-            <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>
+            <select
+              value={f.status}
+              onChange={(e) => setF({ ...f, status: e.target.value })}
+            >
               <option value="">Todos</option>
               <option value="N">Normal</option>
               <option value="A">Anulado</option>
@@ -75,7 +147,10 @@ export function DocumentList() {
             </select>
           </Field>
           <Field label="Pagamento">
-            <select value={f.open} onChange={(e) => setF({ ...f, open: e.target.value })}>
+            <select
+              value={f.open}
+              onChange={(e) => setF({ ...f, open: e.target.value })}
+            >
               <option value="">Todos</option>
               <option value="1">Só em aberto</option>
             </select>
@@ -86,21 +161,36 @@ export function DocumentList() {
         <DataTable
           rows={data}
           onRow={(d: any) => nav(`/vendas/documentos/${d.id}`)}
-          rowClass={(d: any) => (d.status === 'A' ? 'cancelled' : '')}
+          rowClass={(d: any) => (d.status === "A" ? "cancelled" : "")}
           columns={[
-            { h: 'Número', r: (d: any) => <strong>{d.fullNumber}</strong> },
-            { h: 'Data', r: (d: any) => dmy(d.date) },
-            { h: 'Cliente', r: (d: any) => d.customerName },
-            { h: 'NIF', r: (d: any) => d.customerTaxId },
-            { h: 'Sem IVA', num: true, r: (d: any) => eur(d.netTotal) },
-            { h: 'Total', num: true, r: (d: any) => eur(d.grossTotal) },
-            { h: 'Em aberto', num: true, r: (d: any) => (Number(d.openAmount) ? eur(d.openAmount) : '') },
-            { h: 'Estado', r: (d: any) => (d.waiting ? <Badge label="Em espera" color="orange" /> : <Badge value={d.status} label={STATUS[d.status]} />) },
+            { h: "Número", r: (d: any) => <strong>{d.fullNumber}</strong> },
+            { h: "Data", r: (d: any) => dmy(d.date) },
+            { h: "Cliente", r: (d: any) => d.customerName },
+            { h: "NIF", r: (d: any) => d.customerTaxId },
+            { h: "Sem IVA", num: true, r: (d: any) => eur(d.netTotal) },
+            { h: "Total", num: true, r: (d: any) => eur(d.grossTotal) },
+            {
+              h: "Em aberto",
+              num: true,
+              r: (d: any) => (Number(d.openAmount) ? eur(d.openAmount) : ""),
+            },
+            {
+              h: "Estado",
+              r: (d: any) =>
+                d.waiting ? (
+                  <Badge label="Em espera" color="orange" />
+                ) : (
+                  <Badge value={d.status} label={STATUS[d.status]} />
+                ),
+            },
           ]}
           footer={
             data?.length ? (
               <tr className="total">
-                <td colSpan={4}>{data.length} documentos (anulados e orçamentos/encomendas excluídos dos totais; notas de crédito a subtrair)</td>
+                <td colSpan={4}>
+                  {data.length} documentos (anulados e orçamentos/encomendas
+                  excluídos dos totais; notas de crédito a subtrair)
+                </td>
                 <td className="num">{eur(totals.net)}</td>
                 <td className="num">{eur(totals.gross)}</td>
                 <td className="num">{eur(totals.open)}</td>
@@ -123,89 +213,167 @@ interface Line {
   quantity: string;
   unitPrice: string;
   discountPct: string;
+  discount2Pct: string;
+  code: string;
+  unit: string;
   taxPercentage: string;
   exemptionCode: string | null;
   originLineId?: string | null;
   needsExemption?: boolean;
 }
 
+/** 13% · 6% · 7,5% */
+const pct = (v: any) =>
+  `${Number(v).toLocaleString("pt-PT", { maximumFractionDigits: 2 })}%`;
+
 let lineKey = 1;
-const emptyLine = (): Line => ({ key: lineKey++, product: null, productId: '', description: '', quantity: '1', unitPrice: '0', discountPct: '0', taxPercentage: '0', exemptionCode: null });
+const emptyLine = (): Line => ({
+  key: lineKey++,
+  product: null,
+  productId: "",
+  description: "",
+  quantity: "1",
+  unitPrice: "0",
+  discountPct: "0",
+  discount2Pct: "0",
+  code: "",
+  unit: "",
+  taxPercentage: "0",
+  exemptionCode: null,
+});
 
 export function DocumentForm() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const { run, busy } = useAction();
-  const [type, setType] = useState(params.get('type') ?? 'FT');
+  const [type, setType] = useState(params.get("type") ?? "FT");
   const [customer, setCustomer] = useState<CustomerRef | null>(null);
   const [date, setDate] = useState(today());
-  const [seriesId, setSeriesId] = useState('');
-  const [salespersonId, setSalespersonId] = useState('');
-  const [warehouseId, setWarehouseId] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('NU');
-  const [reason, setReason] = useState('');
-  const [notes, setNotes] = useState('');
+  const [seriesId, setSeriesId] = useState("");
+  const [salespersonId, setSalespersonId] = useState("");
+  const [warehouseId, setWarehouseId] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("NU");
+  const [reason, setReason] = useState("");
+  const [notes, setNotes] = useState("");
   const [returnToStock, setReturnToStock] = useState(true);
-  const [origin, setOrigin] = useState<{ id: string; fullNumber: string } | null>(null);
+  const [origin, setOrigin] = useState<{
+    id: string;
+    fullNumber: string;
+  } | null>(null);
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
   // documentos de transporte
   const [supplier, setSupplier] = useState<SupplierRef | null>(null);
-  const [toWarehouseId, setToWarehouseId] = useState('');
-  const [shipTo, setShipTo] = useState({ address: '', postalCode: '', city: '' });
-  const [startTime, setStartTime] = useState(localDateTime(new Date(Date.now() + 5 * 60000)));
-  const [plate, setPlate] = useState('');
+  const [toWarehouseId, setToWarehouseId] = useState("");
+  const [shipTo, setShipTo] = useState({
+    address: "",
+    postalCode: "",
+    city: "",
+  });
+  const [startTime, setStartTime] = useState(
+    localDateTime(new Date(Date.now() + 5 * 60000)),
+  );
+  const [plate, setPlate] = useState("");
   const movement = MOVEMENT_TYPES.includes(type);
 
-  const { data: series = [] } = useQuery({ queryKey: ['series'], queryFn: () => get('/series') });
-  const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get('/salespeople') });
-  const { data: warehouses = [] } = useQuery({ queryKey: ['warehouses'], queryFn: () => get('/inventory/warehouses') });
-  const { data: exemptions = [] } = useQuery({ queryKey: ['exemptions'], queryFn: () => get('/taxes/exemptions') });
-  const typeSeries = series.filter((s: any) => s.documentType === type && s.active);
+  const { data: series = [] } = useQuery({
+    queryKey: ["series"],
+    queryFn: () => get("/series"),
+  });
+  const { data: salespeople = [] } = useQuery({
+    queryKey: ["salespeople"],
+    queryFn: () => get("/salespeople"),
+  });
+  const { data: warehouses = [] } = useQuery({
+    queryKey: ["warehouses"],
+    queryFn: () => get("/inventory/warehouses"),
+  });
+  const { data: exemptions = [] } = useQuery({
+    queryKey: ["exemptions"],
+    queryFn: () => get("/taxes/exemptions"),
+  });
+  const typeSeries = series.filter(
+    (s: any) => s.documentType === type && s.active,
+  );
 
   useEffect(() => {
     const def = typeSeries.find((s: any) => s.isDefault) ?? typeSeries[0];
-    setSeriesId(def?.id ?? '');
+    setSeriesId(def?.id ?? "");
   }, [type, series.length]); // eslint-disable-line
 
   // Cliente pré-escolhido (ficha do cliente, agenda)
   useEffect(() => {
-    const cid = params.get('customer');
-    if (cid && !params.get('from')) get(`/customers/${cid}`).then((c) => { setCustomer(c); if (c.salespersonId) setSalespersonId(c.salespersonId); });
+    const cid = params.get("customer");
+    if (cid && !params.get("from"))
+      get(`/customers/${cid}`).then((c) => {
+        setCustomer(c);
+        if (c.salespersonId) setSalespersonId(c.salespersonId);
+      });
   }, []); // eslint-disable-line
 
   // Criar a partir de outro documento (converter, creditar, duplicar)
   useEffect(() => {
-    const from = params.get('from');
+    const from = params.get("from");
     if (!from) return;
     (async () => {
       const tpl = await get(`/documents/${from}/template/${type}`);
       const src = await get(`/documents/${from}`);
-      if (tpl.customerId) setCustomer(await get(`/customers/${tpl.customerId}`));
-      if (tpl.supplierId) setSupplier(await get(`/suppliers/${tpl.supplierId}`));
-      if (tpl.shipTo) setShipTo({ address: tpl.shipTo.address ?? '', postalCode: tpl.shipTo.postalCode ?? '', city: tpl.shipTo.city ?? '' });
-      setSalespersonId(tpl.salespersonId ?? '');
-      if (tpl.originDocumentId) setOrigin({ id: src.id, fullNumber: src.fullNumber });
+      if (tpl.customerId)
+        setCustomer(await get(`/customers/${tpl.customerId}`));
+      if (tpl.supplierId)
+        setSupplier(await get(`/suppliers/${tpl.supplierId}`));
+      if (tpl.shipTo)
+        setShipTo({
+          address: tpl.shipTo.address ?? "",
+          postalCode: tpl.shipTo.postalCode ?? "",
+          city: tpl.shipTo.city ?? "",
+        });
+      setSalespersonId(tpl.salespersonId ?? "");
+      if (tpl.originDocumentId)
+        setOrigin({ id: src.id, fullNumber: src.fullNumber });
       setLines(
         tpl.lines.map((l: any) => {
           const sl = src.lines.find((x: any) => x.productId === l.productId);
-          return { key: lineKey++, product: null, productId: l.productId, description: l.description, quantity: String(Number(l.quantity)), unitPrice: String(Number(l.unitPrice)), discountPct: String(Number(l.discountPct)), taxPercentage: sl?.taxPercentage ?? '0', exemptionCode: l.exemptionCode, originLineId: l.originLineId };
+          return {
+            key: lineKey++,
+            product: null,
+            productId: l.productId,
+            description: l.description,
+            quantity: String(Number(l.quantity)),
+            unitPrice: String(Number(l.unitPrice)),
+            discountPct: String(Number(l.discountPct)),
+            discount2Pct: String(Number(l.discount2Pct ?? 0)),
+            code: l.productCode ?? sl?.productCode ?? "",
+            unit: l.unit ?? sl?.unit ?? "",
+            taxPercentage: sl?.taxPercentage ?? "0",
+            exemptionCode: l.exemptionCode,
+            originLineId: l.originLineId,
+          };
         }),
       );
     })().catch(() => {});
   }, []); // eslint-disable-line
 
-  const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const setLine = (key: number, patch: Partial<Line>) =>
+    setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   const pickProduct = async (key: number, p: ProductRef | null) => {
     if (!p) return;
-    const price = await get(`/products/${p.id}/price` + qs({ customerId: customer?.id }));
+    const price = await get(
+      `/products/${p.id}/price` + qs({ customerId: customer?.id }),
+    );
     setLine(key, {
       product: p,
       productId: p.id,
+      code: p.code,
+      unit: p.unit,
       description: p.description,
       unitPrice: String(Number(price.price)),
-      discountPct: price.discountPct != null ? String(Number(price.discountPct)) : String(Number(customer?.defaultDiscountPct ?? 0)),
+      discountPct:
+        price.discountPct != null
+          ? String(Number(price.discountPct))
+          : String(Number(customer?.defaultDiscountPct ?? 0)),
+      discount2Pct: "0",
       taxPercentage: p.taxPercentage,
       exemptionCode: p.exemptionCode,
       needsExemption: Number(p.taxPercentage) === 0,
@@ -214,13 +382,19 @@ export function DocumentForm() {
   };
 
   // Sugestões: os artigos que o cliente costuma comprar (toque para acrescentar com a última quantidade)
-  const suggestFor = customer && ['FT', 'FS', 'FR', 'NE', 'OR', 'GT', 'GR'].includes(type) ? customer.id : undefined;
+  const suggestFor =
+    customer && ["FT", "FS", "FR", "NE", "OR", "GT", "GR"].includes(type)
+      ? customer.id
+      : undefined;
   const { data: suggestions = [] } = useQuery<ProductRef[]>({
-    queryKey: ['suggestions', suggestFor],
-    queryFn: () => get('/products/suggestions' + qs({ customerId: suggestFor })),
+    queryKey: ["suggestions", suggestFor],
+    queryFn: () =>
+      get("/products/suggestions" + qs({ customerId: suggestFor })),
     enabled: !!suggestFor,
   });
-  const notInLines = suggestions.filter((p) => !lines.some((l) => l.productId === p.id));
+  const notInLines = suggestions.filter(
+    (p) => !lines.some((l) => l.productId === p.id),
+  );
   const addSuggested = async (p: ProductRef) => {
     let key = lines.find((l) => !l.productId)?.key;
     if (key == null) {
@@ -229,36 +403,51 @@ export function DocumentForm() {
       setLines((ls) => [...ls, nl]);
     }
     await pickProduct(key, p);
-    if (p.history?.lastQty) setLine(key, { quantity: String(Number(p.history.lastQty)) });
+    if (p.history?.lastQty)
+      setLine(key, { quantity: String(Number(p.history.lastQty)) });
   };
 
   const calc = lines
     .filter((l) => l.productId)
     .map((l) => {
-      const gross = Math.round(Number(l.quantity) * Number(l.unitPrice) * 100) / 100;
-      const disc = Math.round(((gross * Number(l.discountPct)) / 100) * 100) / 100;
+      const gross =
+        Math.round(Number(l.quantity) * Number(l.unitPrice) * 100) / 100;
+      // 2.º desconto em cascata, sobre o valor já com o 1.º desconto
+      const keep =
+        ((100 - Number(l.discountPct || 0)) *
+          (100 - Number(l.discount2Pct || 0))) /
+        10000;
+      const disc = Math.round((gross - gross * keep) * 100) / 100;
       return { ...l, net: gross - disc, disc };
     });
   const byRate = new Map<string, number>();
-  calc.forEach((l) => byRate.set(l.taxPercentage, (byRate.get(l.taxPercentage) ?? 0) + l.net));
+  calc.forEach((l) =>
+    byRate.set(l.taxPercentage, (byRate.get(l.taxPercentage) ?? 0) + l.net),
+  );
   const net = calc.reduce((s, l) => s + l.net, 0);
-  const tax = [...byRate.entries()].reduce((s, [p, b]) => s + Math.round(b * Number(p)) / 100, 0);
+  const tax = [...byRate.entries()].reduce(
+    (s, [p, b]) => s + Math.round(b * Number(p)) / 100,
+    0,
+  );
   const discount = calc.reduce((s, l) => s + l.disc, 0);
 
-  const needsOrigin = type === 'NC' || type === 'ND';
-  const paid = type === 'FR' || type === 'FS';
+  const needsOrigin = type === "NC" || type === "ND";
+  const paid = type === "FR" || type === "FS";
 
   const payload = () => {
-    if (!customer && type !== 'GA' && type !== 'GD') throw new Error('Escolha o cliente');
-    if (type === 'GD' && !supplier) throw new Error('Escolha o fornecedor');
+    if (!customer && type !== "GA" && type !== "GD")
+      throw new Error("Escolha o cliente");
+    if (type === "GD" && !supplier) throw new Error("Escolha o fornecedor");
     return {
       documentType: type,
       seriesId: seriesId || undefined,
-      customerId: type === 'GD' ? undefined : customer?.id,
-      supplierId: type === 'GD' ? supplier?.id : undefined,
-      toWarehouseId: type === 'GA' ? toWarehouseId || undefined : undefined,
+      customerId: type === "GD" ? undefined : customer?.id,
+      supplierId: type === "GD" ? supplier?.id : undefined,
+      toWarehouseId: type === "GA" ? toWarehouseId || undefined : undefined,
       shipTo: movement && (shipTo.address || shipTo.city) ? shipTo : undefined,
-      movementStartTime: movement ? new Date(startTime).toISOString() : undefined,
+      movementStartTime: movement
+        ? new Date(startTime).toISOString()
+        : undefined,
       vehiclePlate: movement ? plate : undefined,
       date,
       salespersonId: salespersonId || undefined,
@@ -267,13 +456,14 @@ export function DocumentForm() {
       reason: reason || undefined,
       paymentMethod: paid ? paymentMethod : undefined,
       notes: notes || undefined,
-      returnToStock: type === 'NC' ? returnToStock : undefined,
+      returnToStock: type === "NC" ? returnToStock : undefined,
       lines: calc.map((l) => ({
         productId: l.productId,
         description: l.description,
         quantity: l.quantity,
         unitPrice: l.unitPrice,
-        discountPct: l.discountPct,
+        discountPct: l.discountPct || "0",
+        discount2Pct: l.discount2Pct || "0",
         exemptionCode: l.exemptionCode || undefined,
         originLineId: l.originLineId || undefined,
       })),
@@ -283,27 +473,46 @@ export function DocumentForm() {
   const [preview, setPreview] = useState<Simulation | null>(null);
   const simulate = () =>
     run(async () => {
-      setPreview(await post<Simulation>('/documents/preview', payload()));
+      setPreview(await post<Simulation>("/documents/preview", payload()));
     });
 
   const submit = () =>
     run(async () => {
-      const doc = await post('/documents', payload());
+      const doc = await post("/documents", payload());
       qc.invalidateQueries();
       nav(`/vendas/documentos/${doc.id}`);
       return doc;
-    }, 'Documento emitido');
+    }, "Documento emitido");
 
   return (
     <>
-      <PageHead title={`Novo documento · ${DOC_NAMES[type]}`} sub="Depois de emitido, o documento fica assinado e não pode ser alterado — apenas anulado.">
+      <PageHead
+        title={`Novo documento · ${DOC_NAMES[type]}`}
+        sub="Depois de emitido, o documento fica assinado e não pode ser alterado — apenas anulado."
+      >
         <button className="btn" onClick={() => nav(-1)}>
           Cancelar
         </button>
-        <button className="btn" disabled={busy || (!customer && type !== 'GA' && !(type === 'GD' && supplier)) || !calc.length} onClick={simulate}>
+        <button
+          className="btn"
+          disabled={
+            busy ||
+            (!customer && type !== "GA" && !(type === "GD" && supplier)) ||
+            !calc.length
+          }
+          onClick={simulate}
+        >
           Pré-visualizar
         </button>
-        <button className="btn primary" disabled={busy || (!customer && type !== 'GA' && !(type === 'GD' && supplier)) || !calc.length} onClick={submit}>
+        <button
+          className="btn primary"
+          disabled={
+            busy ||
+            (!customer && type !== "GA" && !(type === "GD" && supplier)) ||
+            !calc.length
+          }
+          onClick={submit}
+        >
           Emitir {type}
         </button>
       </PageHead>
@@ -339,22 +548,33 @@ export function DocumentForm() {
             </select>
           </Field>
           <Field label="Série">
-            <select value={seriesId} onChange={(e) => setSeriesId(e.target.value)}>
+            <select
+              value={seriesId}
+              onChange={(e) => setSeriesId(e.target.value)}
+            >
               {typeSeries.map((s: any) => (
                 <option key={s.id} value={s.id}>
                   {s.code} — próximo n.º {s.nextNumber}
-                  {s.validationCode ? '' : ' (sem código AT)'}
+                  {s.validationCode ? "" : " (sem código AT)"}
                 </option>
               ))}
             </select>
           </Field>
-          {type === 'GD' ? (
+          {type === "GD" ? (
             <Field label="Fornecedor (devolução)" className="span-2">
-              <SupplierPicker value={supplier} onChange={setSupplier} placeholder="Nome ou NIF do fornecedor" autoFocus />
+              <SupplierPicker
+                value={supplier}
+                onChange={setSupplier}
+                placeholder="Nome ou NIF do fornecedor"
+                autoFocus
+              />
             </Field>
-          ) : type === 'GA' ? (
+          ) : type === "GA" ? (
             <Field label="Armazém de destino" className="span-2">
-              <select value={toWarehouseId} onChange={(e) => setToWarehouseId(e.target.value)}>
+              <select
+                value={toWarehouseId}
+                onChange={(e) => setToWarehouseId(e.target.value)}
+              >
                 <option value="">Escolha o armazém / viatura de destino</option>
                 {warehouses.map((w: any) => (
                   <option key={w.id} value={w.id}>
@@ -365,14 +585,30 @@ export function DocumentForm() {
             </Field>
           ) : (
             <Field label="Cliente" className="span-2">
-              <CustomerPicker value={customer} onChange={(c) => { setCustomer(c); if (c?.salespersonId) setSalespersonId(c.salespersonId); }} placeholder="Nome, NIF ou código" autoFocus />
+              <CustomerPicker
+                value={customer}
+                onChange={(c) => {
+                  setCustomer(c);
+                  if (c?.salespersonId) setSalespersonId(c.salespersonId);
+                }}
+                placeholder="Nome, NIF ou código"
+                autoFocus
+              />
             </Field>
           )}
           <Field label="Data">
-            <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
+            <input
+              type="date"
+              value={date}
+              max={today()}
+              onChange={(e) => setDate(e.target.value)}
+            />
           </Field>
           <Field label="Vendedor">
-            <select value={salespersonId} onChange={(e) => setSalespersonId(e.target.value)}>
+            <select
+              value={salespersonId}
+              onChange={(e) => setSalespersonId(e.target.value)}
+            >
               <option value="">—</option>
               {salespeople.map((s: any) => (
                 <option key={s.id} value={s.id}>
@@ -382,7 +618,10 @@ export function DocumentForm() {
             </select>
           </Field>
           <Field label="Armazém">
-            <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+            <select
+              value={warehouseId}
+              onChange={(e) => setWarehouseId(e.target.value)}
+            >
               <option value="">Por omissão</option>
               {warehouses.map((w: any) => (
                 <option key={w.id} value={w.id}>
@@ -393,7 +632,10 @@ export function DocumentForm() {
           </Field>
           {paid && (
             <Field label="Meio de pagamento">
-              <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+              <select
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+              >
                 {Object.entries(PAYMENT).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
@@ -404,36 +646,77 @@ export function DocumentForm() {
           )}
           {(needsOrigin || origin) && (
             <Field label="Documento de origem">
-              <OriginPicker customerId={customer?.id} type={type} value={origin} onChange={setOrigin} />
+              <OriginPicker
+                customerId={customer?.id}
+                type={type}
+                value={origin}
+                onChange={setOrigin}
+              />
             </Field>
           )}
           {needsOrigin && (
             <Field label="Motivo (obrigatório)" className="span-2">
-              <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ex.: devolução de mercadoria, acerto de preço" />
+              <input
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Ex.: devolução de mercadoria, acerto de preço"
+              />
             </Field>
           )}
           {movement && (
             <>
               <Field label="Início do transporte">
-                <input type="datetime-local" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+                <input
+                  type="datetime-local"
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                />
               </Field>
               <Field label="Matrícula">
-                <input value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="AA-00-BB" />
+                <input
+                  value={plate}
+                  onChange={(e) => setPlate(e.target.value.toUpperCase())}
+                  placeholder="AA-00-BB"
+                />
               </Field>
-              <Field label="Local de descarga (vazio = morada do destinatário)" className="span-2">
-                <input value={shipTo.address} onChange={(e) => setShipTo({ ...shipTo, address: e.target.value })} placeholder="Morada" />
+              <Field
+                label="Local de descarga (vazio = morada do destinatário)"
+                className="span-2"
+              >
+                <input
+                  value={shipTo.address}
+                  onChange={(e) =>
+                    setShipTo({ ...shipTo, address: e.target.value })
+                  }
+                  placeholder="Morada"
+                />
               </Field>
               <Field label="Código postal">
-                <input value={shipTo.postalCode} onChange={(e) => setShipTo({ ...shipTo, postalCode: e.target.value })} />
+                <input
+                  value={shipTo.postalCode}
+                  onChange={(e) =>
+                    setShipTo({ ...shipTo, postalCode: e.target.value })
+                  }
+                />
               </Field>
               <Field label="Localidade">
-                <input value={shipTo.city} onChange={(e) => setShipTo({ ...shipTo, city: e.target.value })} />
+                <input
+                  value={shipTo.city}
+                  onChange={(e) =>
+                    setShipTo({ ...shipTo, city: e.target.value })
+                  }
+                />
               </Field>
             </>
           )}
-          {type === 'NC' && (
+          {type === "NC" && (
             <label className="field check">
-              <input type="checkbox" checked={returnToStock} onChange={(e) => setReturnToStock(e.target.checked)} /> Devolver as quantidades ao stock
+              <input
+                type="checkbox"
+                checked={returnToStock}
+                onChange={(e) => setReturnToStock(e.target.checked)}
+              />{" "}
+              Devolver as quantidades ao stock
             </label>
           )}
         </div>
@@ -445,67 +728,168 @@ export function DocumentForm() {
           <table className="lines">
             <thead>
               <tr>
-                <th style={{ minWidth: 260 }}>Artigo</th>
-                <th>Descrição</th>
-                <th className="num" style={{ width: 90 }}>
+                <th style={{ width: 88 }}>Código</th>
+                <th>Artigo</th>
+                <th className="num" style={{ width: 60 }}>
                   Qtd.
                 </th>
-                <th className="num" style={{ width: 110 }}>
-                  Preço s/ IVA
+                <th style={{ width: 42 }}>Un.</th>
+                <th className="num" style={{ width: 78 }}>
+                  Preço
                 </th>
-                <th className="num" style={{ width: 80 }}>
-                  Desc. %
+                <th className="num" style={{ width: 58 }}>
+                  Desc. 1
                 </th>
-                <th className="num" style={{ width: 70 }}>
+                <th className="num" style={{ width: 58 }}>
+                  Desc. 2
+                </th>
+                <th className="num" style={{ width: 46 }}>
                   IVA
                 </th>
-                <th className="num" style={{ width: 110 }}>
+                <th className="num" style={{ width: 96 }}>
                   Total s/ IVA
                 </th>
-                <th />
+                <th style={{ width: 40 }} />
               </tr>
             </thead>
             <tbody>
               {lines.map((l) => {
                 const c = calc.find((x) => x.key === l.key);
-                const lowStock = l.product?.trackStock && ['FT', 'FR', 'FS'].includes(type) && Number(l.product.stock) < Number(l.quantity);
+                const lowStock =
+                  l.product?.trackStock &&
+                  ["FT", "FR", "FS"].includes(type) &&
+                  Number(l.product.stock) < Number(l.quantity);
                 return (
                   <tr key={l.key}>
+                    {!l.productId ? (
+                      // linha vazia: uma caixa larga para procurar pelo código ou por parte do nome
+                      <td colSpan={2}>
+                        <ProductPicker
+                          value={null}
+                          onChange={(p) => pickProduct(l.key, p)}
+                          placeholder="Código ou parte do nome do artigo"
+                          customerId={suggestFor}
+                        />
+                      </td>
+                    ) : (
+                      <>
+                        <td>
+                          <ProductPicker
+                            codeOnly
+                            value={
+                              l.product ??
+                              ({
+                                id: l.productId,
+                                code: l.code,
+                                description: l.description,
+                              } as ProductRef)
+                            }
+                            onChange={(p) => pickProduct(l.key, p)}
+                            placeholder="Trocar artigo"
+                            customerId={suggestFor}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            value={l.description}
+                            onChange={(e) =>
+                              setLine(l.key, { description: e.target.value })
+                            }
+                            aria-label="Nome do artigo"
+                          />
+                          {lowStock && (
+                            <div
+                              className="small"
+                              style={{ color: "var(--red)" }}
+                            >
+                              Stock disponível: {qty(l.product!.stock)}
+                            </div>
+                          )}
+                          {Number(l.taxPercentage) === 0 && (
+                            <select
+                              value={l.exemptionCode ?? ""}
+                              onChange={(e) =>
+                                setLine(l.key, {
+                                  exemptionCode: e.target.value || null,
+                                })
+                              }
+                              style={{ marginTop: 4 }}
+                            >
+                              <option value="">Motivo de isenção…</option>
+                              {exemptions.map((x: any) => (
+                                <option key={x.code} value={x.code}>
+                                  {x.code} · {x.description}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </td>
+                      </>
+                    )}
                     <td>
-                      {l.product || !l.productId ? (
-                        <ProductPicker value={l.product} onChange={(p) => pickProduct(l.key, p)} placeholder="Código ou descrição" customerId={suggestFor} />
-                      ) : (
-                        <span className="muted">{l.description}</span>
-                      )}
-                      {lowStock && <div className="small" style={{ color: 'var(--red)' }}>Stock disponível: {qty(l.product!.stock)}</div>}
+                      <input
+                        className="right"
+                        inputMode="decimal"
+                        value={l.quantity}
+                        onChange={(e) =>
+                          setLine(l.key, {
+                            quantity: e.target.value.replace(",", "."),
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="muted">{l.unit}</td>
+                    <td>
+                      <input
+                        className="right"
+                        inputMode="decimal"
+                        value={l.unitPrice}
+                        onChange={(e) =>
+                          setLine(l.key, {
+                            unitPrice: e.target.value.replace(",", "."),
+                          })
+                        }
+                      />
                     </td>
                     <td>
-                      <input value={l.description} onChange={(e) => setLine(l.key, { description: e.target.value })} />
-                      {Number(l.taxPercentage) === 0 && l.productId && (
-                        <select value={l.exemptionCode ?? ''} onChange={(e) => setLine(l.key, { exemptionCode: e.target.value || null })} style={{ marginTop: 4 }}>
-                          <option value="">Motivo de isenção…</option>
-                          {exemptions.map((x: any) => (
-                            <option key={x.code} value={x.code}>
-                              {x.code} · {x.description}
-                            </option>
-                          ))}
-                        </select>
-                      )}
+                      <input
+                        className="right"
+                        inputMode="decimal"
+                        aria-label="Desconto 1 %"
+                        value={l.discountPct}
+                        onChange={(e) =>
+                          setLine(l.key, {
+                            discountPct: e.target.value.replace(",", "."),
+                          })
+                        }
+                      />
                     </td>
                     <td>
-                      <input className="right" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value.replace(',', '.') })} />
+                      <input
+                        className="right"
+                        inputMode="decimal"
+                        aria-label="Desconto 2 %"
+                        value={l.discount2Pct}
+                        onChange={(e) =>
+                          setLine(l.key, {
+                            discount2Pct: e.target.value.replace(",", "."),
+                          })
+                        }
+                      />
                     </td>
-                    <td>
-                      <input className="right" inputMode="decimal" value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: e.target.value.replace(',', '.') })} />
+                    <td className="num">
+                      {l.productId ? pct(l.taxPercentage) : ""}
                     </td>
-                    <td>
-                      <input className="right" inputMode="decimal" value={l.discountPct} onChange={(e) => setLine(l.key, { discountPct: e.target.value.replace(',', '.') })} />
-                    </td>
-                    <td className="num">{l.productId ? `${n2(l.taxPercentage)}%` : ''}</td>
-                    <td className="num">{c ? eur(c.net) : ''}</td>
+                    <td className="num">{c ? eur(c.net) : ""}</td>
                     <td>
                       {lines.length > 1 && (
-                        <button className="btn icon danger" aria-label="Remover linha" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>
+                        <button
+                          className="btn icon danger"
+                          aria-label="Remover linha"
+                          onClick={() =>
+                            setLines((ls) => ls.filter((x) => x.key !== l.key))
+                          }
+                        >
                           ✕
                         </button>
                       )}
@@ -520,7 +904,13 @@ export function DocumentForm() {
           <div className="suggest">
             <span className="suggest-title">Costuma comprar:</span>
             {notInLines.map((p) => (
-              <button key={p.id} type="button" className="suggest-chip" onClick={() => addSuggested(p)} title={`Comprou ${p.history?.count} vez(es) nos últimos 12 meses`}>
+              <button
+                key={p.id}
+                type="button"
+                className="suggest-chip"
+                onClick={() => addSuggested(p)}
+                title={`Comprou ${p.history?.count} vez(es) nos últimos 12 meses`}
+              >
                 + {p.description}
                 <small>
                   {qty(p.history?.lastQty)} × {eur(p.history?.lastPrice)}
@@ -529,13 +919,22 @@ export function DocumentForm() {
             ))}
           </div>
         )}
-        <div className="row mt" style={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+        <div
+          className="row mt"
+          style={{ alignItems: "flex-start", justifyContent: "space-between" }}
+        >
           <div className="grow" style={{ maxWidth: 520 }}>
-            <button className="btn small" onClick={() => setLines((ls) => [...ls, emptyLine()])}>
+            <button
+              className="btn small"
+              onClick={() => setLines((ls) => [...ls, emptyLine()])}
+            >
               + Linha
             </button>
             <Field label="Observações (impressas no documento)">
-              <textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
             </Field>
           </div>
           <div className="totals-box">
@@ -570,12 +969,40 @@ export function DocumentForm() {
   );
 }
 
-function OriginPicker({ customerId, type, value, onChange }: { customerId?: string; type: string; value: { id: string; fullNumber: string } | null; onChange: (v: { id: string; fullNumber: string } | null) => void }) {
-  const types = type === 'NC' || type === 'ND' ? 'FT,FS,FR,ND' : ['GT', 'GR', 'NE'].includes(type) ? 'OR,NE' : 'OR,NE,GT,GR';
-  const { data = [] } = useQuery({ queryKey: ['origin', customerId, types], queryFn: () => get('/documents' + qs({ customerId, type: types, status: 'N' })), enabled: !!customerId });
+function OriginPicker({
+  customerId,
+  type,
+  value,
+  onChange,
+}: {
+  customerId?: string;
+  type: string;
+  value: { id: string; fullNumber: string } | null;
+  onChange: (v: { id: string; fullNumber: string } | null) => void;
+}) {
+  const types =
+    type === "NC" || type === "ND"
+      ? "FT,FS,FR,ND"
+      : ["GT", "GR", "NE"].includes(type)
+        ? "OR,NE"
+        : "OR,NE,GT,GR";
+  const { data = [] } = useQuery({
+    queryKey: ["origin", customerId, types],
+    queryFn: () =>
+      get("/documents" + qs({ customerId, type: types, status: "N" })),
+    enabled: !!customerId,
+  });
   return (
-    <select value={value?.id ?? ''} onChange={(e) => onChange(data.find((d: any) => d.id === e.target.value) ?? null)} disabled={!customerId}>
-      <option value="">{customerId ? 'Escolha o documento' : 'Escolha primeiro o cliente'}</option>
+    <select
+      value={value?.id ?? ""}
+      onChange={(e) =>
+        onChange(data.find((d: any) => d.id === e.target.value) ?? null)
+      }
+      disabled={!customerId}
+    >
+      <option value="">
+        {customerId ? "Escolha o documento" : "Escolha primeiro o cliente"}
+      </option>
       {data.map((d: any) => (
         <option key={d.id} value={d.id}>
           {d.fullNumber} · {dmy(d.date)} · {eur(d.grossTotal)}
@@ -593,12 +1020,16 @@ export function DocumentView() {
   const { can } = useAuth();
   const { run, busy } = useAction();
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [cancelReason, setCancelReason] = useState('');
-  const { data: d } = useQuery({ queryKey: ['document', id], queryFn: () => get(`/documents/${id}`) });
+  const [cancelReason, setCancelReason] = useState("");
+  const { data: d } = useQuery({
+    queryKey: ["document", id],
+    queryFn: () => get(`/documents/${id}`),
+  });
   if (!d) return <Loading />;
-  const isInvoice = ['FT', 'FS', 'FR', 'ND'].includes(d.documentType);
+  const isInvoice = ["FT", "FS", "FR", "ND"].includes(d.documentType);
   const isMovement = MOVEMENT_TYPES.includes(d.documentType);
-  const pdf = (copy: number) => run(() => openFile(`/documents/${d.id}/pdf?copy=${copy}`));
+  const pdf = (copy: number) =>
+    run(() => openFile(`/documents/${d.id}/pdf?copy=${copy}`));
 
   return (
     <>
@@ -606,7 +1037,13 @@ export function DocumentView() {
         title={`${DOC_NAMES[d.documentType]} ${d.fullNumber}`}
         sub={
           <span className="row">
-            {d.waiting ? <Badge label="Em espera" color="orange" /> : <Badge value={d.status} label={STATUS[d.status]} />} ATCUD {d.atcud} · emitido em {new Date(d.systemEntryDate).toLocaleString('pt-PT')}
+            {d.waiting ? (
+              <Badge label="Em espera" color="orange" />
+            ) : (
+              <Badge value={d.status} label={STATUS[d.status]} />
+            )}{" "}
+            ATCUD {d.atcud} · emitido em{" "}
+            {new Date(d.systemEntryDate).toLocaleString("pt-PT")}
           </span>
         }
       >
@@ -616,53 +1053,66 @@ export function DocumentView() {
         <button className="btn" onClick={() => pdf(2)}>
           Duplicado
         </button>
-        {d.status === 'N' && isInvoice && (
+        {d.status === "N" && isInvoice && (
           <Link className="btn" to={`/vendas/novo?type=NC&from=${d.id}`}>
             Nota de crédito
           </Link>
         )}
-        {d.status === 'N' && ['GT', 'GR'].includes(d.documentType) && (
-          <Link className="btn primary" to={`/vendas/novo?type=FT&from=${d.id}`}>
+        {d.status === "N" && ["GT", "GR"].includes(d.documentType) && (
+          <Link
+            className="btn primary"
+            to={`/vendas/novo?type=FT&from=${d.id}`}
+          >
             Faturar guia
           </Link>
         )}
-        {d.status === 'N' && ['OR', 'NE'].includes(d.documentType) && (
+        {d.status === "N" && ["OR", "NE"].includes(d.documentType) && (
           <>
             <Link className="btn" to={`/vendas/novo?type=GT&from=${d.id}`}>
               Guia de transporte
             </Link>
-            {d.documentType === 'OR' && (
+            {d.documentType === "OR" && (
               <Link className="btn" to={`/vendas/novo?type=NE&from=${d.id}`}>
                 Converter em encomenda
               </Link>
             )}
-            <Link className="btn primary" to={`/vendas/novo?type=FT&from=${d.id}`}>
+            <Link
+              className="btn primary"
+              to={`/vendas/novo?type=FT&from=${d.id}`}
+            >
               Faturar
             </Link>
           </>
         )}
-        {d.documentType === 'NE' && d.status === 'N' && d.waiting && (
+        {d.documentType === "NE" && d.status === "N" && d.waiting && (
           <button
             className="btn"
             disabled={busy}
             title="O cliente já não quer o resto: a encomenda fecha e o stock reservado fica livre"
             onClick={() =>
-              window.confirm('Dar a encomenda por concluída? O que falta entregar deixa de estar em espera e o stock reservado fica livre.') &&
+              window.confirm(
+                "Dar a encomenda por concluída? O que falta entregar deixa de estar em espera e o stock reservado fica livre.",
+              ) &&
               run(async () => {
                 await post(`/documents/${d.id}/close`, {});
                 qc.invalidateQueries();
-              }, 'Encomenda concluída')
+              }, "Encomenda concluída")
             }
           >
             Dar por concluída
           </button>
         )}
-        {d.documentType === 'FT' && d.status === 'N' && Number(d.openAmount) > 0 && (
-          <Link className="btn primary" to={`/vendas/recibos?customer=${d.customerId}`}>
-            Receber
-          </Link>
-        )}
-        {d.status !== 'A' && can('MANAGER') && (
+        {d.documentType === "FT" &&
+          d.status === "N" &&
+          Number(d.openAmount) > 0 && (
+            <Link
+              className="btn primary"
+              to={`/vendas/recibos?customer=${d.customerId}`}
+            >
+              Receber
+            </Link>
+          )}
+        {d.status !== "A" && can("MANAGER") && (
           <button className="btn danger" onClick={() => setCancelOpen(true)}>
             Anular
           </button>
@@ -671,7 +1121,13 @@ export function DocumentView() {
 
       <div className="grid grid-3">
         <div className="card">
-          <h3>{d.supplierId ? 'Fornecedor' : isMovement ? 'Destinatário' : 'Cliente'}</h3>
+          <h3>
+            {d.supplierId
+              ? "Fornecedor"
+              : isMovement
+                ? "Destinatário"
+                : "Cliente"}
+          </h3>
           {d.customerId ? (
             <Link to={`/clientes/${d.customerId}`}>
               <strong>{d.customerName}</strong>
@@ -691,7 +1147,10 @@ export function DocumentView() {
           {d.paymentMethod && <div>Pagamento: {PAYMENT[d.paymentMethod]}</div>}
           {d.origin && (
             <div>
-              Origem: <Link to={`/vendas/documentos/${d.origin.id}`}>{d.origin.fullNumber}</Link>
+              Origem:{" "}
+              <Link to={`/vendas/documentos/${d.origin.id}`}>
+                {d.origin.fullNumber}
+              </Link>
             </div>
           )}
           {d.reason && <div className="muted">Motivo: {d.reason}</div>}
@@ -711,47 +1170,93 @@ export function DocumentView() {
               <span>Total</span>
               <span>{eur(d.grossTotal)}</span>
             </div>
-            {isInvoice && d.documentType !== 'FR' && d.documentType !== 'FS' && (
-              <div>
-                <span>Em aberto</span>
-                <strong>{eur(d.openAmount)}</strong>
-              </div>
-            )}
+            {isInvoice &&
+              d.documentType !== "FR" &&
+              d.documentType !== "FS" && (
+                <div>
+                  <span>Em aberto</span>
+                  <strong>{eur(d.openAmount)}</strong>
+                </div>
+              )}
           </div>
         </div>
       </div>
 
       {isMovement && <TransportCard d={d} />}
 
-      {d.status === 'A' && <div className="alert error mt">Anulado em {new Date(d.cancelledAt).toLocaleString('pt-PT')}: {d.cancelReason}</div>}
+      {d.status === "A" && (
+        <div className="alert error mt">
+          Anulado em {new Date(d.cancelledAt).toLocaleString("pt-PT")}:{" "}
+          {d.cancelReason}
+        </div>
+      )}
 
       {d.waiting && (
         <div className="sim-banner mt">
-          Em espera: parte desta encomenda já foi faturada ou expedida. O que falta entregar continua reservado à medida que entra stock e
-          volta ao picking em Logística → Picking.
+          Em espera: parte desta encomenda já foi faturada ou expedida. O que
+          falta entregar continua reservado à medida que entra stock e volta ao
+          picking em Logística → Picking.
         </div>
       )}
       <div className="card flush mt">
         <DataTable
           rows={d.lines}
           columns={[
-            { h: '#', r: (l: any) => l.lineNumber },
-            { h: 'Código', r: (l: any) => l.productCode },
-            { h: 'Descrição', r: (l: any) => <>{l.description}{l.exemptionCode && <div className="muted small">{l.exemptionCode} · {l.exemptionReason}</div>}</> },
-            { h: 'Qtd.', num: true, r: (l: any) => `${qty(l.quantity)} ${l.unit}` },
-            { h: 'Preço', num: true, r: (l: any) => eur(l.unitPrice) },
-            { h: 'Desc.', num: true, r: (l: any) => (Number(l.discountPct) ? `${n2(l.discountPct)}%` : '') },
-            { h: 'IVA', num: true, r: (l: any) => `${n2(l.taxPercentage)}%` },
-            { h: 'Total s/ IVA', num: true, r: (l: any) => eur(l.netAmount) },
-            ...(d.documentType === 'NE' && d.status === 'N'
+            { h: "#", r: (l: any) => l.lineNumber },
+            { h: "Código", r: (l: any) => l.productCode },
+            {
+              h: "Descrição",
+              r: (l: any) => (
+                <>
+                  {l.description}
+                  {l.exemptionCode && (
+                    <div className="muted small">
+                      {l.exemptionCode} · {l.exemptionReason}
+                    </div>
+                  )}
+                </>
+              ),
+            },
+            { h: "Qtd.", num: true, r: (l: any) => qty(l.quantity) },
+            { h: "Un.", r: (l: any) => l.unit },
+            { h: "Preço", num: true, r: (l: any) => eur(l.unitPrice) },
+            {
+              h: "Desc. 1",
+              num: true,
+              r: (l: any) => (Number(l.discountPct) ? pct(l.discountPct) : ""),
+            },
+            {
+              h: "Desc. 2",
+              num: true,
+              r: (l: any) =>
+                Number(l.discount2Pct) ? pct(l.discount2Pct) : "",
+            },
+            { h: "IVA", num: true, r: (l: any) => pct(l.taxPercentage) },
+            { h: "Total s/ IVA", num: true, r: (l: any) => eur(l.netAmount) },
+            ...(d.documentType === "NE" && d.status === "N"
               ? [
-                  { h: 'Por entregar', num: true, r: (l: any) => (Number(d.pending?.[l.id] ?? 0) > 0 ? <strong>{qty(d.pending[l.id])}</strong> : <span className="muted">—</span>) },
                   {
-                    h: 'Reservado',
+                    h: "Por entregar",
+                    num: true,
+                    r: (l: any) =>
+                      Number(d.pending?.[l.id] ?? 0) > 0 ? (
+                        <strong>{qty(d.pending[l.id])}</strong>
+                      ) : (
+                        <span className="muted">—</span>
+                      ),
+                  },
+                  {
+                    h: "Reservado",
                     num: true,
                     r: (l: any) => {
-                      const r = d.reservations?.find((x: any) => x.lineId === l.id);
-                      return r ? qty(r.quantity) : <span className="muted">—</span>;
+                      const r = d.reservations?.find(
+                        (x: any) => x.lineId === l.id,
+                      );
+                      return r ? (
+                        qty(r.quantity)
+                      ) : (
+                        <span className="muted">—</span>
+                      );
                     },
                   },
                 ]
@@ -765,18 +1270,24 @@ export function DocumentView() {
           <h3>Documentos relacionados</h3>
           {d.related.map((r: any) => (
             <div key={r.id}>
-              <Link to={`/vendas/documentos/${r.id}`}>{r.fullNumber}</Link> · {dmy(r.date)} · {eur(r.grossTotal)} <Badge value={r.status} label={STATUS[r.status]} />
+              <Link to={`/vendas/documentos/${r.id}`}>{r.fullNumber}</Link> ·{" "}
+              {dmy(r.date)} · {eur(r.grossTotal)}{" "}
+              <Badge value={r.status} label={STATUS[r.status]} />
             </div>
           ))}
           {d.payments.map((p: any) => (
             <div key={p.id}>
-              {p.fullNumber} · {dmy(p.date)} · {eur(p.amount)} <Badge value={p.status} label={STATUS[p.status]} />
+              {p.fullNumber} · {dmy(p.date)} · {eur(p.amount)}{" "}
+              <Badge value={p.status} label={STATUS[p.status]} />
             </div>
           ))}
         </div>
       )}
       {d.notes && <div className="card mt">{d.notes}</div>}
-      <div className="muted small mt">Hash (assinatura): {d.hash.slice(0, 40)}… · versão da chave {d.hashControl}</div>
+      <div className="muted small mt">
+        Hash (assinatura): {d.hash.slice(0, 40)}… · versão da chave{" "}
+        {d.hashControl}
+      </div>
 
       {cancelOpen && (
         <Modal
@@ -788,23 +1299,32 @@ export function DocumentView() {
               disabled={busy || !cancelReason.trim()}
               onClick={() =>
                 run(async () => {
-                  await post(`/documents/${d.id}/cancel`, { reason: cancelReason });
+                  await post(`/documents/${d.id}/cancel`, {
+                    reason: cancelReason,
+                  });
                   qc.invalidateQueries();
                   setCancelOpen(false);
-                }, 'Documento anulado')
+                }, "Documento anulado")
               }
             >
               Confirmar anulação
             </button>
           }
         >
-          <p>O documento fica com estado "Anulado", mantém a numeração e é exportado no SAF-T. Os movimentos de stock são estornados.</p>
+          <p>
+            O documento fica com estado "Anulado", mantém a numeração e é
+            exportado no SAF-T. Os movimentos de stock são estornados.
+          </p>
           <Field label="Motivo da anulação">
-            <input autoFocus value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+            <input
+              autoFocus
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+            />
           </Field>
         </Modal>
       )}
-      <button className="btn mt" onClick={() => nav('/vendas/documentos')}>
+      <button className="btn mt" onClick={() => nav("/vendas/documentos")}>
         ← Voltar à lista
       </button>
     </>
@@ -815,8 +1335,11 @@ function TransportCard({ d }: { d: any }) {
   const qc = useQueryClient();
   const { can } = useAuth();
   const { run, busy } = useAction();
-  const [code, setCode] = useState('');
-  const addr = (a: any) => [a?.address, [a?.postalCode, a?.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const [code, setCode] = useState("");
+  const addr = (a: any) =>
+    [a?.address, [a?.postalCode, a?.city].filter(Boolean).join(" ")]
+      .filter(Boolean)
+      .join(", ");
   const setStatus = (status: string) =>
     run(async () => {
       await post(`/documents/${d.id}/delivery`, { status });
@@ -824,9 +1347,12 @@ function TransportCard({ d }: { d: any }) {
     }, `Estado: ${DELIVERY[status]}`);
   return (
     <div className="card mt">
-      <div className="row" style={{ justifyContent: 'space-between' }}>
+      <div className="row" style={{ justifyContent: "space-between" }}>
         <h3 style={{ margin: 0 }}>Transporte</h3>
-        <Badge value={d.deliveryStatus} label={DELIVERY[d.deliveryStatus] ?? '—'} />
+        <Badge
+          value={d.deliveryStatus}
+          label={DELIVERY[d.deliveryStatus] ?? "—"}
+        />
       </div>
       <div className="grid grid-3 mt">
         <div>
@@ -839,31 +1365,55 @@ function TransportCard({ d }: { d: any }) {
         </div>
         <div>
           <div className="muted small">Início · fim · matrícula</div>
-          {dmyhm(d.movementStartTime)} {d.movementEndTime && `→ ${dmyhm(d.movementEndTime)}`} · {d.vehiclePlate || 'sem matrícula'}
+          {dmyhm(d.movementStartTime)}{" "}
+          {d.movementEndTime && `→ ${dmyhm(d.movementEndTime)}`} ·{" "}
+          {d.vehiclePlate || "sem matrícula"}
         </div>
       </div>
       <div className="row mt">
         <span className="muted small">Código AT:</span>
         {d.atDocCodeId ? (
           <strong>{d.atDocCodeId}</strong>
-        ) : d.status !== 'A' && can('MANAGER') ? (
+        ) : d.status !== "A" && can("MANAGER") ? (
           <>
-            <input style={{ maxWidth: 220 }} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Código devolvido pela AT" />
-            <button className="btn small" disabled={busy || !code.trim()} onClick={() => run(async () => { await post(`/documents/${d.id}/at-code`, { code }); qc.invalidateQueries(); }, 'Código AT registado')}>
+            <input
+              style={{ maxWidth: 220 }}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="Código devolvido pela AT"
+            />
+            <button
+              className="btn small"
+              disabled={busy || !code.trim()}
+              onClick={() =>
+                run(async () => {
+                  await post(`/documents/${d.id}/at-code`, { code });
+                  qc.invalidateQueries();
+                }, "Código AT registado")
+              }
+            >
               Registar
             </button>
-            <span className="muted small">Comunique a guia à AT (Portal das Finanças ou webservice) antes do início do transporte.</span>
+            <span className="muted small">
+              Comunique a guia à AT (Portal das Finanças ou webservice) antes do
+              início do transporte.
+            </span>
           </>
         ) : (
           <span className="muted">por comunicar</span>
         )}
       </div>
-      {d.status !== 'A' && (
+      {d.status !== "A" && (
         <div className="row mt">
           {Object.entries(DELIVERY)
             .filter(([k]) => k !== d.deliveryStatus)
             .map(([k, v]) => (
-              <button key={k} className="btn small" disabled={busy} onClick={() => setStatus(k)}>
+              <button
+                key={k}
+                className="btn small"
+                disabled={busy}
+                onClick={() => setStatus(k)}
+              >
                 {v}
               </button>
             ))}
@@ -879,12 +1429,18 @@ export function Receipts() {
   const [params] = useSearchParams();
   const { can } = useAuth();
   const { run, busy } = useAction();
-  const [open, setOpen] = useState(!!params.get('customer'));
-  const { data } = useQuery({ queryKey: ['receipts'], queryFn: () => get('/receipts') });
+  const [open, setOpen] = useState(!!params.get("customer"));
+  const { data } = useQuery({
+    queryKey: ["receipts"],
+    queryFn: () => get("/receipts"),
+  });
   const [view, setView] = useState<any>(null);
   return (
     <>
-      <PageHead title="Recibos" sub="Liquidação de faturas e notas de débito, com utilização de créditos de notas de crédito">
+      <PageHead
+        title="Recibos"
+        sub="Liquidação de faturas e notas de débito, com utilização de créditos de notas de crédito"
+      >
         <button className="btn primary" onClick={() => setOpen(true)}>
           + Novo recibo
         </button>
@@ -893,39 +1449,52 @@ export function Receipts() {
         <DataTable
           rows={data}
           onRow={(r: any) => get(`/receipts/${r.id}`).then(setView)}
-          rowClass={(r: any) => (r.status === 'A' ? 'cancelled' : '')}
+          rowClass={(r: any) => (r.status === "A" ? "cancelled" : "")}
           columns={[
-            { h: 'Número', r: (r: any) => <strong>{r.fullNumber}</strong> },
-            { h: 'Data', r: (r: any) => dmy(r.date) },
-            { h: 'Cliente', r: (r: any) => r.customerName },
-            { h: 'Pagamento', r: (r: any) => PAYMENT[r.paymentMethod] },
-            { h: 'Valor', num: true, r: (r: any) => eur(r.amount) },
-            { h: 'Estado', r: (r: any) => <Badge value={r.status} label={STATUS[r.status]} /> },
+            { h: "Número", r: (r: any) => <strong>{r.fullNumber}</strong> },
+            { h: "Data", r: (r: any) => dmy(r.date) },
+            { h: "Cliente", r: (r: any) => r.customerName },
+            { h: "Pagamento", r: (r: any) => PAYMENT[r.paymentMethod] },
+            { h: "Valor", num: true, r: (r: any) => eur(r.amount) },
+            {
+              h: "Estado",
+              r: (r: any) => (
+                <Badge value={r.status} label={STATUS[r.status]} />
+              ),
+            },
           ]}
         />
       </div>
-      {open && <ReceiptForm initialCustomer={params.get('customer')} onClose={() => setOpen(false)} />}
+      {open && (
+        <ReceiptForm
+          initialCustomer={params.get("customer")}
+          onClose={() => setOpen(false)}
+        />
+      )}
       {view && (
         <Modal
           title={`Recibo ${view.fullNumber}`}
           onClose={() => setView(null)}
           footer={
             <>
-              <button className="btn" onClick={() => run(() => openFile(`/receipts/${view.id}/pdf`))}>
+              <button
+                className="btn"
+                onClick={() => run(() => openFile(`/receipts/${view.id}/pdf`))}
+              >
                 PDF
               </button>
-              {view.status === 'N' && can('MANAGER') && (
+              {view.status === "N" && can("MANAGER") && (
                 <button
                   className="btn danger"
                   disabled={busy}
                   onClick={() => {
-                    const reason = prompt('Motivo da anulação do recibo');
+                    const reason = prompt("Motivo da anulação do recibo");
                     if (reason)
                       run(async () => {
                         await post(`/receipts/${view.id}/cancel`, { reason });
                         qc.invalidateQueries();
                         setView(null);
-                      }, 'Recibo anulado');
+                      }, "Recibo anulado");
                   }}
                 >
                   Anular
@@ -935,15 +1504,16 @@ export function Receipts() {
           }
         >
           <p>
-            {view.customerName} · {dmy(view.date)} · {PAYMENT[view.paymentMethod]} · ATCUD {view.atcud}
+            {view.customerName} · {dmy(view.date)} ·{" "}
+            {PAYMENT[view.paymentMethod]} · ATCUD {view.atcud}
           </p>
           <DataTable
             rows={view.lines}
             columns={[
-              { h: 'Documento', r: (l: any) => l.fullNumber },
-              { h: 'Data', r: (l: any) => dmy(l.date) },
-              { h: 'Total doc.', num: true, r: (l: any) => eur(l.grossTotal) },
-              { h: 'Liquidado', num: true, r: (l: any) => eur(l.amount) },
+              { h: "Documento", r: (l: any) => l.fullNumber },
+              { h: "Data", r: (l: any) => dmy(l.date) },
+              { h: "Total doc.", num: true, r: (l: any) => eur(l.grossTotal) },
+              { h: "Liquidado", num: true, r: (l: any) => eur(l.amount) },
             ]}
           />
           <p className="right">
@@ -955,23 +1525,42 @@ export function Receipts() {
   );
 }
 
-function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | null; onClose: () => void }) {
+function ReceiptForm({
+  initialCustomer,
+  onClose,
+}: {
+  initialCustomer: string | null;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const { run, busy } = useAction();
   const [customer, setCustomer] = useState<CustomerRef | null>(null);
-  const [method, setMethod] = useState('TB');
+  const [method, setMethod] = useState("TB");
   const [date, setDate] = useState(today());
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   useEffect(() => {
     if (initialCustomer) get(`/customers/${initialCustomer}`).then(setCustomer);
   }, [initialCustomer]);
-  const { data: docs } = useQuery({ queryKey: ['open', customer?.id], queryFn: () => get(`/receipts/open/${customer!.id}`), enabled: !!customer });
+  const { data: docs } = useQuery({
+    queryKey: ["open", customer?.id],
+    queryFn: () => get(`/receipts/open/${customer!.id}`),
+    enabled: !!customer,
+  });
   useEffect(() => {
-    if (docs) setAmounts(Object.fromEntries(docs.filter((d: any) => Number(d.openAmount) > 0).map((d: any) => [d.id, String(Number(d.openAmount))])));
+    if (docs)
+      setAmounts(
+        Object.fromEntries(
+          docs
+            .filter((d: any) => Number(d.openAmount) > 0)
+            .map((d: any) => [d.id, String(Number(d.openAmount))]),
+        ),
+      );
   }, [docs]);
   const total = Object.entries(amounts).reduce((s, [id, v]) => {
     const d = docs?.find((x: any) => x.id === id);
-    return s + (d?.documentType === 'NC' ? -Math.abs(Number(v)) : Number(v || 0));
+    return (
+      s + (d?.documentType === "NC" ? -Math.abs(Number(v)) : Number(v || 0))
+    );
   }, 0);
   return (
     <Modal
@@ -984,17 +1573,20 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
           disabled={busy || !customer || total <= 0}
           onClick={() =>
             run(async () => {
-              await post('/receipts', {
+              await post("/receipts", {
                 customerId: customer!.id,
                 paymentMethod: method,
                 date,
                 lines: Object.entries(amounts)
                   .filter(([, v]) => Number(v) !== 0)
-                  .map(([documentId, amount]) => ({ documentId, amount: String(Math.abs(Number(amount))) })),
+                  .map(([documentId, amount]) => ({
+                    documentId,
+                    amount: String(Math.abs(Number(amount))),
+                  })),
               });
               qc.invalidateQueries();
               onClose();
-            }, 'Recibo emitido')
+            }, "Recibo emitido")
           }
         >
           Emitir recibo de {eur(total)}
@@ -1003,10 +1595,19 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
     >
       <div className="form-grid">
         <Field label="Cliente" className="span-2">
-          <CustomerPicker value={customer} onChange={setCustomer} autoFocus={!initialCustomer} />
+          <CustomerPicker
+            value={customer}
+            onChange={setCustomer}
+            autoFocus={!initialCustomer}
+          />
         </Field>
         <Field label="Data">
-          <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
+          <input
+            type="date"
+            value={date}
+            max={today()}
+            onChange={(e) => setDate(e.target.value)}
+          />
         </Field>
         <Field label="Meio de pagamento">
           <select value={method} onChange={(e) => setMethod(e.target.value)}>
@@ -1025,7 +1626,7 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
             empty="Este cliente não tem documentos em aberto."
             columns={[
               {
-                h: '',
+                h: "",
                 r: (d: any) => (
                   <input
                     type="checkbox"
@@ -1033,7 +1634,8 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
                     onChange={(e) =>
                       setAmounts((a) => {
                         const n = { ...a };
-                        if (e.target.checked) n[d.id] = String(Math.abs(Number(d.openAmount)));
+                        if (e.target.checked)
+                          n[d.id] = String(Math.abs(Number(d.openAmount)));
                         else delete n[d.id];
                         return n;
                       })
@@ -1041,16 +1643,44 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
                   />
                 ),
               },
-              { h: 'Documento', r: (d: any) => d.fullNumber },
-              { h: 'Data', r: (d: any) => dmy(d.date) },
-              { h: 'Vencimento', r: (d: any) => (d.dueDate ? <span style={{ color: d.dueDate < today() ? 'var(--red)' : undefined }}>{dmy(d.dueDate)}</span> : '') },
-              { h: 'Total', num: true, r: (d: any) => eur(d.grossTotal) },
-              { h: 'Em aberto', num: true, r: (d: any) => eur(d.openAmount) },
+              { h: "Documento", r: (d: any) => d.fullNumber },
+              { h: "Data", r: (d: any) => dmy(d.date) },
               {
-                h: 'A liquidar',
+                h: "Vencimento",
+                r: (d: any) =>
+                  d.dueDate ? (
+                    <span
+                      style={{
+                        color: d.dueDate < today() ? "var(--red)" : undefined,
+                      }}
+                    >
+                      {dmy(d.dueDate)}
+                    </span>
+                  ) : (
+                    ""
+                  ),
+              },
+              { h: "Total", num: true, r: (d: any) => eur(d.grossTotal) },
+              { h: "Em aberto", num: true, r: (d: any) => eur(d.openAmount) },
+              {
+                h: "A liquidar",
                 num: true,
                 r: (d: any) =>
-                  d.id in amounts ? <input className="right" style={{ width: 110 }} value={amounts[d.id]} onChange={(e) => setAmounts((a) => ({ ...a, [d.id]: e.target.value.replace(',', '.') }))} /> : '',
+                  d.id in amounts ? (
+                    <input
+                      className="right"
+                      style={{ width: 110 }}
+                      value={amounts[d.id]}
+                      onChange={(e) =>
+                        setAmounts((a) => ({
+                          ...a,
+                          [d.id]: e.target.value.replace(",", "."),
+                        }))
+                      }
+                    />
+                  ) : (
+                    ""
+                  ),
               },
             ]}
           />
@@ -1064,9 +1694,10 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
 export function DocPreview({ doc }: { doc: any }) {
   return (
     <div className="doc-preview">
-      <div className="row" style={{ justifyContent: 'space-between' }}>
+      <div className="row" style={{ justifyContent: "space-between" }}>
         <div>
-          <strong>{doc.customerName}</strong> <span className="muted">NIF {doc.customerTaxId}</span>
+          <strong>{doc.customerName}</strong>{" "}
+          <span className="muted">NIF {doc.customerTaxId}</span>
         </div>
         <div className="muted">
           {dmy(doc.date)}
@@ -1094,14 +1725,19 @@ export function DocPreview({ doc }: { doc: any }) {
                 {qty(l.quantity)} {l.unit}
               </td>
               <td className="num">{eur(l.unitPrice)}</td>
-              <td className="num">{Number(l.discountPct) ? `${n2(l.discountPct)} %` : ''}</td>
+              <td className="num">
+                {[l.discountPct, l.discount2Pct]
+                  .filter((x) => Number(x))
+                  .map(pct)
+                  .join(" + ")}
+              </td>
               <td className="num">{n2(l.taxPercentage)} %</td>
               <td className="num">{eur(l.netAmount)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <div className="row" style={{ justifyContent: 'flex-end', gap: 24 }}>
+      <div className="row" style={{ justifyContent: "flex-end", gap: 24 }}>
         <span>Sem IVA {eur(doc.netTotal)}</span>
         <span>IVA {eur(doc.taxTotal)}</span>
         <strong>Total {eur(doc.grossTotal)}</strong>

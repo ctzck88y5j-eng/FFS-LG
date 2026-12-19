@@ -1,0 +1,1 @@
+ALTER TABLE "document_lines" ADD COLUMN "discount2_pct" numeric(5, 2) DEFAULT '0' NOT NULL;

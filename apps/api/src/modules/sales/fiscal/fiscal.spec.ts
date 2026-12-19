@@ -127,3 +127,17 @@ describe('Leitura do QR code (faturas de fornecedores)', () => {
     expect(parseQrCodeString('A:1*B:2')).toBeNull();
   });
 });
+
+describe('2.º desconto em cascata', () => {
+  it('aplica o 2.º desconto sobre o valor já descontado', () => {
+    // 10 × 10,00 = 100,00; −10% = 90,00; −5% = 85,50 → desconto 14,50
+    const t = computeTotals([{ quantity: 10, unitPrice: 10, discountPct: 10, discount2Pct: 5, taxPercentage: 23, taxCode: 'NOR', taxRegion: 'PT' }]);
+    expect(t.lines[0].discountAmount.toFixed(2)).toBe('14.50');
+    expect(t.netTotal.toFixed(2)).toBe('85.50');
+    expect(t.taxTotal.toFixed(2)).toBe('19.67');
+  });
+  it('sem 2.º desconto fica igual ao cálculo anterior', () => {
+    const t = computeTotals([{ quantity: 3, unitPrice: 1.99, discountPct: 7.5, taxPercentage: 6, taxCode: 'RED', taxRegion: 'PT' }]);
+    expect(t.lines[0].discountAmount.toFixed(2)).toBe('0.45');
+  });
+});

@@ -57,6 +57,13 @@
       "when": 1797716967393,
       "tag": "0007_locations",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797717737750,
+      "tag": "0008_discount2",
+      "breakpoints": true
     }
   ]
 }
