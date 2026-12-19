@@ -12,6 +12,7 @@ import { InventoryModule } from './modules/inventory/inventory.module';
 import { SimulationModule } from './modules/simulation/simulation.service';
 import { MasterDataModule } from './modules/master-data/master-data.module';
 import { HrModule } from './modules/hr/hr.module';
+import { OpenItemsModule } from './modules/open-items/open-items';
 import { PurchasesModule } from './modules/purchases/purchases.module';
 import { SalesModule } from './modules/sales/sales.module';
 import { TreasuryModule } from './modules/treasury/treasury.module';
@@ -35,6 +36,7 @@ import { TreasuryModule } from './modules/treasury/treasury.module';
     CrmModule,
     PurchasesModule,
     HrModule,
+    OpenItemsModule,
     CorrectionsModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],

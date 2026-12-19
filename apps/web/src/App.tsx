@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { CustomerOpenItems, SupplierOpenItems } from './pages/OpenItems';
 import { Layout } from './components/Layout';
 import { Loading } from './components/ui';
 import { useAuth } from './lib/auth';
@@ -29,6 +30,7 @@ export function App() {
         <Route path="vendas/documentos/:id" element={<DocumentView />} />
         <Route path="vendas/novo" element={<DocumentForm key={location.search} />} />
         <Route path="vendas/recibos" element={<Receipts />} />
+        <Route path="vendas/pendentes" element={<CustomerOpenItems />} />
         <Route path="clientes" element={<CustomerList />} />
         <Route path="clientes/:id" element={<CustomerView />} />
         <Route path="artigos" element={<Products />} />
@@ -40,6 +42,7 @@ export function App() {
         <Route path="compras/documentos/:id" element={<PurchaseView />} />
         <Route path="compras/novo" element={<PurchaseForm key={location.search} />} />
         <Route path="compras/pagamentos" element={<SupplierPayments />} />
+        <Route path="compras/pendentes" element={<SupplierOpenItems />} />
         <Route path="compras/fornecedores" element={<SupplierList />} />
         <Route path="compras/fornecedores/:id" element={<SupplierView />} />
         <Route path="compras/sugestao" element={<Reorder />} />

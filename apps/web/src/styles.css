@@ -351,3 +351,4 @@ table.lines .btn.icon { height: 34px; min-width: 34px; justify-content: center; 
 .card-pad { padding: 14px 16px; }
 .grid-4 { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 .folder-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+tr.sub-row td { background: var(--primary-bg); font-size: 13px; padding-top: 6px; padding-bottom: 6px; }

@@ -740,8 +740,12 @@ export function PurchaseView() {
 export function SupplierPayments() {
   const qc = useQueryClient();
   const { run, busy } = useAction();
-  const [form, setForm] = useState(false);
+  const [params] = useSearchParams();
+  const sid = params.get('supplier');
+  const [form, setForm] = useState(!!sid);
   const { data } = useQuery({ queryKey: ['supplier-payments'], queryFn: () => get('/purchases/payments') });
+  // vindo dos pendentes: abre o pagamento já com o fornecedor escolhido
+  const { data: preSupplier, isFetched } = useQuery({ queryKey: ['supplier', sid], queryFn: () => get(`/suppliers/${sid}`), enabled: !!sid });
   return (
     <>
       <PageHead title="Pagamentos a fornecedores" sub="Cada pagamento liquida faturas e créditos e regista a saída na tesouraria">
@@ -778,7 +782,7 @@ export function SupplierPayments() {
           ]}
         />
       </div>
-      {form && <PaymentForm onClose={() => setForm(false)} />}
+      {form && (!sid || isFetched) && <PaymentForm initialSupplier={preSupplier} onClose={() => setForm(false)} />}
     </>
   );
 }

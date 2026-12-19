@@ -10,6 +10,7 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
     items: [
       { to: '/vendas/documentos', label: 'Documentos' },
       { to: '/vendas/novo', label: 'Novo documento' },
+      { to: '/vendas/pendentes', label: 'Documentos pendentes' },
       { to: '/vendas/recibos', label: 'Recibos' },
       { to: '/clientes', label: 'Clientes' },
     ],
@@ -33,6 +34,7 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
     title: 'Compras',
     items: [
       { to: '/compras/documentos', label: 'Documentos de compra' },
+      { to: '/compras/pendentes', label: 'Documentos pendentes' },
       { to: '/compras/pagamentos', label: 'Pagamentos' },
       { to: '/compras/fornecedores', label: 'Fornecedores' },
       { to: '/compras/sugestao', label: 'Sugestão de encomenda' },
