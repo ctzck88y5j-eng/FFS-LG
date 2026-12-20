@@ -7,7 +7,7 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../
 import { bad, notFound } from '../../common/errors';
 import { todayIso } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { attachments, customers, documents, leads, proposals, tasks, visits } from '../../database/schema';
+import { attachments, customerSites, customers, documents, leads, proposals, tasks, visits } from '../../database/schema';
 import { ContactDto, CustomersService } from '../master-data/customers';
 
 export const LEAD_STATUS = ['Novo', 'Contactado', 'Em negociação', 'Convertido', 'Perdido'] as const;
@@ -35,6 +35,7 @@ class LeadDto {
 class VisitDto {
   @IsOptional() @IsUUID() customerId?: string;
   @IsOptional() @IsUUID() leadId?: string;
+  @IsOptional() @IsUUID() siteId?: string | null;
   @IsOptional() @IsUUID() salespersonId?: string | null;
   @IsDateString() date: string;
   @IsBoolean() ordered: boolean;
@@ -77,19 +78,29 @@ export class CrmService {
   }
 
   async getLead(companyId: string, id: string) {
-    const [l] = await this.db.select().from(leads).where(and(eq(leads.companyId, companyId), eq(leads.id, id)));
+    const [l] = await this.db
+      .select()
+      .from(leads)
+      .where(and(eq(leads.companyId, companyId), eq(leads.id, id)));
     if (!l) throw notFound('Prospeto');
     return l;
   }
 
   async createLead(companyId: string, dto: LeadDto) {
-    const [l] = await this.db.insert(leads).values({ ...dto, companyId } as never).returning();
+    const [l] = await this.db
+      .insert(leads)
+      .values({ ...dto, companyId } as never)
+      .returning();
     return l;
   }
 
   async updateLead(companyId: string, id: string, dto: LeadDto) {
     await this.getLead(companyId, id);
-    const [l] = await this.db.update(leads).set({ ...dto, updatedAt: new Date() } as never).where(eq(leads.id, id)).returning();
+    const [l] = await this.db
+      .update(leads)
+      .set({ ...dto, updatedAt: new Date() } as never)
+      .where(eq(leads.id, id))
+      .returning();
     return l;
   }
 
@@ -118,8 +129,14 @@ export class CrmService {
     });
     await this.db.update(leads).set({ status: 'Convertido', convertedCustomerId: c.id, updatedAt: new Date() }).where(eq(leads.id, id));
     // a pasta de documentos e as propostas do prospeto passam para o novo cliente
-    await this.db.update(attachments).set({ customerId: c.id }).where(and(eq(attachments.companyId, ctx.companyId), eq(attachments.leadId, id)));
-    await this.db.update(proposals).set({ customerId: c.id }).where(and(eq(proposals.companyId, ctx.companyId), eq(proposals.leadId, id)));
+    await this.db
+      .update(attachments)
+      .set({ customerId: c.id })
+      .where(and(eq(attachments.companyId, ctx.companyId), eq(attachments.leadId, id)));
+    await this.db
+      .update(proposals)
+      .set({ customerId: c.id })
+      .where(and(eq(proposals.companyId, ctx.companyId), eq(proposals.leadId, id)));
     await this.db.update(visits).set({ customerId: c.id }).where(eq(visits.leadId, id));
     await this.db.update(tasks).set({ customerId: c.id }).where(eq(tasks.leadId, id));
     await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CONVERT', entity: 'lead', entityId: id, data: { customerId: c.id } });
@@ -135,22 +152,32 @@ export class CrmService {
     if (f.to) conds.push(lte(visits.date, f.to));
     if (f.salespersonId) conds.push(eq(visits.salespersonId, f.salespersonId));
     return this.db
-      .select({ visit: visits, customerName: customers.name, leadName: leads.name })
+      .select({ visit: visits, customerName: customers.name, leadName: leads.name, siteName: customerSites.name })
       .from(visits)
       .leftJoin(customers, eq(customers.id, visits.customerId))
+      .leftJoin(customerSites, eq(customerSites.id, visits.siteId))
       .leftJoin(leads, eq(leads.id, visits.leadId))
       .where(and(...conds))
       .orderBy(desc(visits.date))
       .limit(1000)
-      .then((r) => r.map((x) => ({ ...x.visit, customerName: x.customerName, leadName: x.leadName })));
+      .then((r) => r.map((x) => ({ ...x.visit, customerName: x.customerName, leadName: x.leadName, siteName: x.siteName })));
   }
 
   async createVisit(ctx: CompanyContext, user: AuthUser, dto: VisitDto) {
     if (!dto.customerId === !dto.leadId) throw bad('Indique o cliente ou o prospeto (apenas um)');
     if (!dto.ordered && !dto.reason) throw bad('Indique o motivo de não haver encomenda');
+    let siteSp: string | null = null;
+    if (dto.siteId) {
+      const [st] = await this.db
+        .select()
+        .from(customerSites)
+        .where(and(eq(customerSites.companyId, ctx.companyId), eq(customerSites.id, dto.siteId)));
+      if (!st || st.customerId !== dto.customerId) throw bad('O estabelecimento não pertence a este cliente');
+      siteSp = st.salespersonId;
+    }
     const [v] = await this.db
       .insert(visits)
-      .values({ ...dto, companyId: ctx.companyId, salespersonId: dto.salespersonId ?? ctx.salespersonId, createdBy: user.id })
+      .values({ ...dto, companyId: ctx.companyId, salespersonId: dto.salespersonId ?? siteSp ?? ctx.salespersonId, createdBy: user.id })
       .returning();
     return v;
   }
@@ -167,15 +194,24 @@ export class CrmService {
     const today = todayIso();
     const spFilter = salespersonId ? sql`and c.salesperson_id = ${salespersonId}` : sql``;
     const spFilterL = salespersonId ? sql`and l.salesperson_id = ${salespersonId}` : sql``;
+    const spFilterS = salespersonId ? sql`and coalesce(s.salesperson_id, c.salesperson_id) = ${salespersonId}` : sql``;
     const r = await this.db.execute(sql`
-      select 'customer' as kind, c.id, c.name, c.city, c.segment, c.visit_order as "order", c.phone,
+      select 'customer' as kind, c.id, c.name, c.city, c.segment, c.visit_order as "order", c.phone, null::uuid as site_id, null::text as customer_name,
         (select max(v.date) from visits v where v.customer_id = c.id) as last_visit,
         (select max(d.date) from documents d where d.customer_id = c.id and d.status <> 'A' and d.document_type in ('FT','FR','FS')) as last_purchase,
         (select coalesce(sum(d.open_amount), 0) from documents d where d.customer_id = c.id and d.status = 'N' and d.due_date < ${today} and d.open_amount > 0) as overdue,
         (select count(*) from tasks t where t.customer_id = c.id and not t.done) as open_tasks
       from customers c where c.company_id = ${companyId} and c.active and c.visit_day = ${day} ${spFilter}
       union all
-      select 'lead', l.id, l.name, l.city, l.segment, null, l.phone,
+      select 'site', c.id, s.name, s.city, coalesce(nullif(s.type, ''), c.segment), s.visit_order, coalesce(nullif(s.phone, ''), c.phone), s.id, c.name,
+        (select max(v.date) from visits v where v.site_id = s.id),
+        (select max(d.date) from documents d where d.site_id = s.id and d.status <> 'A' and d.document_type in ('FT','FR','FS')),
+        (select coalesce(sum(d.open_amount), 0) from documents d where d.customer_id = c.id and d.status = 'N' and d.due_date < ${today} and d.open_amount > 0),
+        (select count(*) from tasks t where t.customer_id = c.id and not t.done)
+      from customer_sites s join customers c on c.id = s.customer_id
+      where s.company_id = ${companyId} and s.active and c.active and s.visit_day = ${day} ${spFilterS}
+      union all
+      select 'lead', l.id, l.name, l.city, l.segment, null, l.phone, null, null,
         (select max(v.date) from visits v where v.lead_id = l.id), null, 0,
         (select count(*) from tasks t where t.lead_id = l.id and not t.done)
       from leads l where l.company_id = ${companyId} and l.visit_day = ${day} and l.status not in ('Convertido','Perdido') ${spFilterL}
@@ -200,15 +236,25 @@ export class CrmService {
   }
 
   async createTask(ctx: CompanyContext, user: AuthUser, dto: TaskDto) {
-    const [t] = await this.db.insert(tasks).values({ ...dto, companyId: ctx.companyId, createdBy: user.id, doneAt: dto.done ? new Date() : null }).returning();
+    const [t] = await this.db
+      .insert(tasks)
+      .values({ ...dto, companyId: ctx.companyId, createdBy: user.id, doneAt: dto.done ? new Date() : null })
+      .returning();
     return t;
   }
 
   async updateTask(companyId: string, id: string, dto: TaskDto) {
-    const [cur] = await this.db.select().from(tasks).where(and(eq(tasks.companyId, companyId), eq(tasks.id, id)));
+    const [cur] = await this.db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.companyId, companyId), eq(tasks.id, id)));
     if (!cur) throw notFound('Pendente');
     const doneAt = dto.done ? (cur.doneAt ?? new Date()) : null;
-    const [t] = await this.db.update(tasks).set({ ...dto, doneAt }).where(eq(tasks.id, id)).returning();
+    const [t] = await this.db
+      .update(tasks)
+      .set({ ...dto, doneAt })
+      .where(eq(tasks.id, id))
+      .returning();
     return t;
   }
 
@@ -263,7 +309,13 @@ export class CrmController {
     return this.svc.convertLead(c, u, id);
   }
 
-  @Get('visits') visits(@Company() c: CompanyContext, @Query('customerId') customerId?: string, @Query('leadId') leadId?: string, @Query('from') from?: string, @Query('to') to?: string) {
+  @Get('visits') visits(
+    @Company() c: CompanyContext,
+    @Query('customerId') customerId?: string,
+    @Query('leadId') leadId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
     return this.svc.listVisits(c.companyId, { customerId, leadId, from, to });
   }
   @Post('visits') createVisit(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: VisitDto) {

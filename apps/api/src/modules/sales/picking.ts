@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { PDFDocument } from 'pdf-lib';
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsIn, IsNumberString, IsOptional, IsString, IsUUID, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsNumberString, IsOptional, IsString, IsUUID, ValidateNested } from 'class-validator';
 import Decimal from 'decimal.js';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { AuditService } from '../../common/audit.service';
@@ -10,7 +10,8 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../
 import { bad, notFound } from '../../common/errors';
 import { dec, s4 } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { documentLines, documents, pickingLines, pickingListOrders, pickingLists, productLocations, products, stockReservations } from '../../database/schema';
+import { documentLines, documents, pickingLines, pickingListOrders, pickingLists, productLocations, products, stockReservations, vehicles } from '../../database/schema';
+import { loadCheck } from '../master-data/vehicles';
 import { CompaniesService } from '../../core/companies';
 import { InventoryService } from '../inventory/inventory.service';
 import { DocumentsService } from './documents.service';
@@ -40,6 +41,15 @@ class PickedProductDto {
   @IsUUID() productId!: string;
   @IsNumberString() picked!: string;
 }
+class VehicleDto {
+  @IsOptional() @IsUUID() vehicleId!: string | null;
+}
+class InvoicePickingDto {
+  /** Confirma a emissão mesmo com excesso de carga na viatura */
+  @IsOptional() @IsBoolean() force?: boolean;
+  /** FT fatura (por omissão) ou GT guia de transporte */
+  @IsOptional() @IsIn(['FT', 'GT']) documentType?: 'FT' | 'GT';
+}
 class CompletePickingDto {
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => PickedLineDto) lines?: PickedLineDto[];
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => PickedProductDto) products?: PickedProductDto[];
@@ -60,20 +70,28 @@ export class PickingService {
    * Fatura as encomendas de uma lista de picking concluída, com as quantidades separadas.
    * Cada encomenda é faturada à parte: um erro numa não impede as outras.
    */
-  async invoice(ctx: CompanyContext, user: AuthUser, id: string) {
+  async invoice(ctx: CompanyContext, user: AuthUser, id: string, dto: InvoicePickingDto = {}) {
     const p = await this.get(ctx.companyId, id);
     if (p.status !== 'DONE') throw bad('Conclua o picking antes de faturar');
+    const type = dto.documentType ?? 'FT';
+    const fleet = await this.db
+      .select({ id: vehicles.id })
+      .from(vehicles)
+      .where(and(eq(vehicles.companyId, ctx.companyId), eq(vehicles.active, true)))
+      .limit(1);
+    if (fleet.length && !p.vehicleId) throw bad('Atribua a viatura antes de emitir os documentos');
+    if (p.load.level === 'over' && !dto.force) throw bad(`${p.load.message}. Confirme para emitir assim mesmo.`);
     const invoices: { orderId: string; order: string; id: string; fullNumber: string; grossTotal: string }[] = [];
     const errors: { order: string; message: string }[] = [];
     for (const o of p.orders) {
       if (!o.ready) continue; // em espera sem nada separado, ou já faturada
       try {
-        const tpl = await this.docs.template(ctx.companyId, o.id, 'FT');
+        const tpl = await this.docs.template(ctx.companyId, o.id, type);
         if (!tpl.lines.length) {
           errors.push({ order: o.fullNumber, message: 'Nada foi separado: a encomenda continua em aberto' });
           continue;
         }
-        const ft = await this.docs.issue(ctx, user, { ...tpl, documentType: 'FT', shipTo: undefined } as any);
+        const ft = await this.docs.issue(ctx, user, { ...tpl, documentType: type, shipTo: undefined, vehicleId: p.vehicleId ?? null } as any);
         invoices.push({ orderId: o.id, order: o.fullNumber, id: ft.id, fullNumber: ft.fullNumber, grossTotal: ft.grossTotal });
       } catch (e) {
         errors.push({ order: o.fullNumber, message: (e as Error).message });
@@ -88,9 +106,23 @@ export class PickingService {
     const ids = p.orders.map((o) => o.id);
     if (!ids.length) return [];
     return this.db
-      .select({ id: documents.id, fullNumber: documents.fullNumber, grossTotal: documents.grossTotal, status: documents.status, originDocumentId: documents.originDocumentId, customerName: documents.customerName })
+      .select({
+        id: documents.id,
+        fullNumber: documents.fullNumber,
+        grossTotal: documents.grossTotal,
+        status: documents.status,
+        originDocumentId: documents.originDocumentId,
+        customerName: documents.customerName,
+      })
       .from(documents)
-      .where(and(eq(documents.companyId, companyId), inArray(documents.originDocumentId, ids), inArray(documents.documentType, ['FT', 'FS', 'FR']), sql`${documents.status} <> 'A'`))
+      .where(
+        and(
+          eq(documents.companyId, companyId),
+          inArray(documents.originDocumentId, ids),
+          inArray(documents.documentType, ['FT', 'FS', 'FR', 'GT']),
+          sql`${documents.status} <> 'A'`,
+        ),
+      )
       .orderBy(asc(documents.number));
   }
 
@@ -129,7 +161,10 @@ export class PickingService {
       .where(and(eq(documents.companyId, companyId), eq(documents.documentType, 'NE'), eq(documents.status, 'N')))
       .groupBy(documents.id)
       .orderBy(asc(documents.date), asc(documents.systemEntryDate), asc(documents.number));
-    const inLists = await this.activeLists(companyId, rows.map((r) => r.id));
+    const inLists = await this.activeLists(
+      companyId,
+      rows.map((r) => r.id),
+    );
     return rows.map((r) => {
       const list = inLists.get(r.id);
       const ordered = dec(r.ordered);
@@ -170,18 +205,31 @@ export class PickingService {
         createdAt: pickingLists.createdAt,
         completedAt: pickingLists.completedAt,
         orders: sql<number>`(select count(*)::int from picking_list_orders o where o.picking_id = ${pickingLists.id})`,
+        vehiclePlate: vehicles.plate,
       })
       .from(pickingLists)
+      .leftJoin(vehicles, eq(vehicles.id, pickingLists.vehicleId))
       .where(eq(pickingLists.companyId, companyId))
       .orderBy(desc(pickingLists.number))
       .limit(200);
   }
 
   async get(companyId: string, id: string) {
-    const [list] = await this.db.select().from(pickingLists).where(and(eq(pickingLists.companyId, companyId), eq(pickingLists.id, id)));
+    const [list] = await this.db
+      .select()
+      .from(pickingLists)
+      .where(and(eq(pickingLists.companyId, companyId), eq(pickingLists.id, id)));
     if (!list) throw notFound('Lista de picking');
     const orders = await this.db
-      .select({ id: documents.id, fullNumber: documents.fullNumber, date: documents.date, customerName: documents.customerName, customerCity: documents.customerCity, status: documents.status })
+      .select({
+        id: documents.id,
+        fullNumber: documents.fullNumber,
+        date: documents.date,
+        customerName: documents.customerName,
+        customerCity: documents.customerCity,
+        siteName: documents.siteName,
+        status: documents.status,
+      })
       .from(pickingListOrders)
       .innerJoin(documents, eq(documents.id, pickingListOrders.documentId))
       .where(eq(pickingListOrders.pickingId, id))
@@ -204,6 +252,7 @@ export class PickingService {
             resReserved: stockReservations.quantity,
             resPicked: stockReservations.pickedQuantity,
             trackStock: products.trackStock,
+            weightKg: products.weightKg,
             aisle: productLocations.aisle,
             rack: productLocations.rack,
             level: productLocations.level,
@@ -238,28 +287,80 @@ export class PickingService {
         .sort((a, b) => compareLocation(a, b) || a.code.localeCompare(b.code) || a.lineNumber - b.lineNumber),
     }));
     // TOTAL: agrupado por artigo, com a distribuição pelas encomendas
-    const byProduct = new Map<string, { productId: string; code: string; description: string; unit: string; aisle: string; rack: string; level: string; location: string; ordered: Decimal; reserved: Decimal; picked: Decimal | null; orders: { documentId: string; fullNumber: string; customerName: string; reservationId: string | null; ordered: string; reserved: string; picked: string | null }[] }>();
+    const byProduct = new Map<
+      string,
+      {
+        productId: string;
+        code: string;
+        description: string;
+        unit: string;
+        aisle: string;
+        rack: string;
+        level: string;
+        location: string;
+        ordered: Decimal;
+        reserved: Decimal;
+        picked: Decimal | null;
+        orders: { documentId: string; fullNumber: string; customerName: string; reservationId: string | null; ordered: string; reserved: string; picked: string | null }[];
+      }
+    >();
     for (const l of [...lines].sort((a, b) => (order.get(a.documentId) ?? 0) - (order.get(b.documentId) ?? 0))) {
       if (!l.trackStock || !l.productId) continue;
       const o = orders.find((x) => x.id === l.documentId)!;
-      const p = byProduct.get(l.productId) ?? { productId: l.productId, code: l.code, description: l.description, unit: l.unit, aisle: l.aisle ?? '', rack: l.rack ?? '', level: l.level ?? '', location: locationLabel(l), ordered: new Decimal(0), reserved: new Decimal(0), picked: null, orders: [] };
+      const p = byProduct.get(l.productId) ?? {
+        productId: l.productId,
+        code: l.code,
+        description: l.description,
+        unit: l.unit,
+        aisle: l.aisle ?? '',
+        rack: l.rack ?? '',
+        level: l.level ?? '',
+        location: locationLabel(l),
+        ordered: new Decimal(0),
+        reserved: new Decimal(0),
+        picked: null,
+        orders: [],
+      };
       p.ordered = p.ordered.plus(dec(l.ordered));
       p.reserved = p.reserved.plus(dec(l.reserved));
       if (l.picked != null) p.picked = (p.picked ?? new Decimal(0)).plus(dec(l.picked));
-      p.orders.push({ documentId: o.id, fullNumber: o.fullNumber, customerName: o.customerName, reservationId: l.reservationId, ordered: l.ordered, reserved: l.reserved ?? '0', picked: l.picked });
+      p.orders.push({
+        documentId: o.id,
+        fullNumber: o.fullNumber,
+        customerName: o.customerName,
+        reservationId: l.reservationId,
+        ordered: l.ordered,
+        reserved: l.reserved ?? '0',
+        picked: l.picked,
+      });
       byProduct.set(l.productId, p);
     }
     const productsList = [...byProduct.values()]
       .sort((a, b) => compareLocation(a, b) || a.code.localeCompare(b.code))
       .map((p) => ({ ...p, ordered: p.ordered.toString(), reserved: p.reserved.toString(), picked: p.picked?.toString() ?? null }));
-    return { ...list, orders: byOrder, products: productsList };
+    // Carga: peso das quantidades separadas (ou reservadas, enquanto em preparação)
+    let weight = new Decimal(0);
+    let missingWeight = 0;
+    for (const l of lines) {
+      if (!l.trackStock) continue;
+      const q = dec(l.picked ?? l.reserved ?? 0);
+      if (q.lte(0)) continue;
+      if (dec(l.weightKg).lte(0)) missingWeight++;
+      weight = weight.plus(q.times(dec(l.weightKg)));
+    }
+    const [vehicle] = list.vehicleId ? await this.db.select().from(vehicles).where(eq(vehicles.id, list.vehicleId)) : [];
+    const load = { ...loadCheck(weight, vehicle), missingWeight };
+    return { ...list, orders: byOrder, products: productsList, vehicle: vehicle ?? null, load };
   }
 
   async create(ctx: CompanyContext, user: AuthUser, dto: CreatePickingDto) {
     const ids = [...new Set(dto.documentIds)];
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'picking:' + ctx.companyId}))`);
-      const docs = await tx.select().from(documents).where(and(eq(documents.companyId, ctx.companyId), inArray(documents.id, ids)));
+      const docs = await tx
+        .select()
+        .from(documents)
+        .where(and(eq(documents.companyId, ctx.companyId), inArray(documents.id, ids)));
       if (docs.length !== ids.length) throw notFound('Encomenda');
       for (const d of docs) {
         if (d.documentType !== 'NE') throw bad(`${d.fullNumber} não é uma nota de encomenda`);
@@ -296,7 +397,10 @@ export class PickingService {
         .values({ companyId: ctx.companyId, number: next, mode: dto.mode, warehouseId: docs[0].warehouseId, notes: dto.notes ?? '', createdBy: user.id })
         .returning();
       await tx.insert(pickingListOrders).values(ids.map((documentId) => ({ companyId: ctx.companyId, pickingId: list.id, documentId })));
-      await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'picking', entityId: list.id, data: { number: next, mode: dto.mode, orders: ids.length } }, tx);
+      await this.audit.log(
+        { companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'picking', entityId: list.id, data: { number: next, mode: dto.mode, orders: ids.length } },
+        tx,
+      );
       return list;
     });
   }
@@ -307,7 +411,11 @@ export class PickingService {
    */
   async complete(ctx: CompanyContext, user: AuthUser, id: string, dto: CompletePickingDto) {
     return this.db.transaction(async (tx) => {
-      const [list] = await tx.select().from(pickingLists).where(and(eq(pickingLists.companyId, ctx.companyId), eq(pickingLists.id, id))).for('update');
+      const [list] = await tx
+        .select()
+        .from(pickingLists)
+        .where(and(eq(pickingLists.companyId, ctx.companyId), eq(pickingLists.id, id)))
+        .for('update');
       if (!list) throw notFound('Lista de picking');
       if (list.status !== 'OPEN') throw bad('A lista de picking já não está em preparação');
       const res = await tx
@@ -323,7 +431,10 @@ export class PickingService {
           const rs = open.filter((r) => r.productId === p.productId);
           const total = rs.reduce((s, r) => s.plus(dec(r.quantity)), new Decimal(0));
           if (dec(p.picked).gt(total)) throw bad(`Quantidade separada superior à reservada (${total.toString()})`);
-          distribute(p.picked, rs.map((r) => r.quantity)).forEach((q, i) => picked.set(rs[i].id, q));
+          distribute(
+            p.picked,
+            rs.map((r) => r.quantity),
+          ).forEach((q, i) => picked.set(rs[i].id, q));
         }
       }
       for (const l of dto.lines ?? []) {
@@ -337,7 +448,16 @@ export class PickingService {
         const q = picked.get(r.id)!;
         await tx
           .insert(pickingLines)
-          .values({ companyId: ctx.companyId, pickingId: id, documentId: r.documentId, lineId: r.lineId, productId: r.productId, ordered: r.ordered, reserved: r.quantity, picked: s4(q) })
+          .values({
+            companyId: ctx.companyId,
+            pickingId: id,
+            documentId: r.documentId,
+            lineId: r.lineId,
+            productId: r.productId,
+            ordered: r.ordered,
+            reserved: r.quantity,
+            picked: s4(q),
+          })
           .onConflictDoNothing();
         // o que não foi encontrado deixa de estar reservado
         // nada encontrado: a linha volta a ficar à espera de stock (não vai para a fatura)
@@ -352,13 +472,42 @@ export class PickingService {
     });
   }
 
+  /** Atribui a viatura à lista (antes de emitir as faturas ou guias). Devolve a verificação da carga. */
+  async setVehicle(ctx: CompanyContext, user: AuthUser, id: string, vehicleId: string | null) {
+    const [list] = await this.db
+      .select()
+      .from(pickingLists)
+      .where(and(eq(pickingLists.companyId, ctx.companyId), eq(pickingLists.id, id)));
+    if (!list) throw notFound('Lista de picking');
+    if (list.status === 'CANCELLED') throw bad('Lista cancelada');
+    if (vehicleId) {
+      const [v] = await this.db
+        .select()
+        .from(vehicles)
+        .where(and(eq(vehicles.companyId, ctx.companyId), eq(vehicles.id, vehicleId)));
+      if (!v) throw notFound('Viatura');
+      if (!v.active) throw bad('Viatura inativa');
+    }
+    await this.db.update(pickingLists).set({ vehicleId }).where(eq(pickingLists.id, id));
+    await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'picking', entityId: id, data: { number: list.number, vehicleId } });
+    const p = await this.get(ctx.companyId, id);
+    return { vehicle: p.vehicle, load: p.load };
+  }
+
   async cancel(ctx: CompanyContext, user: AuthUser, id: string) {
     return this.db.transaction(async (tx) => {
-      const [list] = await tx.select().from(pickingLists).where(and(eq(pickingLists.companyId, ctx.companyId), eq(pickingLists.id, id))).for('update');
+      const [list] = await tx
+        .select()
+        .from(pickingLists)
+        .where(and(eq(pickingLists.companyId, ctx.companyId), eq(pickingLists.id, id)))
+        .for('update');
       if (!list) throw notFound('Lista de picking');
       if (list.status !== 'OPEN') throw bad('Só se cancelam listas em preparação');
       await tx.update(pickingLists).set({ status: 'CANCELLED' }).where(eq(pickingLists.id, id));
-      await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'picking', entityId: id, data: { number: list.number, status: 'CANCELLED' } }, tx);
+      await this.audit.log(
+        { companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'picking', entityId: id, data: { number: list.number, status: 'CANCELLED' } },
+        tx,
+      );
       return { ok: true };
     });
   }
@@ -389,8 +538,11 @@ export class PickingController {
   @Post(':id/complete') complete(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CompletePickingDto) {
     return this.picking.complete(c, u, id, dto);
   }
-  @Post(':id/invoice') invoice(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.picking.invoice(c, u, id);
+  @Post(':id/invoice') invoice(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InvoicePickingDto) {
+    return this.picking.invoice(c, u, id, dto);
+  }
+  @Put(':id/vehicle') vehicle(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: VehicleDto) {
+    return this.picking.setVehicle(c, u, id, dto.vehicleId ?? null);
   }
   @Get(':id/invoices') invoices(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.picking.invoicesOf(c.companyId, id);
@@ -405,4 +557,3 @@ export class PickingController {
     return this.picking.cancel(c, u, id);
   }
 }
-

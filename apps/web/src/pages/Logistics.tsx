@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { get, openFile, post, qs } from '../lib/api';
+import { get, openFile, post, put, qs } from '../lib/api';
+import { fmtKg, LoadMeter } from '../components/Load';
 import { DELIVERY, DOC_NAMES, dmy, dmyhm, eur, MOVEMENT_TYPES, qty, STATUS } from '../lib/format';
 import { Badge, DataTable, Field, Loading, PageHead, PrintPage, useAction } from '../components/ui';
 
@@ -283,13 +284,28 @@ export function PickingView() {
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<{ order: string; message: string }[]>([]);
   const { data: invoices = [] } = useQuery({ queryKey: ['picking-invoices', id], queryFn: () => get<any[]>(`/picking/${id}/invoices`), enabled: p?.status === 'DONE' });
+  const { data: vehicles = [] } = useQuery<any[]>({ queryKey: ['vehicles'], queryFn: () => get('/vehicles') });
   if (!p) return <Loading />;
+  const setVehicle = (vehicleId: string) =>
+    run(async () => {
+      const r = await put<any>(`/picking/${id}/vehicle`, { vehicleId: vehicleId || null });
+      await qc.invalidateQueries({ queryKey: ['picking', id] });
+      if (r.load?.level === 'over') window.alert(`⚠ ${r.load.message}`);
+    });
   const toInvoice = p.orders.filter((o: any) => o.ready).length;
   const printInvoices = () => run(() => openFile(`/picking/${id}/invoices.pdf`));
-  const invoiceAll = () =>
+  const needsVehicle = vehicles.length > 0 && !p.vehicleId;
+  const invoiceAll = (documentType: 'FT' | 'GT' = 'FT') =>
     run(async () => {
-      if (!window.confirm(`Emitir ${toInvoice} fatura(s) com as quantidades separadas? As notas de encomenda passam a faturadas.`)) return;
-      const r = await post<{ invoices: any[]; errors: { order: string; message: string }[] }>(`/picking/${id}/invoice`, {});
+      if (needsVehicle) throw new Error('Atribua primeiro a viatura');
+      const what = documentType === 'FT' ? `${toInvoice} fatura(s)` : `${toInvoice} guia(s) de transporte`;
+      if (!window.confirm(`Emitir ${what} com as quantidades separadas?`)) return;
+      let force = false;
+      if (p.load?.level === 'over') {
+        if (!window.confirm(`⚠ ${p.load.message}.\n\nQuer emitir assim mesmo?`)) return;
+        force = true;
+      }
+      const r = await post<{ invoices: any[]; errors: { order: string; message: string }[] }>(`/picking/${id}/invoice`, { documentType, force });
       setErrors(r.errors);
       await qc.invalidateQueries();
       return r;
@@ -420,6 +436,7 @@ export function PickingView() {
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <h3 style={{ margin: 0 }}>
                 {o.fullNumber} · {o.customerName}
+                {o.siteName && <span className="muted small"> · 🏪 {o.siteName}</span>}
               </h3>
               <span className="muted small">
                 {dmy(o.date)} · {o.customerCity}
@@ -454,10 +471,37 @@ export function PickingView() {
           </div>
         ))
       )}
+      {p.status !== 'CANCELLED' && (
+        <div className="card" style={{ marginTop: 16 }}>
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ margin: 0 }}>🚚 Viatura e carga</h3>
+            <select className="no-print" aria-label="Viatura" value={p.vehicleId ?? ''} onChange={(e) => setVehicle(e.target.value)} disabled={busy} style={{ maxWidth: 320 }}>
+              <option value="">— escolher viatura —</option>
+              {vehicles.map((v: any) => (
+                <option key={v.id} value={v.id}>
+                  {v.plate} · {v.description} · carga útil {fmtKg(v.capacityKg)}
+                </option>
+              ))}
+            </select>
+          </div>
+          {vehicles.length === 0 && <p className="muted small">Sem viaturas registadas. Registe a frota em Configuração › Viaturas para controlar a carga.</p>}
+          <div className="mt">
+            <LoadMeter
+              weight={Number(p.load?.weightKg ?? 0)}
+              vehicle={p.vehicle ? { ...p.vehicle, capacityKg: p.load?.payloadKg ?? '0' } : null}
+              missing={p.load?.missingWeight ?? 0}
+            />
+          </div>
+          <p className="muted small">
+            {open ? 'Peso calculado com as quantidades reservadas; ao concluir, passa a contar o que foi separado.' : 'Peso das quantidades separadas.'} O peso de cada artigo vem
+            da ficha do artigo (peso bruto por unidade).
+          </p>
+        </div>
+      )}
       {p.status === 'DONE' && (
         <div className="card no-print" style={{ marginTop: 16 }}>
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-            <h3 style={{ margin: 0 }}>Faturar</h3>
+            <h3 style={{ margin: 0 }}>Faturar / emitir guias</h3>
             <div className="row">
               {invoices.length > 0 && (
                 <button className="btn" disabled={busy} onClick={printInvoices}>
@@ -465,9 +509,14 @@ export function PickingView() {
                 </button>
               )}
               {toInvoice > 0 && (
-                <button className="btn primary" disabled={busy} onClick={invoiceAll}>
-                  Faturar {toInvoice === 1 ? 'a encomenda' : `as ${toInvoice} encomendas`}
-                </button>
+                <>
+                  <button className="btn" disabled={busy || needsVehicle} onClick={() => invoiceAll('GT')}>
+                    Guias de transporte
+                  </button>
+                  <button className="btn primary" disabled={busy || needsVehicle} onClick={() => invoiceAll('FT')}>
+                    Faturar {toInvoice === 1 ? 'a encomenda' : `as ${toInvoice} encomendas`}
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -476,6 +525,8 @@ export function PickingView() {
             reservado quando entrar stock.
             {invoices.length > 0 && ' Depois de faturar, toque em «Imprimir faturas» para as abrir todas num só PDF.'}
           </p>
+          {needsVehicle && toInvoice > 0 && <div className="scan-warn">Atribua a viatura (acima) antes de emitir as faturas ou guias.</div>}
+          {p.load?.level === 'over' && <div className="scan-warn">⚠ {p.load.message}</div>}
           {errors.map((e) => (
             <div key={e.order} className="scan-warn">
               {e.order}: {e.message}

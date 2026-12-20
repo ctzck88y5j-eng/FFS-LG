@@ -18,11 +18,15 @@ export interface SalesFilter {
   partnerId?: string;
   segment?: string;
   city?: string;
+  siteId?: string;
+  siteType?: string;
 }
 
 const SIGN = sql.raw(`(case when d.document_type = 'NC' then -1 else 1 end)`);
 const SALES = sql.raw(`d.status = 'N' and d.document_type in ('FT','FS','FR','ND','NC')`);
-const CITY = sql.raw(`coalesce(nullif(c.city, ''), nullif(d.customer_city, ''), '(sem localidade)')`);
+const CITY = sql.raw(`coalesce(nullif(s.city, ''), nullif(c.city, ''), nullif(d.customer_city, ''), '(sem localidade)')`);
+/** Tipo de estabelecimento: o do estabelecimento; sem estabelecimento, o segmento do cliente */
+const SITE_TYPE = sql.raw(`coalesce(nullif(s.type, ''), nullif(c.segment, ''), '(sem tipo)')`);
 const SEGMENT = sql.raw(`coalesce(nullif(c.segment, ''), '(sem segmento)')`);
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
@@ -44,6 +48,8 @@ export class SalesAnalyticsService {
     if (f.partnerId) c.push(f.partnerId === 'none' ? sql`p.partner_id is null` : sql`p.partner_id = ${f.partnerId}`);
     if (f.segment) c.push(sql`${SEGMENT} = ${f.segment}`);
     if (f.city) c.push(sql`${CITY} = ${f.city}`);
+    if (f.siteId) c.push(f.siteId === 'none' ? sql`d.site_id is null` : sql`d.site_id = ${f.siteId}`);
+    if (f.siteType) c.push(sql`${SITE_TYPE} = ${f.siteType}`);
     return sql.join(c, sql` and `);
   }
 
@@ -52,7 +58,7 @@ export class SalesAnalyticsService {
     const fams = await this.db.select().from(productFamilies).where(eq(productFamilies.companyId, companyId));
     const tree = buildTree(fams);
     const W = await this.dims(companyId, f, tree);
-    const FROM = sql`from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id left join customers c on c.id = d.customer_id`;
+    const FROM = sql`from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id left join customers c on c.id = d.customer_id left join customer_sites s on s.id = d.site_id`;
     const inPeriods = sql`((d.date between ${P.from} and ${P.to}) or (d.date between ${P.pfrom} and ${P.pto}))`;
     const per = sql`case when d.date between ${P.from} and ${P.to} then 'c' else 'p' end`;
 
@@ -61,15 +67,16 @@ export class SalesAnalyticsService {
       this.db,
       sql`select ${per} as per, d.date::text as date, d.customer_id, max(d.customer_name) as customer_name, d.salesperson_id, l.product_id,
             max(l.product_code) as product_code, max(l.description) as product_desc, ${CITY} as city, ${SEGMENT} as segment,
+            d.site_id, max(d.site_name) as site_name, ${SITE_TYPE} as site_type,
             sum(${SIGN} * l.net_amount) as net, sum(${SIGN} * l.quantity * l.unit_cost) as cost, sum(${SIGN} * l.quantity) as qty,
             sum(${SIGN} * l.gross_amount) as gross, count(*) as lines
           ${FROM} where ${W} and ${inPeriods}
-          group by 1, 2, 3, 5, 6, 9, 10`,
+          group by 1, 2, 3, 5, 6, 9, 10, 11, 13`,
     );
     // documentos (para nº de documentos, ticket médio, devoluções e mapa dia × hora)
     const docRows = await rows<any>(
       this.db,
-      sql`select ${per} as per, d.id, d.date::text as date, d.document_type, d.customer_id, d.salesperson_id,
+      sql`select ${per} as per, d.id, d.date::text as date, d.document_type, d.customer_id, d.salesperson_id, d.site_id,
             extract(dow from d.date)::int as dow, extract(hour from d.system_entry_date at time zone 'Europe/Lisbon')::int as hour,
             sum(${SIGN} * l.net_amount) as net
           ${FROM} where ${W} and ${inPeriods} group by d.id`,
@@ -111,8 +118,10 @@ export class SalesAnalyticsService {
       salesperson: new Agg(zero),
       city: new Agg(zero),
       segment: new Agg(zero),
+      site: new Agg(zero),
+      siteType: new Agg(zero),
     };
-    const labels = { customer: new Map<string, string>(), product: new Map<string, string>(), family: new Map<string, string>() };
+    const labels = { site: new Map<string, string>(), customer: new Map<string, string>(), product: new Map<string, string>(), family: new Map<string, string>() };
     const prodQ = new Agg(() => ({ qty: 0, net: 0 }));
     for (const r of cube) {
       const v: Vals = { net: n(r.net), cost: n(r.cost), qty: n(r.qty), gross: n(r.gross), lines: n(r.lines) };
@@ -135,6 +144,10 @@ export class SalesAnalyticsService {
       dims.salesperson.add(`${k}|${r.salesperson_id ?? 'none'}`, v);
       dims.city.add(`${k}|${r.city}`, v);
       dims.segment.add(`${k}|${r.segment}`, v);
+      const site = r.site_id ?? 'none';
+      if (r.site_id) labels.site.set(site, `${r.site_name} — ${r.customer_name}`);
+      dims.site.add(`${k}|${site}`, v);
+      dims.siteType.add(`${k}|${r.site_type}`, v);
     }
     const docsBy = (key: (d: any) => string) => {
       const m = new Map<string, Set<string>>();
@@ -182,6 +195,12 @@ export class SalesAnalyticsService {
       salesperson: ranking(dims.salesperson, (id) => spName.get(id) ?? '(sem vendedor)', docsSp),
       city: ranking(dims.city, (id) => id),
       segment: ranking(dims.segment, (id) => id),
+      site: ranking(
+        dims.site,
+        (id) => labels.site.get(id) ?? '(sem estabelecimento)',
+        docsBy((d) => d.site_id ?? 'none'),
+      ).filter((r) => r.id !== 'none'),
+      siteType: ranking(dims.siteType, (id) => id),
     };
 
     // ── KPIs ──
@@ -369,7 +388,7 @@ export class SalesAnalyticsService {
       this.db,
       sql`select d.customer_id as id, max(d.customer_name) as name, max(${CITY}) as city, max(d.date)::text as last, count(distinct d.id) filter (where d.document_type <> 'NC') as freq,
             sum(${SIGN} * l.net_amount) as net, sum(${SIGN} * (l.net_amount - l.quantity * l.unit_cost)) as margin
-          from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id left join customers c on c.id = d.customer_id
+          from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id left join customers c on c.id = d.customer_id left join customer_sites s on s.id = d.site_id
           where ${W} and d.customer_id is not null and d.date between ${since} and ${P.to}
           group by d.customer_id having sum(${SIGN} * l.net_amount) > 0`,
     );
@@ -434,7 +453,7 @@ export class SalesAnalyticsService {
     const data = await rows<{ customer_id: string; month: string; net: string }>(
       this.db,
       sql`select d.customer_id, to_char(d.date, 'YYYY-MM') as month, sum(${SIGN} * l.net_amount) as net
-          from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id left join customers c on c.id = d.customer_id
+          from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id left join customers c on c.id = d.customer_id left join customer_sites s on s.id = d.site_id
           where ${W} and d.customer_id is not null and d.document_type <> 'NC' and d.date <= ${P.to}
           group by 1, 2`,
     );
@@ -473,7 +492,7 @@ export class SalesAnalyticsService {
     const data = await rows<{ y: number; m: number; net: string }>(
       this.db,
       sql`select extract(year from d.date)::int as y, extract(month from d.date)::int as m, sum(${SIGN} * l.net_amount) as net
-          from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id left join customers c on c.id = d.customer_id
+          from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id left join customers c on c.id = d.customer_id left join customer_sites s on s.id = d.site_id
           where ${W} and d.date between ${`${y - 1}-01-01`} and ${P.to} group by 1, 2`,
     );
     const get = (yy: number, m: number) => n(data.find((r) => r.y === yy && r.m === m)?.net);
@@ -500,12 +519,13 @@ export class SalesAnalyticsService {
 
   /** Listas para os filtros (vendedores, famílias, marcas, parceiros, segmentos, localidades). */
   async options(companyId: string) {
-    const [sps, fams, brs, pts, segs] = await Promise.all([
+    const [sps, fams, brs, pts, segs, siteTypes] = await Promise.all([
       this.db.select({ id: salespeople.id, name: salespeople.name }).from(salespeople).where(eq(salespeople.companyId, companyId)),
       this.db.select().from(productFamilies).where(eq(productFamilies.companyId, companyId)),
       this.db.select({ id: brands.id, name: brands.name }).from(brands).where(eq(brands.companyId, companyId)),
       this.db.select({ id: partners.id, name: partners.name }).from(partners).where(eq(partners.companyId, companyId)),
       rows<{ segment: string; city: string }>(this.db, sql`select distinct segment, city from ${customers} where company_id = ${companyId}`),
+      rows<{ type: string }>(this.db, sql`select distinct type from customer_sites where company_id = ${companyId} and type <> ''`),
     ]);
     return {
       salespeople: sps,
@@ -513,6 +533,7 @@ export class SalesAnalyticsService {
       brands: brs,
       partners: pts,
       segments: [...new Set(segs.map((s) => s.segment).filter(Boolean))].sort(),
+      siteTypes: [...new Set([...siteTypes.map((s) => s.type), ...segs.map((s) => s.segment)].filter(Boolean))].sort(),
       cities: [...new Set(segs.map((s) => s.city).filter(Boolean))].sort(),
     };
   }

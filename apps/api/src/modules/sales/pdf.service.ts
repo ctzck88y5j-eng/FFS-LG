@@ -18,26 +18,30 @@ const NAVY = '#2f3a1a';
 const GREY = '#5c6670';
 const LIGHT = '#eef1e4';
 
-const eur = (v: Decimal.Value) =>
-  new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(new Decimal(v).toNumber()) + ' €';
+const eur = (v: Decimal.Value) => new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(new Decimal(v).toNumber()) + ' €';
 const num = (v: Decimal.Value, d = 2) => new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: d }).format(new Decimal(v).toNumber());
-const price = (v: Decimal.Value) =>
-  new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(new Decimal(v).toNumber());
+const price = (v: Decimal.Value) => new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(new Decimal(v).toNumber());
 const dmy = (iso?: string | null) => (iso ? `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}` : '');
 
 export function certificationText(hash: string) {
   const excerpt = hashExcerpt(hash);
   const cert = config.software.certificateNumber;
-  return cert && cert !== '0'
-    ? `${excerpt}-Processado por programa certificado n.º ${cert}/AT`
-    : `${excerpt}-Processado por programa não certificado (${config.software.name})`;
+  return cert && cert !== '0' ? `${excerpt}-Processado por programa certificado n.º ${cert}/AT` : `${excerpt}-Processado por programa não certificado (${config.software.name})`;
 }
 
 export const TRAINING_TEXT = 'Documento emitido para fins de formação — sem valor fiscal';
 
 /** Marca de água das empresas de testes (modo de formação), em todas as páginas. */
 export function trainingMark(doc: PDFKit.PDFDocument) {
-  doc.save().rotate(-30, { origin: [300, 420] }).fillColor('#5f6f2a').opacity(0.13).font('Helvetica-Bold').fontSize(70).text('FORMAÇÃO', 90, 360, { lineBreak: false }).restore();
+  doc
+    .save()
+    .rotate(-30, { origin: [300, 420] })
+    .fillColor('#5f6f2a')
+    .opacity(0.13)
+    .font('Helvetica-Bold')
+    .fontSize(70)
+    .text('FORMAÇÃO', 90, 360, { lineBreak: false })
+    .restore();
   doc.opacity(1);
   doc.font('Helvetica-Bold').fontSize(8).fillColor('#b3261e').text(TRAINING_TEXT.toUpperCase(), 40, 22, { width: 515, align: 'center', lineBreak: false });
 }
@@ -64,21 +68,52 @@ export class PdfService {
     doc.text(lines.join('\n'), 40, doc.y + 4, { width: 300 });
 
     doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(15).text(title, 330, 40, { width: 225, align: 'right' });
-    doc.fillColor(NAVY).fontSize(11).text(fullNumber, 330, doc.y + 2, { width: 225, align: 'right' });
-    doc.font('Helvetica').fontSize(8.5).fillColor(GREY).text(`ATCUD: ${atcud}`, 330, doc.y + 2, { width: 225, align: 'right' });
+    doc
+      .fillColor(NAVY)
+      .fontSize(11)
+      .text(fullNumber, 330, doc.y + 2, { width: 225, align: 'right' });
+    doc
+      .font('Helvetica')
+      .fontSize(8.5)
+      .fillColor(GREY)
+      .text(`ATCUD: ${atcud}`, 330, doc.y + 2, { width: 225, align: 'right' });
     doc.text(copy, 330, doc.y + 2, { width: 225, align: 'right' });
     if (status === 'A') {
-      doc.save().rotate(-30, { origin: [300, 420] }).fillColor('#e3066a').opacity(0.18).font('Helvetica-Bold').fontSize(90).text('ANULADO', 60, 380).restore();
+      doc
+        .save()
+        .rotate(-30, { origin: [300, 420] })
+        .fillColor('#e3066a')
+        .opacity(0.18)
+        .font('Helvetica-Bold')
+        .fontSize(90)
+        .text('ANULADO', 60, 380)
+        .restore();
       doc.opacity(1);
     }
   }
 
-  private customerBox(doc: PDFKit.PDFDocument, y: number, d: { label?: string; customerName: string; customerTaxId: string; customerAddress?: string; customerPostalCode?: string; customerCity?: string; customerCountry?: string }) {
+  private customerBox(
+    doc: PDFKit.PDFDocument,
+    y: number,
+    d: { label?: string; customerName: string; customerTaxId: string; customerAddress?: string; customerPostalCode?: string; customerCity?: string; customerCountry?: string },
+  ) {
     doc.roundedRect(330, y, 225, 78, 4).fillAndStroke(LIGHT, LIGHT);
-    doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text(d.label ?? 'CLIENTE', 340, y + 8);
-    doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(10).text(d.customerName, 340, y + 19, { width: 205 });
+    doc
+      .fillColor(GREY)
+      .font('Helvetica')
+      .fontSize(7.5)
+      .text(d.label ?? 'CLIENTE', 340, y + 8);
+    doc
+      .fillColor(NAVY)
+      .font('Helvetica-Bold')
+      .fontSize(10)
+      .text(d.customerName, 340, y + 19, { width: 205 });
     doc.font('Helvetica').fontSize(8.5).fillColor('#222');
-    const addr = [d.customerAddress, [d.customerPostalCode, d.customerCity].filter(Boolean).join(' '), `NIF ${d.customerTaxId === '999999990' ? 'Consumidor final' : d.customerTaxId}`]
+    const addr = [
+      d.customerAddress,
+      [d.customerPostalCode, d.customerCity].filter(Boolean).join(' '),
+      `NIF ${d.customerTaxId === '999999990' ? 'Consumidor final' : d.customerTaxId}`,
+    ]
       .filter(Boolean)
       .join('\n');
     doc.text(addr, 340, doc.y + 2, { width: 205 });
@@ -88,8 +123,16 @@ export class PdfService {
     let x = 40;
     const w = 280 / Math.max(items.length, 1);
     for (const [k, v] of items) {
-      doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text(k.toUpperCase(), x, y, { width: w - 6 });
-      doc.fillColor('#222').font('Helvetica-Bold').fontSize(9).text(v || '—', x, y + 11, { width: w - 6 });
+      doc
+        .fillColor(GREY)
+        .font('Helvetica')
+        .fontSize(7.5)
+        .text(k.toUpperCase(), x, y, { width: w - 6 });
+      doc
+        .fillColor('#222')
+        .font('Helvetica-Bold')
+        .fontSize(9)
+        .text(v || '—', x, y + 11, { width: w - 6 });
       x += w;
     }
   }
@@ -121,7 +164,17 @@ export class PdfService {
       if (d.paymentMethod) meta.push(['Pagamento', PAYMENT_METHODS[d.paymentMethod] ?? d.paymentMethod]);
       if (d.origin) meta.push(['Referência', d.origin.fullNumber]);
       this.meta(doc, 140, meta);
-      if (d.reason) doc.fillColor(GREY).font('Helvetica').fontSize(8.5).text(`Motivo: ${d.reason}`, 40, 175, { width: 280 });
+      if (d.reason) doc.fillColor(GREY).font('Helvetica').fontSize(8.5).text(`Motivo: ${d.reason}`, 40, 175, { width: 280, height: 22, ellipsis: true });
+      if (d.siteName) {
+        const ship = (d.site ?? {}) as { address?: string; postalCode?: string; city?: string };
+        const where = isMov ? '' : [ship.address, [ship.postalCode, ship.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+        doc
+          .fillColor('#222')
+          .font('Helvetica-Bold')
+          .fontSize(8.5)
+          .text(`Estabelecimento: ${d.siteName}`, 40, d.reason ? 198 : 178, { width: 280, continued: !!where, lineBreak: false, height: 11, ellipsis: true });
+        if (where) doc.font('Helvetica').text(`  ${where}`, { lineBreak: false });
+      }
       let tableTop = 220;
       if (isMov) {
         // Dados do transporte (art. 4.º do Regime de Bens em Circulação)
@@ -135,12 +188,17 @@ export class PdfService {
         doc.roundedRect(40, y0, 515, 54, 4).lineWidth(0.6).strokeColor('#d8dde6').stroke();
         const cell = (k: string, v: string, x: number, yy: number, w: number) => {
           doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text(k.toUpperCase(), x, yy, { width: w });
-          doc.fillColor('#222').font('Helvetica').fontSize(8.5).text(v || '—', x, yy + 10, { width: w, height: 12, ellipsis: true });
+          doc
+            .fillColor('#222')
+            .font('Helvetica')
+            .fontSize(8.5)
+            .text(v || '—', x, yy + 10, { width: w, height: 12, ellipsis: true });
         };
         cell('Local de carga', fmtAddr(d.shipFrom), 48, y0 + 6, 250);
         cell('Local de descarga', fmtAddr(d.shipTo), 305, y0 + 6, 245);
         cell('Início do transporte', startTxt, 48, y0 + 30, 120);
-        cell('Matrícula', d.vehiclePlate, 175, y0 + 30, 110);
+        cell('Matrícula', d.vehiclePlate, 175, y0 + 30, 60);
+        cell('Peso bruto', new Decimal(d.weightKg || 0).gt(0) ? `${num(d.weightKg, 0)} kg` : '', 240, y0 + 30, 60);
         cell('Código AT', d.atDocCodeId ?? 'Por comunicar', 305, y0 + 30, 245);
         tableTop = y0 + 64;
       }
@@ -177,7 +235,10 @@ export class PdfService {
           l.description,
           `${num(l.quantity, 3)} ${l.unit}`,
           price(l.unitPrice),
-          [l.discountPct, (l as { discount2Pct?: string }).discount2Pct ?? '0'].filter((x) => !new Decimal(x).isZero()).map((x) => `${num(x)}%`).join(' + '),
+          [l.discountPct, (l as { discount2Pct?: string }).discount2Pct ?? '0']
+            .filter((x) => !new Decimal(x).isZero())
+            .map((x) => `${num(x)}%`)
+            .join(' + '),
           l.exemptionCode ? l.exemptionCode : `${num(l.taxPercentage)}%`,
           eur(l.netAmount),
         ];
@@ -207,12 +268,18 @@ export class PdfService {
       const exemptions: string[] = [];
       for (const g of taxGroups.values()) {
         const tax = g.base.mul(g.pct).div(100).toDecimalPlaces(2);
-        doc.text(`${num(g.pct)}%`, 40, y).text(eur(g.base), 90, y, { width: 80, align: 'right' }).text(eur(tax), 175, y, { width: 70, align: 'right' });
+        doc
+          .text(`${num(g.pct)}%`, 40, y)
+          .text(eur(g.base), 90, y, { width: 80, align: 'right' })
+          .text(eur(tax), 175, y, { width: 70, align: 'right' });
         if (g.ex) exemptions.push(g.ex);
         y += 12;
       }
       if (exemptions.length) {
-        doc.fontSize(7.5).fillColor(GREY).text(`Isenção: ${[...new Set(exemptions)].join('; ')}`, 40, y + 4, { width: 270 });
+        doc
+          .fontSize(7.5)
+          .fillColor(GREY)
+          .text(`Isenção: ${[...new Set(exemptions)].join('; ')}`, 40, y + 4, { width: 270 });
       }
 
       const ty = y - 12 * taxGroups.size - 12;
@@ -270,18 +337,41 @@ export class PdfService {
       let y = 225;
       doc.rect(40, y, 515, 18).fill(NAVY);
       doc.fillColor('#fff').font('Helvetica-Bold').fontSize(8);
-      doc.text('Documento', 44, y + 5).text('Data', 200, y + 5).text('Valor do documento', 300, y + 5, { width: 120, align: 'right' }).text('Valor liquidado', 430, y + 5, { width: 120, align: 'right' });
+      doc
+        .text('Documento', 44, y + 5)
+        .text('Data', 200, y + 5)
+        .text('Valor do documento', 300, y + 5, { width: 120, align: 'right' })
+        .text('Valor liquidado', 430, y + 5, { width: 120, align: 'right' });
       y += 24;
       doc.font('Helvetica').fontSize(9).fillColor('#222');
       for (const l of r.lines) {
-        doc.text(l.fullNumber, 44, y).text(dmy(l.date), 200, y).text(eur(l.grossTotal), 300, y, { width: 120, align: 'right' }).text(eur(l.amount), 430, y, { width: 120, align: 'right' });
+        doc
+          .text(l.fullNumber, 44, y)
+          .text(dmy(l.date), 200, y)
+          .text(eur(l.grossTotal), 300, y, { width: 120, align: 'right' })
+          .text(eur(l.amount), 430, y, { width: 120, align: 'right' });
         y += 15;
       }
       y += 10;
       doc.rect(355, y, 200, 22).fill(BLUE);
-      doc.fillColor('#fff').font('Helvetica-Bold').fontSize(11).text('Total recebido', 362, y + 5).text(eur(r.amount), 420, y + 5, { width: 128, align: 'right' });
-      if (r.status === 'A') doc.fillColor('#e3066a').font('Helvetica').fontSize(9).text(`Recibo anulado: ${r.cancelReason ?? ''}`, 40, y + 40);
-      if (r.notes) doc.fillColor(GREY).font('Helvetica').fontSize(8.5).text(r.notes, 40, y + 55, { width: 515 });
+      doc
+        .fillColor('#fff')
+        .font('Helvetica-Bold')
+        .fontSize(11)
+        .text('Total recebido', 362, y + 5)
+        .text(eur(r.amount), 420, y + 5, { width: 128, align: 'right' });
+      if (r.status === 'A')
+        doc
+          .fillColor('#e3066a')
+          .font('Helvetica')
+          .fontSize(9)
+          .text(`Recibo anulado: ${r.cancelReason ?? ''}`, 40, y + 40);
+      if (r.notes)
+        doc
+          .fillColor(GREY)
+          .font('Helvetica')
+          .fontSize(8.5)
+          .text(r.notes, 40, y + 55, { width: 515 });
       this.footer(doc, company.isSandbox ? TRAINING_TEXT : `Processado por ${config.software.name}`, company.isSandbox);
     });
   }

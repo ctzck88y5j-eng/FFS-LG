@@ -55,6 +55,7 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
     trackStock: true,
     minStock: '0',
     averageCost: '0',
+    weightKg: '0',
     active: true,
     ...(initial ?? {}),
   });
@@ -85,6 +86,7 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
                 exemptionCode: exempt ? v.exemptionCode || null : null,
                 trackStock: v.type === 'P' && v.trackStock,
                 minStock: String(v.minStock).replace(',', '.'),
+                weightKg: String(v.weightKg || '0').replace(',', '.'),
                 averageCost: String(v.averageCost).replace(',', '.'),
                 active: v.active,
                 ...(locs
@@ -178,6 +180,9 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
         <Field label="Stock mínimo">
           <input inputMode="decimal" {...f.bind('minStock')} />
         </Field>
+        <Field label="Peso bruto por unidade (kg)">
+          <input inputMode="decimal" {...f.bind('weightKg')} placeholder="Ex.: 1,3 (garrafa 75cl)" />
+        </Field>
         <Field label="Custo médio">
           <input inputMode="decimal" {...f.bind('averageCost')} />
         </Field>
@@ -251,6 +256,7 @@ export function Products() {
                     ...p,
                     price: String(Number(p.price)),
                     minStock: String(Number(p.minStock)),
+                    weightKg: String(Number(p.weightKg ?? 0)),
                     averageCost: String(Number(p.averageCost)),
                     brandId: p.brandId ?? '',
                     partnerId: p.partnerId ?? '',

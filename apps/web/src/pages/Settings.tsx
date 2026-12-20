@@ -8,7 +8,22 @@ import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction, useForm } fr
 import { FamiliesTab } from '../components/families';
 import { currentTheme, setTheme, THEMES, type ThemeId } from '../lib/theme';
 
-type Tab = 'testes' | 'empresa' | 'series' | 'iva' | 'vendedores' | 'marcas' | 'armazens' | 'utilizadores' | 'importar' | 'auditoria' | 'aparencia' | 'familias' | 'parceiros';
+type Tab =
+  | 'testes'
+  | 'empresa'
+  | 'series'
+  | 'iva'
+  | 'vendedores'
+  | 'marcas'
+  | 'armazens'
+  | 'utilizadores'
+  | 'importar'
+  | 'auditoria'
+  | 'aparencia'
+  | 'familias'
+  | 'parceiros'
+  | 'viaturas'
+  | 'at';
 
 export function Settings() {
   const { can } = useAuth();
@@ -31,6 +46,8 @@ export function Settings() {
           ['marcas', 'Marcas'],
           ['parceiros', 'Parceiros'],
           ['armazens', 'Armazéns'],
+          ['viaturas', 'Viaturas'],
+          ['at', 'Comunicação AT'],
           ['utilizadores', 'Utilizadores'],
           ['importar', 'Importar / exportar'],
           ['auditoria', 'Registo de atividade'],
@@ -97,6 +114,23 @@ export function Settings() {
           blank={{ code: '', name: '', address: '', isDefault: false, active: true }}
         />
       )}
+      {tab === 'viaturas' && (
+        <SimpleCrud
+          endpoint="/vehicles"
+          title="viatura"
+          hint="Frota para as entregas. Tara = peso da viatura em vazio; peso bruto = máximo legal (livrete). A carga útil disponível é peso bruto − tara (ou a indicada). No fim do picking atribui-se a viatura e o programa avisa se a carga exceder a carga útil."
+          fields={[
+            ['plate', 'Matrícula'],
+            ['description', 'Descrição'],
+            ['tareKg', 'Tara (kg)'],
+            ['grossKg', 'Peso bruto (kg)'],
+            ['payloadKg', 'Carga útil (kg, 0 = bruto − tara)'],
+            ['driver', 'Motorista habitual'],
+          ]}
+          blank={{ plate: '', description: '', tareKg: '0', grossKg: '0', payloadKg: '0', driver: '', active: true }}
+        />
+      )}
+      {tab === 'at' && <AtTab />}
       {tab === 'familias' && <FamiliesTab />}
       {tab === 'utilizadores' && <UsersTab />}
       {tab === 'importar' && <ImportTab />}
@@ -111,7 +145,21 @@ function CompanyTab() {
   const { run, busy } = useAction();
   const { data } = useQuery({ queryKey: ['company'], queryFn: () => get('/company') });
   if (!data) return null;
-  return <CompanyForm key={data.updatedAt} data={data} readOnly={!can('ADMIN')} busy={busy} onSave={(v) => run(async () => { await put('/company', v); qc.invalidateQueries({ queryKey: ['company'] }); await reload(); }, 'Dados da empresa guardados')} />;
+  return (
+    <CompanyForm
+      key={data.updatedAt}
+      data={data}
+      readOnly={!can('ADMIN')}
+      busy={busy}
+      onSave={(v) =>
+        run(async () => {
+          await put('/company', v);
+          qc.invalidateQueries({ queryKey: ['company'] });
+          await reload();
+        }, 'Dados da empresa guardados')
+      }
+    />
+  );
 }
 
 function CompanyForm({ data, onSave, busy, readOnly }: { data: any; onSave: (v: any) => void; busy: boolean; readOnly: boolean }) {
@@ -173,13 +221,16 @@ function SeriesTab() {
   return (
     <>
       <div className="alert info" style={{ marginBottom: 12 }}>
-        Cada série tem de ser comunicada à AT antes de ser usada (Portal das Finanças → Faturas e Recibos → Séries). O código de validação devolvido pela AT forma o ATCUD impresso em cada documento
-        (código-número). Depois do primeiro documento, a série não pode ser alterada.
+        Cada série tem de ser comunicada à AT antes de ser usada (Portal das Finanças → Faturas e Recibos → Séries). O código de validação devolvido pela AT forma o ATCUD impresso
+        em cada documento (código-número). Depois do primeiro documento, a série não pode ser alterada.
       </div>
       <div className="card flush">
         <div className="row" style={{ padding: 12 }}>
           {can('ADMIN') && (
-            <button className="btn primary" onClick={() => setEdit({ documentType: 'FT', code: `${new Date().getFullYear()}B`, description: '', validationCode: '', isDefault: false, active: true })}>
+            <button
+              className="btn primary"
+              onClick={() => setEdit({ documentType: 'FT', code: `${new Date().getFullYear()}B`, description: '', validationCode: '', isDefault: false, active: true })}
+            >
               + Nova série
             </button>
           )}
@@ -193,7 +244,14 @@ function SeriesTab() {
             { h: 'Código AT (ATCUD)', r: (s: any) => s.validationCode ?? <Badge color="orange" label="Por comunicar" /> },
             { h: 'Próximo n.º', num: true, r: (s: any) => s.nextNumber },
             { h: 'Último doc.', r: (s: any) => s.lastDate ?? '' },
-            { h: '', r: (s: any) => <>{s.isDefault && <Badge color="blue" label="Por omissão" />} {!s.active && <Badge label="Inativa" />}</> },
+            {
+              h: '',
+              r: (s: any) => (
+                <>
+                  {s.isDefault && <Badge color="blue" label="Por omissão" />} {!s.active && <Badge label="Inativa" />}
+                </>
+              ),
+            },
           ]}
         />
       </div>
@@ -207,7 +265,14 @@ function SeriesTab() {
               disabled={busy}
               onClick={() =>
                 run(async () => {
-                  const body = { documentType: edit.documentType, code: edit.code, description: edit.description, validationCode: edit.validationCode || null, isDefault: edit.isDefault, active: edit.active };
+                  const body = {
+                    documentType: edit.documentType,
+                    code: edit.code,
+                    description: edit.description,
+                    validationCode: edit.validationCode || null,
+                    isDefault: edit.isDefault,
+                    active: edit.active,
+                  };
                   if (edit.id) await put(`/series/${edit.id}`, body);
                   else await post('/series', body);
                   qc.invalidateQueries({ queryKey: ['series'] });
@@ -285,7 +350,21 @@ function TaxesTab() {
   );
 }
 
-function SimpleCrud({ endpoint, title, fields, flags = [], blank, hint }: { endpoint: string; title: string; fields: Array<[string, string]>; flags?: Array<[string, string]>; blank: Record<string, any>; hint?: ReactNode }) {
+function SimpleCrud({
+  endpoint,
+  title,
+  fields,
+  flags = [],
+  blank,
+  hint,
+}: {
+  endpoint: string;
+  title: string;
+  fields: Array<[string, string]>;
+  flags?: Array<[string, string]>;
+  blank: Record<string, any>;
+  hint?: ReactNode;
+}) {
   const qc = useQueryClient();
   const { can } = useAuth();
   const { run, busy } = useAction();
@@ -293,7 +372,11 @@ function SimpleCrud({ endpoint, title, fields, flags = [], blank, hint }: { endp
   const [edit, setEdit] = useState<any>(null);
   return (
     <>
-      {hint && <div className="alert info" style={{ marginBottom: 12 }}>{hint}</div>}
+      {hint && (
+        <div className="alert info" style={{ marginBottom: 12 }}>
+          {hint}
+        </div>
+      )}
       <div className="card flush">
         <div className="row" style={{ padding: 12 }}>
           {can('MANAGER') && (
@@ -412,7 +495,14 @@ function UsersTab() {
                 onClick={() =>
                   run(async () => {
                     if (edit.userId) await put(`/company/members/${edit.userId}`, { role: edit.role, salespersonId: edit.salespersonId || null });
-                    else await post('/company/members', { email: edit.email, name: edit.name || undefined, password: edit.password || undefined, role: edit.role, salespersonId: edit.salespersonId || null });
+                    else
+                      await post('/company/members', {
+                        email: edit.email,
+                        name: edit.name || undefined,
+                        password: edit.password || undefined,
+                        role: edit.role,
+                        salespersonId: edit.salespersonId || null,
+                      });
                     qc.invalidateQueries({ queryKey: ['members'] });
                     setEdit(null);
                   }, 'Utilizador guardado')
@@ -503,24 +593,28 @@ function ImportTab() {
     <div className="grid grid-2">
       <div className="card" style={{ gridColumn: '1 / -1' }}>
         <p className="muted small" style={{ margin: 0 }}>
-          <strong>Exportar</strong> descarrega um ficheiro CSV (abre no Excel ou no Numbers) com as mesmas colunas que a importação aceita: pode descarregar, corrigir e voltar a enviar.{' '}
-          <strong>Importar</strong> envia um ficheiro CSV separado por <code>;</code>, <code>,</code> ou tabulação, com cabeçalho. No Excel ou Numbers use «Exportar / Guardar como → CSV».
+          <strong>Exportar</strong> descarrega um ficheiro CSV (abre no Excel ou no Numbers) com as mesmas colunas que a importação aceita: pode descarregar, corrigir e voltar a
+          enviar. <strong>Importar</strong> envia um ficheiro CSV separado por <code>;</code>, <code>,</code> ou tabulação, com cabeçalho. No Excel ou Numbers use «Exportar /
+          Guardar como → CSV».
         </p>
       </div>
       <div className="card">
         <h2>Clientes</h2>
         <p className="muted small">
-          Colunas: <code>codigo, nome, nif, morada, codigo postal, localidade, pais, email, telefone, prazo, desconto, tipo, ativo</code>. Os clientes que já existem (pelo NIF ou pelo código) são atualizados; o nome não é alterado.
+          Colunas: <code>codigo, nome, nif, morada, codigo postal, localidade, pais, email, telefone, prazo, desconto, tipo, ativo</code>. Os clientes que já existem (pelo NIF ou
+          pelo código) são atualizados; o nome não é alterado.
         </p>
         <Actions kind="customers" name="clientes" />
       </div>
       <div className="card">
         <h2>Artigos e stock</h2>
         <p className="muted small">
-          Colunas: <code>codigo, descricao, tipo, unidade, preco, iva, custo, stock, familia, marca, parceiro, corredor, rack, nivel, ean, ativo</code>. A família pode vir com o caminho completo (ex.: <code>Bebidas &gt; Vinhos &gt; Tintos</code>); sem marca ou parceiro, são atribuídos pelo prefixo do código.
+          Colunas: <code>codigo, descricao, tipo, unidade, preco, iva, custo, stock, familia, marca, parceiro, corredor, rack, nivel, ean, ativo</code>. A família pode vir com o
+          caminho completo (ex.: <code>Bebidas &gt; Vinhos &gt; Tintos</code>); sem marca ou parceiro, são atribuídos pelo prefixo do código.
         </p>
         <label className="field check">
-          <input type="checkbox" checked={setStock} onChange={(e) => setSetStock(e.target.checked)} /> Ao importar, acertar o stock do armazém principal para a quantidade do ficheiro
+          <input type="checkbox" checked={setStock} onChange={(e) => setSetStock(e.target.checked)} /> Ao importar, acertar o stock do armazém principal para a quantidade do
+          ficheiro
         </label>
         <Actions kind="products" name="artigos" />
       </div>
@@ -589,11 +683,13 @@ function SandboxTab() {
     <div className="card" style={{ display: 'grid', gap: 14, maxWidth: 820 }}>
       <h2 style={{ margin: 0 }}>Empresa de testes</h2>
       <p style={{ margin: 0 }}>
-        Uma cópia completa da empresa — clientes, artigos, documentos, stock, tesouraria e salários — para experimentar correções, treinar
-        colaboradores ou testar um procedimento antes de o fazer na empresa real.
+        Uma cópia completa da empresa — clientes, artigos, documentos, stock, tesouraria e salários — para experimentar correções, treinar colaboradores ou testar um procedimento
+        antes de o fazer na empresa real.
       </p>
       <ul style={{ margin: 0 }}>
-        <li>Os documentos emitidos na cópia levam a indicação <strong>"Documento emitido para fins de formação — sem valor fiscal"</strong> e não têm código QR.</li>
+        <li>
+          Os documentos emitidos na cópia levam a indicação <strong>"Documento emitido para fins de formação — sem valor fiscal"</strong> e não têm código QR.
+        </li>
         <li>A cópia não exporta SAF-T e nada do que se faz nela passa para a empresa real.</li>
         <li>Pode recriá-la quando quiser: a cópia anterior é apagada e substituída pelos dados atuais da empresa real.</li>
       </ul>
@@ -667,8 +763,7 @@ function AppearanceTab() {
     <div className="card">
       <h3 style={{ marginTop: 0 }}>Cor do programa</h3>
       <p className="muted small" style={{ marginTop: 0 }}>
-        A escolha muda logo e fica guardada neste dispositivo (no iPad e no computador pode ter cores diferentes). Todas as cores foram
-        verificadas para serem fáceis de ler.
+        A escolha muda logo e fica guardada neste dispositivo (no iPad e no computador pode ter cores diferentes). Todas as cores foram verificadas para serem fáceis de ler.
       </p>
       <div className="themes">
         {THEMES.map((t) => (
@@ -694,4 +789,8 @@ function AppearanceTab() {
       </div>
     </div>
   );
+}
+
+function AtTab() {
+  return <div className="card">Em preparação.</div>;
 }

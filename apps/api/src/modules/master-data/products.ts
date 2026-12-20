@@ -31,13 +31,13 @@ export class ProductDto {
   @IsUUID() taxRateId: string;
   @IsOptional() @IsString() exemptionCode?: string | null;
   @IsOptional() @IsBoolean() trackStock?: boolean;
+  @IsOptional() @IsNumberString() weightKg?: string;
   @IsOptional() @IsNumberString() minStock?: string;
   @IsOptional() @IsNumberString() averageCost?: string;
   @IsOptional() @IsBoolean() active?: boolean;
   /** Localização em cada armazém */
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => LocationDto) locations?: LocationDto[];
 }
-
 
 const ACCENTS = 'áàâãäéèêëíìîïóòôõöúùûüçñ';
 const PLAIN = 'aaaaaeeeeiiiiooooouuuucn';
@@ -101,7 +101,13 @@ export class ProductsService {
       .orderBy(...(customerId ? [desc(bought)] : []), asc(products.code))
       .limit(1000)
       .then(async (rows) => {
-        const last = customerId ? await this.lastPurchases(companyId, customerId, rows.filter((r) => r.bought > 0).map((r) => r.product.id)) : new Map();
+        const last = customerId
+          ? await this.lastPurchases(
+              companyId,
+              customerId,
+              rows.filter((r) => r.bought > 0).map((r) => r.product.id),
+            )
+          : new Map();
         return rows.map((r) => ({
           ...r.product,
           taxPercentage: r.taxPercentage,
@@ -123,7 +129,10 @@ export class ProductsService {
       select distinct on (l.product_id) l.product_id as "productId", d.date as "lastDate", l.quantity as "lastQty", l.unit_price as "lastPrice"
       from document_lines l join documents d on d.id = l.document_id
       where d.company_id = ${companyId} and d.customer_id = ${customerId} and d.status <> 'A' and d.document_type in ('FT','FS','FR')
-        and l.product_id in (${sql.join(productIds.map((id) => sql`${id}::uuid`), sql`, `)})
+        and l.product_id in (${sql.join(
+          productIds.map((id) => sql`${id}::uuid`),
+          sql`, `,
+        )})
       order by l.product_id, d.date desc, d.system_entry_date desc`);
     for (const r of ((rows as any).rows ?? rows) as any[]) map.set(r.productId, { lastDate: String(r.lastDate).slice(0, 10), lastQty: r.lastQty, lastPrice: r.lastPrice });
     return map;
@@ -135,7 +144,10 @@ export class ProductsService {
   }
 
   async get(companyId: string, id: string) {
-    const [p] = await this.db.select().from(products).where(and(eq(products.companyId, companyId), eq(products.id, id)));
+    const [p] = await this.db
+      .select()
+      .from(products)
+      .where(and(eq(products.companyId, companyId), eq(products.id, id)));
     if (!p) throw notFound('Artigo');
     return p;
   }
@@ -165,7 +177,10 @@ export class ProductsService {
   }
 
   private async check(companyId: string, dto: ProductDto) {
-    const [t] = await this.db.select().from(taxRates).where(and(eq(taxRates.companyId, companyId), eq(taxRates.id, dto.taxRateId)));
+    const [t] = await this.db
+      .select()
+      .from(taxRates)
+      .where(and(eq(taxRates.companyId, companyId), eq(taxRates.id, dto.taxRateId)));
     if (!t) throw bad('Taxa de IVA inválida');
     if ((t.code === 'ISE' || t.code === 'OUT') && !dto.exemptionCode) throw bad('Artigos isentos exigem motivo de isenção');
     if (t.code !== 'ISE' && t.code !== 'OUT') dto.exemptionCode = null;
@@ -177,7 +192,10 @@ export class ProductsService {
   async create(ctx: CompanyContext, user: AuthUser, dto: ProductDto) {
     await this.check(ctx.companyId, dto);
     const { locations, ...data } = dto;
-    const [p] = await this.db.insert(products).values({ ...data, companyId: ctx.companyId }).returning();
+    const [p] = await this.db
+      .insert(products)
+      .values({ ...data, companyId: ctx.companyId })
+      .returning();
     await this.saveLocations(ctx.companyId, p.id, locations);
     await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'product', entityId: p.id });
     return p;
@@ -187,11 +205,18 @@ export class ProductsService {
     const current = await this.get(ctx.companyId, id);
     await this.check(ctx.companyId, dto);
     if (dto.code !== current.code) {
-      const [{ n }] = await this.db.select({ n: sql<number>`count(*)::int` }).from(documentLines).where(eq(documentLines.productId, id));
+      const [{ n }] = await this.db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(documentLines)
+        .where(eq(documentLines.productId, id));
       if (n > 0) throw bad('Não é possível alterar o código de um artigo já usado em documentos');
     }
     const { locations, ...data } = dto;
-    const [p] = await this.db.update(products).set({ ...data, updatedAt: new Date() }).where(eq(products.id, id)).returning();
+    const [p] = await this.db
+      .update(products)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(products.id, id))
+      .returning();
     await this.saveLocations(ctx.companyId, id, locations);
     await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'product', entityId: id });
     return p;
@@ -199,7 +224,10 @@ export class ProductsService {
 
   async remove(ctx: CompanyContext, user: AuthUser, id: string) {
     await this.get(ctx.companyId, id);
-    const [{ n }] = await this.db.select({ n: sql<number>`count(*)::int` }).from(documentLines).where(eq(documentLines.productId, id));
+    const [{ n }] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(documentLines)
+      .where(eq(documentLines.productId, id));
     if (n > 0) {
       await this.db.update(products).set({ active: false }).where(eq(products.id, id));
       return { deactivated: true };
@@ -214,7 +242,10 @@ export class ProductsService {
   async priceFor(companyId: string, productId: string, customerId?: string) {
     const p = await this.get(companyId, productId);
     if (customerId) {
-      const [cp] = await this.db.select().from(customerPrices).where(and(eq(customerPrices.customerId, customerId), eq(customerPrices.productId, productId)));
+      const [cp] = await this.db
+        .select()
+        .from(customerPrices)
+        .where(and(eq(customerPrices.customerId, customerId), eq(customerPrices.productId, productId)));
       if (cp) return { price: cp.price, discountPct: cp.discountPct, special: true };
     }
     return { price: p.price, discountPct: null, special: false };
@@ -224,13 +255,7 @@ export class ProductsService {
 @Controller('products')
 export class ProductsController {
   constructor(private readonly svc: ProductsService) {}
-  @Get() list(
-    @Company() c: CompanyContext,
-    @Query('q') q?: string,
-    @Query('all') all?: string,
-    @Query('customerId') customerId?: string,
-    @Query('familyId') familyId?: string,
-  ) {
+  @Get() list(@Company() c: CompanyContext, @Query('q') q?: string, @Query('all') all?: string, @Query('customerId') customerId?: string, @Query('familyId') familyId?: string) {
     return this.svc.list(c.companyId, q, all === '1', isUuid(customerId) ? customerId : undefined, isUuid(familyId) ? familyId : undefined);
   }
   @Get('suggestions') suggestions(@Company() c: CompanyContext, @Query('customerId') customerId?: string) {

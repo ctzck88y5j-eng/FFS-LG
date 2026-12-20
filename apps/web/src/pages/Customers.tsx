@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { del, get, post, put, qs } from '../lib/api';
 import { DOC_NAMES, dmy, eur, n2, SEGMENTS, today, WEEK_DAYS } from '../lib/format';
 import { Attachments, Proposals } from '../components/ClientFiles';
+import { CustomerSites, useSites } from '../components/CustomerSites';
 import { Badge, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, Tabs, useAction, useForm } from '../components/ui';
 
 const blank = {
@@ -42,7 +43,11 @@ export function CustomerForm({ initial, onClose, onSaved }: { initial?: any; onC
   });
   const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get('/salespeople') });
   const contacts = f.values.contacts as typeof blank.contacts;
-  const setContact = (i: number, k: string, v: string) => f.set('contacts', contacts.map((c, j) => (j === i ? { ...c, [k]: v } : c)));
+  const setContact = (i: number, k: string, v: string) =>
+    f.set(
+      'contacts',
+      contacts.map((c, j) => (j === i ? { ...c, [k]: v } : c)),
+    );
   const save = () =>
     run(async () => {
       const v = f.values;
@@ -165,7 +170,15 @@ export function CustomerForm({ initial, onClose, onSaved }: { initial?: any; onC
             <input type="date" value={c.birthday ?? ''} onChange={(e) => setContact(i, 'birthday', e.target.value)} />
           </Field>
           <div style={{ alignSelf: 'end' }}>
-            <button className="btn danger small" onClick={() => f.set('contacts', contacts.filter((_, j) => j !== i))}>
+            <button
+              className="btn danger small"
+              onClick={() =>
+                f.set(
+                  'contacts',
+                  contacts.filter((_, j) => j !== i),
+                )
+              }
+            >
               Remover
             </button>
           </div>
@@ -198,7 +211,13 @@ export function CustomerList() {
         </button>
       </PageHead>
       <div className="card row" style={{ marginBottom: 16 }}>
-        <input className="grow" style={{ maxWidth: 400 }} placeholder="Pesquisar por nome, NIF, código ou localidade" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input
+          className="grow"
+          style={{ maxWidth: 400 }}
+          placeholder="Pesquisar por nome, NIF, código, localidade ou estabelecimento"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
         <label className="field check">
           <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Incluir inativos
         </label>
@@ -213,6 +232,7 @@ export function CustomerList() {
             { h: 'NIF', r: (c: any) => (c.taxId === '999999990' ? <span className="muted">Consumidor final</span> : c.taxId) },
             { h: 'Localidade', r: (c: any) => c.city },
             { h: 'Tipo', r: (c: any) => c.segment },
+            { h: 'Estab.', num: true, r: (c: any) => (c.siteCount ? c.siteCount : '') },
             { h: 'Visita', r: (c: any) => c.visitDay },
             { h: 'Estado', r: (c: any) => (c.active ? <Badge color="green" label="Ativo" /> : <Badge label="Inativo" />) },
           ]}
@@ -223,7 +243,7 @@ export function CustomerList() {
   );
 }
 
-type Tab = 'resumo' | 'conta' | 'artigos' | 'visitas' | 'pendentes' | 'precos' | 'documentos' | 'propostas';
+type Tab = 'resumo' | 'estabelecimentos' | 'conta' | 'artigos' | 'visitas' | 'pendentes' | 'precos' | 'documentos' | 'propostas';
 
 export function CustomerView() {
   const { id } = useParams();
@@ -281,6 +301,7 @@ export function CustomerView() {
           onChange={setTab}
           tabs={[
             ['resumo', 'Resumo'],
+            ['estabelecimentos', '🏪 Estabelecimentos'],
             ['conta', 'Conta corrente'],
             ['artigos', 'Artigos comprados'],
             ['visitas', 'Visitas'],
@@ -327,7 +348,10 @@ export function CustomerView() {
               { h: 'Data', r: (m: any) => dmy(m.date) },
               { h: 'Documento', r: (m: any) => (m.type === 'RC' ? m.fullNumber : <Link to={`/vendas/documentos/${m.id}`}>{m.fullNumber}</Link>) },
               { h: 'Tipo', r: (m: any) => DOC_NAMES[m.type] },
-              { h: 'Vencimento', r: (m: any) => (m.dueDate ? <span style={{ color: m.dueDate < today() && Number(m.openAmount) > 0 ? 'var(--red)' : undefined }}>{dmy(m.dueDate)}</span> : '') },
+              {
+                h: 'Vencimento',
+                r: (m: any) => (m.dueDate ? <span style={{ color: m.dueDate < today() && Number(m.openAmount) > 0 ? 'var(--red)' : undefined }}>{dmy(m.dueDate)}</span> : ''),
+              },
               { h: 'Débito', num: true, r: (m: any) => (Number(m.debit) ? eur(m.debit) : '') },
               { h: 'Crédito', num: true, r: (m: any) => (Number(m.credit) ? eur(m.credit) : '') },
               { h: 'Pendente', num: true, r: (m: any) => (m.openAmount && Number(m.openAmount) ? eur(m.openAmount) : '') },
@@ -351,10 +375,18 @@ export function CustomerView() {
           />
         </div>
       )}
+      {tab === 'estabelecimentos' && <CustomerSites customer={c} />}
       {tab === 'visitas' && <CustomerVisits customerId={c.id} />}
       {tab === 'pendentes' && <TaskList customerId={c.id} />}
       {tab === 'precos' && <CustomerPrices customerId={c.id} />}
-      {tab === 'documentos' && <Attachments owner={{ customerId: c.id }} folder="documentos" title="Documentos do cliente" hint="Certidão do registo comercial, contratos, licenças, declarações… Com data de validade, o documento fica a vermelho quando caduca." />}
+      {tab === 'documentos' && (
+        <Attachments
+          owner={{ customerId: c.id }}
+          folder="documentos"
+          title="Documentos do cliente"
+          hint="Certidão do registo comercial, contratos, licenças, declarações… Com data de validade, o documento fica a vermelho quando caduca."
+        />
+      )}
       {tab === 'propostas' && <Proposals owner={{ customerId: c.id }} />}
       {edit && <CustomerForm initial={c} onClose={() => setEdit(false)} />}
     </>
@@ -365,12 +397,25 @@ function CustomerVisits({ customerId }: { customerId: string }) {
   const qc = useQueryClient();
   const { run } = useAction();
   const { data } = useQuery({ queryKey: ['visits', customerId], queryFn: () => get('/crm/visits' + qs({ customerId })) });
-  const f = useForm({ date: today(), ordered: true, reason: '', notes: '' });
+  const f = useForm({ date: today(), ordered: true, reason: '', notes: '', siteId: '' });
+  const { data: sites = [] } = useSites(customerId);
   return (
     <div className="grid grid-2">
       <div className="card">
         <h2>Registar visita</h2>
         <div className="form-grid">
+          {sites.length > 0 && (
+            <Field label="Estabelecimento" className="span-2">
+              <select {...f.bind('siteId')}>
+                <option value="">— cliente (sede) —</option>
+                {sites.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code} · {s.name} {s.city ? `(${s.city})` : ''}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
           <Field label="Data">
             <input type="date" {...f.bind('date')} />
           </Field>
@@ -395,7 +440,7 @@ function CustomerVisits({ customerId }: { customerId: string }) {
           className="btn primary mt"
           onClick={() =>
             run(async () => {
-              await post('/crm/visits', { ...f.values, customerId });
+              await post('/crm/visits', { ...f.values, siteId: f.values.siteId || null, customerId });
               qc.invalidateQueries({ queryKey: ['visits'] });
             }, 'Visita registada')
           }
@@ -408,12 +453,22 @@ function CustomerVisits({ customerId }: { customerId: string }) {
           rows={data}
           columns={[
             { h: 'Data', r: (v: any) => dmy(v.date) },
+            ...(sites.length ? [{ h: 'Estabelecimento', r: (v: any) => v.siteName ?? '' }] : []),
             { h: 'Resultado', r: (v: any) => (v.ordered ? <Badge color="green" label="Encomendou" /> : <Badge color="orange" label={v.reason || 'Sem encomenda'} />) },
             { h: 'Nota', r: (v: any) => v.notes },
             {
               h: '',
               r: (v: any) => (
-                <button className="btn icon danger" aria-label="Apagar" onClick={() => run(async () => { await del(`/crm/visits/${v.id}`); qc.invalidateQueries({ queryKey: ['visits'] }); })}>
+                <button
+                  className="btn icon danger"
+                  aria-label="Apagar"
+                  onClick={() =>
+                    run(async () => {
+                      await del(`/crm/visits/${v.id}`);
+                      qc.invalidateQueries({ queryKey: ['visits'] });
+                    })
+                  }
+                >
                   ✕
                 </button>
               ),
@@ -462,7 +517,17 @@ export function TaskList({ customerId, leadId, showWho }: { customerId?: string;
             h: '',
             w: 40,
             r: (t: any) => (
-              <input type="checkbox" aria-label="Concluído" checked={t.done} onChange={(e) => run(async () => { await put(`/crm/tasks/${t.id}`, { title: t.title, done: e.target.checked }); refresh(); })} />
+              <input
+                type="checkbox"
+                aria-label="Concluído"
+                checked={t.done}
+                onChange={(e) =>
+                  run(async () => {
+                    await put(`/crm/tasks/${t.id}`, { title: t.title, done: e.target.checked });
+                    refresh();
+                  })
+                }
+              />
             ),
           },
           { h: 'Pendente', r: (t: any) => <span style={{ textDecoration: t.done ? 'line-through' : undefined }}>{t.title}</span> },
@@ -471,7 +536,16 @@ export function TaskList({ customerId, leadId, showWho }: { customerId?: string;
           {
             h: '',
             r: (t: any) => (
-              <button className="btn icon danger" aria-label="Apagar" onClick={() => run(async () => { await del(`/crm/tasks/${t.id}`); refresh(); })}>
+              <button
+                className="btn icon danger"
+                aria-label="Apagar"
+                onClick={() =>
+                  run(async () => {
+                    await del(`/crm/tasks/${t.id}`);
+                    refresh();
+                  })
+                }
+              >
                 ✕
               </button>
             ),
@@ -531,7 +605,16 @@ function CustomerPrices({ customerId }: { customerId: string }) {
           {
             h: '',
             r: (p: any) => (
-              <button className="btn icon danger" aria-label="Remover" onClick={() => run(async () => { await del(`/customers/${customerId}/prices/${p.id}`); refresh(); })}>
+              <button
+                className="btn icon danger"
+                aria-label="Remover"
+                onClick={() =>
+                  run(async () => {
+                    await del(`/customers/${customerId}/prices/${p.id}`);
+                    refresh();
+                  })
+                }
+              >
                 ✕
               </button>
             ),

@@ -1,18 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import {
-  ArrayMinSize,
-  IsArray,
-  IsBoolean,
-  IsDateString,
-  IsIn,
-  IsNumberString,
-  IsOptional,
-  IsString,
-  IsUUID,
-  MaxLength,
-  ValidateNested,
-} from 'class-validator';
+import { ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsNumberString, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
 import type { Response } from 'express';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { CompaniesService } from '../../core/companies';
@@ -52,6 +40,8 @@ class IssueDocumentDto {
   @IsOptional() @ValidateNested() @Type(() => ShipAddressDto) shipTo?: ShipAddressDto | null;
   @IsOptional() @IsDateString() movementStartTime?: string | null;
   @IsOptional() @IsString() @MaxLength(20) vehiclePlate?: string;
+  @IsOptional() @IsUUID() vehicleId?: string | null;
+  @IsOptional() @IsUUID() siteId?: string | null;
   @IsOptional() @IsUUID() toWarehouseId?: string | null;
   @IsOptional() @IsDateString() date?: string;
   @IsOptional() @IsDateString() dueDate?: string;
@@ -110,7 +100,12 @@ export class DocumentsController {
     return this.sim.run(c.companyId, (tx) => this.svc.issue(c, u, dto, tx));
   }
 
-  @Roles('MANAGER') @Post(':id/cancel-preview') cancelPreview(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CancelDto) {
+  @Roles('MANAGER') @Post(':id/cancel-preview') cancelPreview(
+    @Company() c: CompanyContext,
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelDto,
+  ) {
     return this.sim.run(c.companyId, (tx) => this.svc.cancel(c, u, id, dto.reason || 'Simulação', tx));
   }
 
@@ -133,7 +128,12 @@ export class DocumentsController {
     return this.svc.list(c.companyId, { type, customerId, status, from, to, q, open: open === '1', salespersonId, deliveryStatus });
   }
 
-  @Get('statement/:customerId') statement(@Company() c: CompanyContext, @Param('customerId', ParseUUIDPipe) customerId: string, @Query('from') from?: string, @Query('to') to?: string) {
+  @Get('statement/:customerId') statement(
+    @Company() c: CompanyContext,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
     return this.svc.customerStatement(c.companyId, customerId, from || undefined, to || undefined);
   }
 

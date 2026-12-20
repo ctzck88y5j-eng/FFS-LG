@@ -4,6 +4,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { get, openFile, post, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { EffectsView, type Simulation } from '../components/Effects';
+import { siteAddress, useSites } from '../components/CustomerSites';
+import { fmtKg, LoadMeter } from '../components/Load';
 import { DELIVERY, DOC_NAMES, dmy, dmyhm, eur, localDateTime, MOVEMENT_TYPES, n2, PAYMENT, qty, STATUS, today } from '../lib/format';
 import {
   Badge,
@@ -175,7 +177,23 @@ export function DocumentForm() {
   const [shipTo, setShipTo] = useState({ address: '', postalCode: '', city: '' });
   const [startTime, setStartTime] = useState(localDateTime(new Date(Date.now() + 5 * 60000)));
   const [plate, setPlate] = useState('');
+  const [vehicleId, setVehicleId] = useState('');
   const movement = MOVEMENT_TYPES.includes(type);
+  // estabelecimento do cliente (local de entrega)
+  const [siteId, setSiteId] = useState<string | null>(null);
+  const { data: sites = [] } = useSites(customer?.id);
+  useEffect(() => {
+    if (siteId !== null || !sites.length) return;
+    const def = sites.find((s) => s.isDefault);
+    if (def) {
+      setSiteId(def.id);
+      if (def.salespersonId) setSalespersonId(def.salespersonId);
+    }
+  }, [sites, siteId]);
+  const site = sites.find((s) => s.id === siteId) ?? null;
+  const { data: vehicles = [] } = useQuery<any[]>({ queryKey: ['vehicles'], queryFn: () => get('/vehicles') });
+  const vehicle = vehicles.find((v) => v.id === vehicleId) ?? null;
+  const { data: weightList = [] } = useQuery<any[]>({ queryKey: ['products', 'weights'], queryFn: () => get('/products'), enabled: movement || !!vehicleId, staleTime: 300_000 });
 
   const { data: series = [] } = useQuery({ queryKey: ['series'], queryFn: () => get('/series') });
   const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get('/salespeople') });
@@ -207,6 +225,8 @@ export function DocumentForm() {
       const src = await get(`/documents/${from}`);
       if (tpl.customerId) setCustomer(await get(`/customers/${tpl.customerId}`));
       if (tpl.supplierId) setSupplier(await get(`/suppliers/${tpl.supplierId}`));
+      setSiteId(tpl.siteId ?? '');
+      if (tpl.vehicleId) setVehicleId(tpl.vehicleId);
       if (tpl.shipTo) setShipTo({ address: tpl.shipTo.address ?? '', postalCode: tpl.shipTo.postalCode ?? '', city: tpl.shipTo.city ?? '' });
       setSalespersonId(tpl.salespersonId ?? '');
       if (tpl.originDocumentId) setOrigin({ id: src.id, fullNumber: src.fullNumber });
@@ -282,6 +302,16 @@ export function DocumentForm() {
       const disc = Math.round((gross - gross * keep) * 100) / 100;
       return { ...l, net: gross - disc, disc };
     });
+  // Carga (peso bruto) das linhas, para controlar a carga útil da viatura
+  const weightOf = new Map<string, number>(weightList.map((p: any) => [p.id, Number(p.weightKg ?? 0)]));
+  let loadKg = 0;
+  let missingWeight = 0;
+  for (const l of lines) {
+    if (!l.productId) continue;
+    const w = Number(l.product?.weightKg ?? weightOf.get(l.productId) ?? 0);
+    if (!w) missingWeight++;
+    loadKg += w * Number(l.quantity || 0);
+  }
   const byRate = new Map<string, number>();
   calc.forEach((l) => byRate.set(l.taxPercentage, (byRate.get(l.taxPercentage) ?? 0) + l.net));
   const net = calc.reduce((s, l) => s + l.net, 0);
@@ -302,7 +332,9 @@ export function DocumentForm() {
       toWarehouseId: type === 'GA' ? toWarehouseId || undefined : undefined,
       shipTo: movement && (shipTo.address || shipTo.city) ? shipTo : undefined,
       movementStartTime: movement ? new Date(startTime).toISOString() : undefined,
-      vehiclePlate: movement ? plate : undefined,
+      vehiclePlate: movement ? (vehicle ? vehicle.plate : plate) : undefined,
+      vehicleId: vehicleId || undefined,
+      siteId: type === 'GD' || !customer ? undefined : siteId || null,
       date,
       salespersonId: salespersonId || undefined,
       warehouseId: warehouseId || undefined,
@@ -413,11 +445,37 @@ export function DocumentForm() {
                 value={customer}
                 onChange={(c) => {
                   setCustomer(c);
+                  setSiteId(null);
                   if (c?.salespersonId) setSalespersonId(c.salespersonId);
                 }}
                 placeholder="Nome, NIF ou código"
                 autoFocus
               />
+            </Field>
+          )}
+          {customer && sites.length > 0 && type !== 'GD' && (
+            <Field label="Estabelecimento (local de entrega)" className="span-2">
+              <select
+                value={siteId ?? ''}
+                onChange={(e) => {
+                  setSiteId(e.target.value);
+                  const s = sites.find((x) => x.id === e.target.value);
+                  setSalespersonId(s?.salespersonId ?? customer.salespersonId ?? '');
+                }}
+              >
+                <option value="">— sede do cliente —</option>
+                {sites.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code} · {s.name} {s.type ? `· ${s.type}` : ''} {s.city ? `(${s.city})` : ''}
+                  </option>
+                ))}
+              </select>
+              {site && (
+                <span className="muted small">
+                  {siteAddress(site)}
+                  {site.deliveryNotes ? ` · ${site.deliveryNotes}` : ''}
+                </span>
+              )}
             </Field>
           )}
           <Field label="Data">
@@ -469,10 +527,25 @@ export function DocumentForm() {
               <Field label="Início do transporte">
                 <input type="datetime-local" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
               </Field>
-              <Field label="Matrícula">
-                <input value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="AA-00-BB" />
-              </Field>
-              <Field label="Local de descarga (vazio = morada do destinatário)" className="span-2">
+              {vehicles.length > 0 && (
+                <Field label="Viatura">
+                  <select value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
+                    <option value="">— outra (indicar matrícula) —</option>
+                    {vehicles.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.plate} · {v.description} ({fmtKg(v.capacityKg)})
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {!vehicle && (
+                <Field label="Matrícula">
+                  <input value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="AA-00-BB" />
+                </Field>
+              )}
+              <LoadMeter weight={loadKg} vehicle={vehicle} missing={missingWeight} />
+              <Field label={site ? `Local de descarga (vazio = ${site.name})` : 'Local de descarga (vazio = morada do destinatário)'} className="span-2">
                 <input value={shipTo.address} onChange={(e) => setShipTo({ ...shipTo, address: e.target.value })} placeholder="Morada" />
               </Field>
               <Field label="Código postal">
@@ -783,6 +856,12 @@ export function DocumentView() {
           <div className="muted small">
             {d.customerAddress} {d.customerPostalCode} {d.customerCity}
           </div>
+          {d.siteName && (
+            <div className="mt small">
+              🏪 <strong>{d.siteName}</strong>
+              {d.site && <div className="muted">{siteAddress(d.site)}</div>}
+            </div>
+          )}
         </div>
         <div className="card">
           <h3>Datas</h3>
@@ -965,6 +1044,11 @@ function TransportCard({ d }: { d: any }) {
           {dmyhm(d.movementStartTime)} {d.movementEndTime && `→ ${dmyhm(d.movementEndTime)}`} · {d.vehiclePlate || 'sem matrícula'}
         </div>
       </div>
+      {Number(d.weightKg) > 0 && (
+        <div className="mt">
+          <LoadMeter weight={Number(d.weightKg)} vehicle={d.vehicle ? { ...d.vehicle, capacityKg: d.load?.payloadKg ?? '0' } : null} />
+        </div>
+      )}
       <div className="row mt">
         <span className="muted small">Código AT:</span>
         {d.atDocCodeId ? (

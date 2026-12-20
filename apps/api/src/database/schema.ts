@@ -82,8 +82,12 @@ export const users = pgTable('users', {
 export const companyUsers = pgTable(
   'company_users',
   {
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
     role: roleEnum('role').notNull().default('USER'),
     /** Vendedor associado ao utilizador (opcional) */
     salespersonId: uuid('salesperson_id'),
@@ -113,7 +117,9 @@ export const taxRates = pgTable(
   'tax_rates',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     code: varchar('code', { length: 3 }).notNull(),
     region: varchar('region', { length: 5 }).notNull().default('PT'),
     percentage: numeric('percentage', { precision: 5, scale: 2 }).notNull(),
@@ -134,7 +140,9 @@ export const salespeople = pgTable(
   'salespeople',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     code: varchar('code', { length: 20 }).notNull(),
     name: varchar('name', { length: 200 }).notNull(),
     email: varchar('email', { length: 200 }).notNull().default(''),
@@ -151,7 +159,9 @@ export const brands = pgTable(
   'brands',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     code: varchar('code', { length: 20 }).notNull(),
     name: varchar('name', { length: 200 }).notNull(),
     /** Prefixo do código de artigo que identifica a marca (ex.: U81) */
@@ -165,7 +175,9 @@ export const customers = pgTable(
   'customers',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     code: varchar('code', { length: 30 }).notNull(),
     name: varchar('name', { length: 200 }).notNull(),
     /** NIF. "999999990" = consumidor final */
@@ -186,16 +198,77 @@ export const customers = pgTable(
     visitDay: varchar('visit_day', { length: 15 }).notNull().default(''),
     visitOrder: integer('visit_order'),
     /** Contactos: [{role:'Dono'|'Comprador', name, phone, email, birthday}] */
-    contacts: jsonb('contacts').notNull().default(sql`'[]'::jsonb`),
+    contacts: jsonb('contacts')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     notes: text('notes').notNull().default(''),
     active: boolean('active').notNull().default(true),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [
-    uniqueIndex('customers_code_uq').on(t.companyId, t.code),
-    index('customers_taxid_idx').on(t.companyId, t.taxId),
-  ],
+  (t) => [uniqueIndex('customers_code_uq').on(t.companyId, t.code), index('customers_taxid_idx').on(t.companyId, t.taxId)],
+);
+
+/**
+ * Estabelecimentos do cliente (locais de entrega / pontos de venda). O cliente é a entidade de faturação
+ * (NIF, condições, crédito); cada estabelecimento tem morada, tipo, contactos, vendedor e rota próprios.
+ */
+export const customerSites = pgTable(
+  'customer_sites',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id, { onDelete: 'cascade' }),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 200 }).notNull(),
+    /** Tipo de estabelecimento (ex.: Restaurante, Bar, Hotel, Garrafeira) */
+    type: varchar('type', { length: 60 }).notNull().default(''),
+    subtype: varchar('subtype', { length: 60 }).notNull().default(''),
+    address: varchar('address', { length: 200 }).notNull().default(''),
+    postalCode: varchar('postal_code', { length: 20 }).notNull().default(''),
+    city: varchar('city', { length: 100 }).notNull().default(''),
+    country: varchar('country', { length: 2 }).notNull().default('PT'),
+    phone: varchar('phone', { length: 50 }).notNull().default(''),
+    email: varchar('email', { length: 200 }).notNull().default(''),
+    contacts: jsonb('contacts')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    salespersonId: uuid('salesperson_id').references(() => salespeople.id),
+    visitDay: varchar('visit_day', { length: 15 }).notNull().default(''),
+    visitOrder: integer('visit_order'),
+    /** Horário / instruções de entrega */
+    deliveryNotes: text('delivery_notes').notNull().default(''),
+    isDefault: boolean('is_default').notNull().default(false),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('customer_sites_code_uq').on(t.customerId, t.code), index('customer_sites_company_idx').on(t.companyId)],
+);
+
+/** Viaturas da frota: tara (peso em vazio), peso bruto máximo e carga útil disponível */
+export const vehicles = pgTable(
+  'vehicles',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    plate: varchar('plate', { length: 20 }).notNull(),
+    description: varchar('description', { length: 100 }).notNull().default(''),
+    tareKg: numeric('tare_kg', { precision: 12, scale: 2 }).notNull().default('0'),
+    grossKg: numeric('gross_kg', { precision: 12, scale: 2 }).notNull().default('0'),
+    /** Carga útil (kg): o máximo que pode levar. Por omissão: peso bruto − tara */
+    payloadKg: numeric('payload_kg', { precision: 12, scale: 2 }).notNull().default('0'),
+    volumeM3: numeric('volume_m3', { precision: 10, scale: 2 }).notNull().default('0'),
+    driver: varchar('driver', { length: 100 }).notNull().default(''),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('vehicles_plate_uq').on(t.companyId, t.plate)],
 );
 
 /** Parceiros (ex.: fornecedores ou casas representadas), em separado das marcas */
@@ -203,7 +276,9 @@ export const partners = pgTable(
   'partners',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     code: varchar('code', { length: 20 }).notNull(),
     name: varchar('name', { length: 200 }).notNull(),
     taxId: varchar('tax_id', { length: 20 }).notNull().default(''),
@@ -219,7 +294,9 @@ export const productFamilies = pgTable(
   'product_families',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     parentId: uuid('parent_id').references((): AnyPgColumn => productFamilies.id),
     code: varchar('code', { length: 20 }).notNull().default(''),
     name: varchar('name', { length: 60 }).notNull(),
@@ -233,7 +310,9 @@ export const products = pgTable(
   'products',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     code: varchar('code', { length: 60 }).notNull(),
     description: varchar('description', { length: 200 }).notNull(),
     type: varchar('type', { length: 1 }).notNull().default('P'),
@@ -248,6 +327,8 @@ export const products = pgTable(
     taxRateId: uuid('tax_rate_id').references(() => taxRates.id),
     exemptionCode: varchar('exemption_code', { length: 3 }),
     trackStock: boolean('track_stock').notNull().default(true),
+    /** Peso bruto por unidade (kg), para a carga das viaturas */
+    weightKg: numeric('weight_kg', { precision: 12, scale: 3 }).notNull().default('0'),
     minStock: qty('min_stock'),
     /** Custo médio ponderado, atualizado nas entradas de stock */
     averageCost: price('average_cost'),
@@ -264,9 +345,15 @@ export const customerPrices = pgTable(
   'customer_prices',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    customerId: uuid('customer_id').notNull().references(() => customers.id, { onDelete: 'cascade' }),
-    productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
     price: price('price'),
     discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
   },
@@ -279,7 +366,9 @@ export const warehouses = pgTable(
   'warehouses',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     code: varchar('code', { length: 20 }).notNull(),
     name: varchar('name', { length: 200 }).notNull(),
     address: varchar('address', { length: 200 }).notNull().default(''),
@@ -292,9 +381,15 @@ export const warehouses = pgTable(
 export const stockLevels = pgTable(
   'stock_levels',
   {
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
-    warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id, { onDelete: 'cascade' }),
     quantity: qty('quantity'),
     updatedAt: updatedAt(),
   },
@@ -305,9 +400,15 @@ export const stockLevels = pgTable(
 export const productLocations = pgTable(
   'product_locations',
   {
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
-    warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id, { onDelete: 'cascade' }),
     aisle: varchar('aisle', { length: 20 }).notNull().default(''),
     rack: varchar('rack', { length: 20 }).notNull().default(''),
     level: varchar('level', { length: 20 }).notNull().default(''),
@@ -325,9 +426,15 @@ export const stockMovements = pgTable(
   'stock_movements',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    productId: uuid('product_id').notNull().references(() => products.id),
-    warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id),
     date: date('date').notNull(),
     type: varchar('type', { length: 10 }).notNull(),
     quantity: qty('quantity'),
@@ -341,10 +448,7 @@ export const stockMovements = pgTable(
     userId: uuid('user_id'),
     createdAt: createdAt(),
   },
-  (t) => [
-    index('stock_mov_product_idx').on(t.companyId, t.productId, t.date),
-    index('stock_mov_doc_idx').on(t.documentId),
-  ],
+  (t) => [index('stock_mov_product_idx').on(t.companyId, t.productId, t.date), index('stock_mov_doc_idx').on(t.documentId)],
 );
 
 /** Inventários (contagens físicas): fichas de contagem → registo → acerto do stock */
@@ -352,10 +456,14 @@ export const stockCounts = pgTable(
   'stock_counts',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     year: integer('year').notNull(),
     number: integer('number').notNull(),
-    warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id),
     date: date('date').notNull(),
     description: varchar('description', { length: 200 }).notNull().default(''),
     /** Âmbito: família (e subfamílias) e/ou corredor; vazio = todos */
@@ -377,8 +485,12 @@ export const stockCountLines = pgTable(
   'stock_count_lines',
   {
     id: id(),
-    countId: uuid('count_id').notNull().references(() => stockCounts.id, { onDelete: 'cascade' }),
-    productId: uuid('product_id').notNull().references(() => products.id),
+    countId: uuid('count_id')
+      .notNull()
+      .references(() => stockCounts.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id),
     productCode: varchar('product_code', { length: 60 }).notNull(),
     description: varchar('description', { length: 200 }).notNull(),
     unit: varchar('unit', { length: 10 }).notNull().default('UN'),
@@ -406,7 +518,9 @@ export const documentSeries = pgTable(
   'document_series',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     documentType: varchar('document_type', { length: 2 }).notNull(),
     code: varchar('code', { length: 20 }).notNull(),
     description: varchar('description', { length: 100 }).notNull().default(''),
@@ -432,8 +546,12 @@ export const documents = pgTable(
   'documents',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    seriesId: uuid('series_id').notNull().references(() => documentSeries.id),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    seriesId: uuid('series_id')
+      .notNull()
+      .references(() => documentSeries.id),
     documentType: varchar('document_type', { length: 2 }).notNull(),
     number: integer('number').notNull(),
     fullNumber: varchar('full_number', { length: 60 }).notNull(),
@@ -454,6 +572,9 @@ export const documents = pgTable(
     customerPostalCode: varchar('customer_postal_code', { length: 20 }).notNull().default(''),
     customerCity: varchar('customer_city', { length: 100 }).notNull().default(''),
     customerCountry: varchar('customer_country', { length: 2 }).notNull().default('PT'),
+    /** Estabelecimento do cliente (local de entrega) */
+    siteId: uuid('site_id').references(() => customerSites.id),
+    siteName: varchar('site_name', { length: 200 }).notNull().default(''),
     salespersonId: uuid('salesperson_id').references(() => salespeople.id),
     warehouseId: uuid('warehouse_id').references(() => warehouses.id),
     /** Documento de origem (NC/ND → fatura; FT → OR/NE convertidos) */
@@ -478,6 +599,9 @@ export const documents = pgTable(
     movementStartTime: timestamp('movement_start_time', { withTimezone: true }),
     movementEndTime: timestamp('movement_end_time', { withTimezone: true }),
     vehiclePlate: varchar('vehicle_plate', { length: 20 }).notNull().default(''),
+    vehicleId: uuid('vehicle_id').references(() => vehicles.id),
+    /** Peso bruto da carga (kg), calculado pelas linhas */
+    weightKg: numeric('weight_kg', { precision: 12, scale: 2 }).notNull().default('0'),
     /** Código de identificação atribuído pela AT na comunicação do documento de transporte */
     atDocCodeId: varchar('at_doc_code_id', { length: 200 }),
     /** PENDING, IN_TRANSIT, DELIVERED, FAILED */
@@ -503,7 +627,9 @@ export const documentLines = pgTable(
   'document_lines',
   {
     id: id(),
-    documentId: uuid('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
     lineNumber: integer('line_number').notNull(),
     productId: uuid('product_id').references(() => products.id),
     productCode: varchar('product_code', { length: 60 }).notNull(),
@@ -539,11 +665,21 @@ export const stockReservations = pgTable(
   'stock_reservations',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    documentId: uuid('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
-    lineId: uuid('line_id').notNull().references(() => documentLines.id, { onDelete: 'cascade' }),
-    productId: uuid('product_id').notNull().references(() => products.id),
-    warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    lineId: uuid('line_id')
+      .notNull()
+      .references(() => documentLines.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id),
     /** Quantidade encomendada (da linha) e quantidade reservada (≤ encomendada) */
     ordered: qty('ordered'),
     quantity: qty('quantity'),
@@ -551,11 +687,7 @@ export const stockReservations = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [
-    uniqueIndex('stock_res_line_uq').on(t.lineId),
-    index('stock_res_product_idx').on(t.productId, t.warehouseId),
-    index('stock_res_doc_idx').on(t.documentId),
-  ],
+  (t) => [uniqueIndex('stock_res_line_uq').on(t.lineId), index('stock_res_product_idx').on(t.productId, t.warehouseId), index('stock_res_doc_idx').on(t.documentId)],
 );
 
 /**
@@ -566,11 +698,14 @@ export const pickingLists = pgTable(
   'picking_lists',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     number: integer('number').notNull(),
     mode: varchar('mode', { length: 5 }).notNull(),
     status: varchar('status', { length: 10 }).notNull().default('OPEN'),
     warehouseId: uuid('warehouse_id').references(() => warehouses.id),
+    vehicleId: uuid('vehicle_id').references(() => vehicles.id),
     notes: text('notes').notNull().default(''),
     createdBy: uuid('created_by'),
     createdAt: createdAt(),
@@ -582,9 +717,15 @@ export const pickingLists = pgTable(
 export const pickingListOrders = pgTable(
   'picking_list_orders',
   {
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    pickingId: uuid('picking_id').notNull().references(() => pickingLists.id, { onDelete: 'cascade' }),
-    documentId: uuid('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    pickingId: uuid('picking_id')
+      .notNull()
+      .references(() => pickingLists.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
   },
   (t) => [primaryKey({ columns: [t.pickingId, t.documentId] }), index('picking_orders_doc_idx').on(t.documentId)],
 );
@@ -594,11 +735,21 @@ export const pickingLines = pgTable(
   'picking_lines',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    pickingId: uuid('picking_id').notNull().references(() => pickingLists.id, { onDelete: 'cascade' }),
-    documentId: uuid('document_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
-    lineId: uuid('line_id').notNull().references(() => documentLines.id, { onDelete: 'cascade' }),
-    productId: uuid('product_id').notNull().references(() => products.id),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    pickingId: uuid('picking_id')
+      .notNull()
+      .references(() => pickingLists.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    lineId: uuid('line_id')
+      .notNull()
+      .references(() => documentLines.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id),
     /** Quantidade em falta na encomenda quando se fez o picking, reservada e separada */
     ordered: qty('ordered'),
     reserved: qty('reserved'),
@@ -612,15 +763,21 @@ export const receipts = pgTable(
   'receipts',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    seriesId: uuid('series_id').notNull().references(() => documentSeries.id),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    seriesId: uuid('series_id')
+      .notNull()
+      .references(() => documentSeries.id),
     number: integer('number').notNull(),
     fullNumber: varchar('full_number', { length: 60 }).notNull(),
     atcud: varchar('atcud', { length: 100 }).notNull(),
     status: varchar('status', { length: 1 }).notNull().default('N'),
     date: date('date').notNull(),
     systemEntryDate: timestamp('system_entry_date', { withTimezone: true }).notNull(),
-    customerId: uuid('customer_id').notNull().references(() => customers.id),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id),
     customerName: varchar('customer_name', { length: 200 }).notNull(),
     customerTaxId: varchar('customer_tax_id', { length: 20 }).notNull(),
     paymentMethod: varchar('payment_method', { length: 2 }).notNull().default('NU'),
@@ -636,8 +793,12 @@ export const receipts = pgTable(
 
 export const receiptLines = pgTable('receipt_lines', {
   id: id(),
-  receiptId: uuid('receipt_id').notNull().references(() => receipts.id, { onDelete: 'cascade' }),
-  documentId: uuid('document_id').notNull().references(() => documents.id),
+  receiptId: uuid('receipt_id')
+    .notNull()
+    .references(() => receipts.id, { onDelete: 'cascade' }),
+  documentId: uuid('document_id')
+    .notNull()
+    .references(() => documents.id),
   amount: money('amount'),
 });
 
@@ -646,7 +807,9 @@ export const receiptLines = pgTable('receipt_lines', {
 /** Prospetos (potenciais clientes) */
 export const leads = pgTable('leads', {
   id: id(),
-  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
   name: varchar('name', { length: 200 }).notNull(),
   taxId: varchar('tax_id', { length: 20 }).notNull().default(''),
   segment: varchar('segment', { length: 60 }).notNull().default(''),
@@ -663,7 +826,9 @@ export const leads = pgTable('leads', {
   potential: money('potential'),
   nextAction: varchar('next_action', { length: 200 }).notNull().default(''),
   nextActionDate: date('next_action_date'),
-  contacts: jsonb('contacts').notNull().default(sql`'[]'::jsonb`),
+  contacts: jsonb('contacts')
+    .notNull()
+    .default(sql`'[]'::jsonb`),
   notes: text('notes').notNull().default(''),
   convertedCustomerId: uuid('converted_customer_id').references(() => customers.id),
   createdAt: createdAt(),
@@ -675,9 +840,12 @@ export const visits = pgTable(
   'visits',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'cascade' }),
     leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'cascade' }),
+    siteId: uuid('site_id').references(() => customerSites.id, { onDelete: 'set null' }),
     salespersonId: uuid('salesperson_id').references(() => salespeople.id),
     date: date('date').notNull(),
     ordered: boolean('ordered').notNull().default(false),
@@ -692,7 +860,9 @@ export const visits = pgTable(
 /** Pendentes / tarefas associadas a clientes ou prospetos */
 export const tasks = pgTable('tasks', {
   id: id(),
-  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
   customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'cascade' }),
   leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'cascade' }),
   title: varchar('title', { length: 200 }).notNull(),
@@ -716,7 +886,9 @@ export const attachments = pgTable(
   'attachments',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'cascade' }),
     leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'set null' }),
     folder: varchar('folder', { length: 20 }).notNull().default('documentos'),
@@ -738,7 +910,9 @@ export const proposals = pgTable(
   'proposals',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     year: integer('year').notNull(),
     number: integer('number').notNull(),
     customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'cascade' }),
@@ -754,7 +928,9 @@ export const proposals = pgTable(
     closing: text('closing').notNull().default(''),
     /** Rascunho, Enviada, Aceite, Recusada */
     status: varchar('status', { length: 20 }).notNull().default('Rascunho'),
-    lines: jsonb('lines').notNull().default(sql`'[]'::jsonb`),
+    lines: jsonb('lines')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     netTotal: money('net_total'),
     taxTotal: money('tax_total'),
     grossTotal: money('gross_total'),
@@ -767,7 +943,9 @@ export const proposals = pgTable(
 
 /** Formulário-tipo das propostas (textos por omissão da empresa) */
 export const proposalTemplates = pgTable('proposal_templates', {
-  companyId: uuid('company_id').primaryKey().references(() => companies.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id')
+    .primaryKey()
+    .references(() => companies.id, { onDelete: 'cascade' }),
   title: varchar('title', { length: 200 }).notNull().default('Proposta comercial'),
   intro: text('intro').notNull().default(''),
   conditions: text('conditions').notNull().default(''),
@@ -781,7 +959,9 @@ export const suppliers = pgTable(
   'suppliers',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     code: varchar('code', { length: 30 }).notNull(),
     name: varchar('name', { length: 200 }).notNull(),
     taxId: varchar('tax_id', { length: 20 }).notNull().default(''),
@@ -797,7 +977,9 @@ export const suppliers = pgTable(
     leadTimeDays: integer('lead_time_days').notNull().default(7),
     /** Marca associada (os artigos da marca são sugeridos a este fornecedor) */
     brandId: uuid('brand_id').references(() => brands.id),
-    contacts: jsonb('contacts').notNull().default(sql`'[]'::jsonb`),
+    contacts: jsonb('contacts')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     notes: text('notes').notNull().default(''),
     active: boolean('active').notNull().default(true),
     createdAt: createdAt(),
@@ -811,9 +993,15 @@ export const supplierProducts = pgTable(
   'supplier_products',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    supplierId: uuid('supplier_id').notNull().references(() => suppliers.id, { onDelete: 'cascade' }),
-    productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    supplierId: uuid('supplier_id')
+      .notNull()
+      .references(() => suppliers.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
     supplierCode: varchar('supplier_code', { length: 60 }).notNull().default(''),
     lastPrice: price('last_price'),
     lastDate: date('last_date'),
@@ -830,7 +1018,9 @@ export const purchaseDocuments = pgTable(
   'purchase_documents',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     documentType: varchar('document_type', { length: 3 }).notNull(),
     year: integer('year').notNull(),
     number: integer('number').notNull(),
@@ -842,7 +1032,9 @@ export const purchaseDocuments = pgTable(
     dueDate: date('due_date'),
     /** Data prevista de entrega (encomendas) */
     expectedDate: date('expected_date'),
-    supplierId: uuid('supplier_id').notNull().references(() => suppliers.id),
+    supplierId: uuid('supplier_id')
+      .notNull()
+      .references(() => suppliers.id),
     supplierName: varchar('supplier_name', { length: 200 }).notNull(),
     supplierTaxId: varchar('supplier_tax_id', { length: 20 }).notNull().default(''),
     warehouseId: uuid('warehouse_id').references(() => warehouses.id),
@@ -870,7 +1062,9 @@ export const purchaseLines = pgTable(
   'purchase_lines',
   {
     id: id(),
-    documentId: uuid('document_id').notNull().references(() => purchaseDocuments.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => purchaseDocuments.id, { onDelete: 'cascade' }),
     lineNumber: integer('line_number').notNull(),
     productId: uuid('product_id').references(() => products.id),
     productCode: varchar('product_code', { length: 60 }).notNull(),
@@ -899,8 +1093,12 @@ export const purchaseFiles = pgTable(
   'purchase_files',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id),
-    documentId: uuid('document_id').notNull().references(() => purchaseDocuments.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => purchaseDocuments.id, { onDelete: 'cascade' }),
     name: varchar('name', { length: 200 }).notNull(),
     mimeType: varchar('mime_type', { length: 100 }).notNull(),
     size: integer('size').notNull(),
@@ -915,13 +1113,17 @@ export const supplierPayments = pgTable(
   'supplier_payments',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     year: integer('year').notNull(),
     number: integer('number').notNull(),
     fullNumber: varchar('full_number', { length: 60 }).notNull(),
     status: varchar('status', { length: 1 }).notNull().default('N'),
     date: date('date').notNull(),
-    supplierId: uuid('supplier_id').notNull().references(() => suppliers.id),
+    supplierId: uuid('supplier_id')
+      .notNull()
+      .references(() => suppliers.id),
     supplierName: varchar('supplier_name', { length: 200 }).notNull(),
     paymentMethod: varchar('payment_method', { length: 2 }).notNull().default('TB'),
     accountId: uuid('account_id'),
@@ -937,8 +1139,12 @@ export const supplierPayments = pgTable(
 
 export const supplierPaymentLines = pgTable('supplier_payment_lines', {
   id: id(),
-  paymentId: uuid('payment_id').notNull().references(() => supplierPayments.id, { onDelete: 'cascade' }),
-  documentId: uuid('document_id').notNull().references(() => purchaseDocuments.id),
+  paymentId: uuid('payment_id')
+    .notNull()
+    .references(() => supplierPayments.id, { onDelete: 'cascade' }),
+  documentId: uuid('document_id')
+    .notNull()
+    .references(() => purchaseDocuments.id),
   amount: money('amount'),
 });
 
@@ -949,7 +1155,9 @@ export const treasuryAccounts = pgTable(
   'treasury_accounts',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     code: varchar('code', { length: 20 }).notNull(),
     name: varchar('name', { length: 200 }).notNull(),
     type: varchar('type', { length: 4 }).notNull().default('BANK'),
@@ -972,8 +1180,12 @@ export const treasuryMovements = pgTable(
   'treasury_movements',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    accountId: uuid('account_id').notNull().references(() => treasuryAccounts.id),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => treasuryAccounts.id),
     date: date('date').notNull(),
     description: varchar('description', { length: 200 }).notNull(),
     amount: money('amount'),
@@ -987,10 +1199,7 @@ export const treasuryMovements = pgTable(
     createdBy: uuid('created_by'),
     createdAt: createdAt(),
   },
-  (t) => [
-    index('treasury_mov_account_idx').on(t.accountId, t.date),
-    index('treasury_mov_origin_idx').on(t.originType, t.originId),
-  ],
+  (t) => [index('treasury_mov_account_idx').on(t.accountId, t.date), index('treasury_mov_origin_idx').on(t.originType, t.originId)],
 );
 
 /** Linhas de extrato bancário importadas, para conciliação */
@@ -998,8 +1207,12 @@ export const bankStatementLines = pgTable(
   'bank_statement_lines',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    accountId: uuid('account_id').notNull().references(() => treasuryAccounts.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => treasuryAccounts.id, { onDelete: 'cascade' }),
     date: date('date').notNull(),
     description: varchar('description', { length: 300 }).notNull(),
     amount: money('amount'),
@@ -1017,7 +1230,9 @@ export const employees = pgTable(
   'employees',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     number: varchar('number', { length: 20 }).notNull(),
     name: varchar('name', { length: 200 }).notNull(),
     taxId: varchar('tax_id', { length: 20 }).notNull().default(''),
@@ -1064,8 +1279,12 @@ export const absences = pgTable(
   'absences',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-    employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    employeeId: uuid('employee_id')
+      .notNull()
+      .references(() => employees.id, { onDelete: 'cascade' }),
     type: varchar('type', { length: 20 }).notNull(),
     startDate: date('start_date').notNull(),
     endDate: date('end_date').notNull(),
@@ -1083,7 +1302,9 @@ export const irsBrackets = pgTable(
   'irs_brackets',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     year: integer('year').notNull(),
     table: varchar('table', { length: 10 }).notNull(),
     upTo: numeric('up_to', { precision: 18, scale: 2 }),
@@ -1096,14 +1317,18 @@ export const irsBrackets = pgTable(
 
 /** Parâmetros de RH por empresa */
 export const hrSettings = pgTable('hr_settings', {
-  companyId: uuid('company_id').primaryKey().references(() => companies.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id')
+    .primaryKey()
+    .references(() => companies.id, { onDelete: 'cascade' }),
   /** Limite diário de isenção do subsídio de refeição (dinheiro / cartão) */
   mealExemptCash: money('meal_exempt_cash'),
   mealExemptCard: money('meal_exempt_card'),
   holidaySubsidyMonth: integer('holiday_subsidy_month').notNull().default(6),
   christmasSubsidyMonth: integer('christmas_subsidy_month').notNull().default(11),
   /** Feriados adicionais (municipais, etc.): ['2026-06-13', ...] */
-  extraHolidays: jsonb('extra_holidays').notNull().default(sql`'[]'::jsonb`),
+  extraHolidays: jsonb('extra_holidays')
+    .notNull()
+    .default(sql`'[]'::jsonb`),
   updatedAt: updatedAt(),
 });
 
@@ -1112,7 +1337,9 @@ export const payrollRuns = pgTable(
   'payroll_runs',
   {
     id: id(),
-    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
     year: integer('year').notNull(),
     month: integer('month').notNull(),
     status: varchar('status', { length: 6 }).notNull().default('DRAFT'),
@@ -1135,13 +1362,21 @@ export const payslips = pgTable(
   'payslips',
   {
     id: id(),
-    runId: uuid('run_id').notNull().references(() => payrollRuns.id, { onDelete: 'cascade' }),
-    employeeId: uuid('employee_id').notNull().references(() => employees.id),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => payrollRuns.id, { onDelete: 'cascade' }),
+    employeeId: uuid('employee_id')
+      .notNull()
+      .references(() => employees.id),
     employeeName: varchar('employee_name', { length: 200 }).notNull(),
     /** Linhas: [{code, description, kind:'EARNING'|'DEDUCTION'|'INFO', quantity, amount, irs, ss}] */
-    items: jsonb('items').notNull().default(sql`'[]'::jsonb`),
+    items: jsonb('items')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     /** Ajustes manuais: [{description, amount, irs, ss}] (prémios, horas extra, adiantamentos...) */
-    adjustments: jsonb('adjustments').notNull().default(sql`'[]'::jsonb`),
+    adjustments: jsonb('adjustments')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     workedDays: integer('worked_days').notNull().default(0),
     grossTotal: money('gross_total'),
     irsBase: money('irs_base'),
@@ -1151,7 +1386,9 @@ export const payslips = pgTable(
     otherDeductions: money('other_deductions'),
     net: money('net'),
     employerSs: money('employer_ss'),
-    warnings: jsonb('warnings').notNull().default(sql`'[]'::jsonb`),
+    warnings: jsonb('warnings')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
   },
   (t) => [uniqueIndex('payslips_uq').on(t.runId, t.employeeId)],
 );

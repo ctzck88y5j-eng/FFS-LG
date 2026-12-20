@@ -61,13 +61,30 @@ export class CustomersService {
     if (salespersonId) conds.push(eq(customers.salespersonId, salespersonId));
     if (q) {
       const p = likePattern(q);
-      conds.push(or(ilike(customers.name, p), ilike(customers.code, p), ilike(customers.taxId, p), ilike(customers.city, p))!);
+      conds.push(
+        or(
+          ilike(customers.name, p),
+          ilike(customers.code, p),
+          ilike(customers.taxId, p),
+          ilike(customers.city, p),
+          sql`exists (select 1 from customer_sites s where s.customer_id = ${customers.id} and (s.name ilike ${p} or s.city ilike ${p}))`,
+        )!,
+      );
     }
-    return this.db.select().from(customers).where(and(...conds)).orderBy(asc(customers.name)).limit(500);
+    return this.db
+      .select({ c: customers, siteCount: sql<number>`(select count(*)::int from customer_sites s where s.customer_id = ${customers.id} and s.active)` })
+      .from(customers)
+      .where(and(...conds))
+      .orderBy(asc(customers.name))
+      .limit(500)
+      .then((r) => r.map((x) => ({ ...x.c, siteCount: x.siteCount })));
   }
 
   async get(companyId: string, id: string) {
-    const [c] = await this.db.select().from(customers).where(and(eq(customers.companyId, companyId), eq(customers.id, id)));
+    const [c] = await this.db
+      .select()
+      .from(customers)
+      .where(and(eq(customers.companyId, companyId), eq(customers.id, id)));
     if (!c) throw notFound('Cliente');
     return c;
   }
@@ -91,16 +108,25 @@ export class CustomersService {
     const data = this.normalize(dto);
     const code = data.code || (await this.nextCode(ctx.companyId));
     if (data.taxId !== FINAL_CONSUMER_TAX_ID) {
-      const [dup] = await this.db.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, ctx.companyId), eq(customers.taxId, data.taxId)));
+      const [dup] = await this.db
+        .select({ id: customers.id })
+        .from(customers)
+        .where(and(eq(customers.companyId, ctx.companyId), eq(customers.taxId, data.taxId)));
       if (dup) throw bad('Já existe um cliente com este NIF');
     }
-    const [c] = await this.db.insert(customers).values({ ...data, code, companyId: ctx.companyId } as never).returning();
+    const [c] = await this.db
+      .insert(customers)
+      .values({ ...data, code, companyId: ctx.companyId } as never)
+      .returning();
     await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'customer', entityId: c.id });
     return c;
   }
 
   private async hasDocuments(id: string) {
-    const [{ n }] = await this.db.select({ n: sql<number>`count(*)::int` }).from(documents).where(eq(documents.customerId, id));
+    const [{ n }] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(documents)
+      .where(eq(documents.customerId, id));
     return n > 0;
   }
 
@@ -135,7 +161,15 @@ export class CustomersService {
   async prices(companyId: string, customerId: string) {
     await this.get(companyId, customerId);
     return this.db
-      .select({ id: customerPrices.id, productId: customerPrices.productId, code: products.code, description: products.description, price: customerPrices.price, discountPct: customerPrices.discountPct, basePrice: products.price })
+      .select({
+        id: customerPrices.id,
+        productId: customerPrices.productId,
+        code: products.code,
+        description: products.description,
+        price: customerPrices.price,
+        discountPct: customerPrices.discountPct,
+        basePrice: products.price,
+      })
       .from(customerPrices)
       .innerJoin(products, eq(products.id, customerPrices.productId))
       .where(eq(customerPrices.customerId, customerId))

@@ -436,3 +436,15 @@ table.cohort td.hm-cell { display: table-cell; border-radius: 0; text-align: cen
 .insight .ico { font-size: 16px; line-height: 1.2; }
 .an-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 10px; }
 @media print { .an-bar { position: static; } .chart-grid { grid-template-columns: 1fr 1fr; } }
+
+/* ── carga da viatura ── */
+.load-meter { grid-column: 1 / -1; border: 1px solid var(--line, #d8dde6); border-radius: 8px; padding: 8px 12px; background: #fafbf7; }
+.load-meter .load-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+.load-meter .load-tag { font-weight: 600; }
+.load-meter .load-bar { height: 8px; border-radius: 4px; background: #e6e9df; margin-top: 6px; overflow: hidden; }
+.load-meter .load-bar > div { height: 100%; border-radius: 4px; background: #6a7d1e; }
+.load-meter.warn { border-color: #f2a600; background: #fff8e6; }
+.load-meter.warn .load-bar > div { background: #f2a600; }
+.load-meter.over { border-color: #ec4647; background: #fdecec; }
+.load-meter.over .load-bar > div { background: #ec4647; }
+.load-meter.over .load-tag { color: #b3261e; }

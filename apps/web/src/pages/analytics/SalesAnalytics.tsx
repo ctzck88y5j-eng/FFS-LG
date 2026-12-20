@@ -27,7 +27,7 @@ import {
   Waterfall,
 } from '../../components/charts';
 
-const KEYS = ['customerId', 'salespersonId', 'productId', 'familyId', 'brandId', 'partnerId', 'segment', 'city'] as const;
+const KEYS = ['customerId', 'salespersonId', 'productId', 'familyId', 'brandId', 'partnerId', 'segment', 'city', 'siteId', 'siteType'] as const;
 type Key = (typeof KEYS)[number];
 const NAMES: Record<Key, string> = {
   customerId: 'Cliente',
@@ -38,6 +38,8 @@ const NAMES: Record<Key, string> = {
   partnerId: 'Parceiro',
   segment: 'Segmento',
   city: 'Localidade',
+  siteId: 'Estabelecimento',
+  siteType: 'Tipo de estabelecimento',
 };
 const DIMS: Array<{ k: string; label: string; key: Key }> = [
   { k: 'customer', label: 'Clientes', key: 'customerId' },
@@ -48,6 +50,8 @@ const DIMS: Array<{ k: string; label: string; key: Key }> = [
   { k: 'salesperson', label: 'Vendedores', key: 'salespersonId' },
   { k: 'city', label: 'Localidades', key: 'city' },
   { k: 'segment', label: 'Segmentos', key: 'segment' },
+  { k: 'site', label: 'Estabelecimentos', key: 'siteId' },
+  { k: 'siteType', label: 'Tipos de estabelecimento', key: 'siteType' },
 ];
 type Tab = 'geral' | 'rankings' | 'clientes' | 'artigos' | 'previsao';
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -83,6 +87,12 @@ export function SalesAnalytics() {
               value={a.filters.segment}
               options={opts.segments.map((s: string) => ({ id: s, name: s }))}
               onChange={(id, n) => a.setFilter('segment', id, n)}
+            />
+            <DimSelect
+              label="Tipo de estab."
+              value={a.filters.siteType}
+              options={(opts.siteTypes ?? []).map((s: string) => ({ id: s, name: s }))}
+              onChange={(id, n) => a.setFilter('siteType', id, n)}
             />
           </>
         )}

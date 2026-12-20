@@ -316,6 +316,8 @@ export interface ProductRef {
   trackStock: boolean;
   stock: string;
   exemptionCode: string | null;
+  /** Peso bruto por unidade (kg) */
+  weightKg?: string;
   /** Histórico de compras do cliente escolhido (últimos 12 meses) */
   history?: { count: number; lastDate?: string; lastQty?: string; lastPrice?: string } | null;
 }

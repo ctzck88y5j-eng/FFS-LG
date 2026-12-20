@@ -11,6 +11,7 @@ import {
   customers,
   documentLines,
   documents,
+  customerSites,
   documentSeries,
   employees,
   leads,
@@ -27,6 +28,7 @@ import {
   suppliers,
   treasuryAccounts,
   treasuryMovements,
+  vehicles,
   visits,
   warehouses,
 } from '../database/schema';
@@ -152,6 +154,37 @@ const CATALOG: Cat[] = [
   { code: 'CF952', desc: 'Café Moído Descafeinado 250g', fam: 'cafetaria', brand: 'BRAVO', price: 4.6, cost: 2.7, unit: 'UN', vat: 'NOR', weight: 3 },
   { code: 'CF953', desc: 'Açúcar em Pacotes (caixa 1000)', fam: 'cafetaria', brand: 'BRAVO', price: 18.0, cost: 12.5, unit: 'CX', vat: 'RED', weight: 3 },
 ];
+/** Peso bruto por unidade de venda (kg) */
+const KG: Record<string, number> = {
+  VT101: 1.3,
+  VT102: 1.35,
+  VT103: 1.4,
+  VT104: 1.5,
+  VT105: 1.3,
+  VB201: 1.25,
+  VB202: 1.3,
+  VB203: 1.3,
+  VR301: 1.3,
+  VE401: 1.6,
+  VE402: 1.6,
+  EG501: 1.25,
+  EG502: 1.3,
+  EW601: 1.3,
+  EA701: 1.3,
+  EA702: 1.2,
+  CV801: 8.9,
+  CV802: 4.6,
+  CV803: 40,
+  AG901: 9.3,
+  AG902: 8.1,
+  AG903: 9.0,
+  AG904: 1.1,
+  CF951: 1.05,
+  CF952: 0.27,
+  CF953: 7.5,
+};
+const SITE_ZONES = ['Baixa', 'Centro', 'Marina', 'Avenida', 'Estação', 'Shopping', 'Praia', 'Aeroporto', 'Ribeira', 'Parque'];
+
 const BRANDS: Record<string, string> = {
   QVALE: 'Quinta do Vale',
   HSUL: 'Herdade do Sul',
@@ -294,6 +327,7 @@ export class DemoDataService {
         price: f6(c.price * 1.06),
         taxRateId: rateOf(c.vat)?.id ?? null,
         trackStock: true,
+        weightKg: (KG[c.code] ?? 1).toFixed(3),
         minStock: f4(R.int(6, 30)),
         averageCost: f6(c.cost * 1.05),
         lastCost: f6(c.cost * 1.06),
@@ -325,6 +359,7 @@ export class DemoDataService {
         size: number;
         badPayer: boolean;
         code: string;
+        sites: Array<{ id: string; name: string; city: string; sp: string | null; w: number }>;
       };
       const custs: Cust[] = [];
       const usedNames = new Set<string>();
@@ -358,7 +393,45 @@ export class DemoDataService {
           freq: seg === 'Supermercado' ? R.int(3, 5) : seg === 'Garrafeira' ? R.int(1, 2) : R.int(1, 4),
           size: seg === 'Supermercado' ? 2.2 : seg === 'Hotelaria' ? 1.6 : seg === 'Garrafeira' ? 1.2 : 1,
           badPayer: i % 13 === 7,
+          sites: [],
         });
+      }
+      // Grupos com vários estabelecimentos (moradas, tipos e vendedores diferentes)
+      const siteRows: any[] = [];
+      for (const [i, c] of custs.entries()) {
+        if (i % 6 !== 1) continue;
+        const base = c.name.replace(/, Lda$/, '');
+        const n = R.int(2, 4);
+        const types =
+          c.segment === 'Hotelaria'
+            ? ['Hotel', 'Restaurante', 'Bar', 'Alojamento local']
+            : c.segment === 'Supermercado'
+              ? ['Supermercado', 'Mercearia', 'Loja', 'Supermercado']
+              : ['Restaurante', 'Bar', 'Café / Pastelaria', 'Catering'];
+        const zones = [...SITE_ZONES].sort(() => R.r() - 0.5);
+        for (let k = 0; k < n; k++) {
+          const city = k === 0 ? c.city : R.pick(CITIES);
+          const sp = allSps.length ? allSps[(i + k) % allSps.length].id : null;
+          const site = { id: randomUUID(), name: `${base} ${zones[k]}`, city, sp, w: k === 0 ? 2 : 1 };
+          c.sites.push(site);
+          siteRows.push({
+            id: site.id,
+            companyId,
+            customerId: c.id,
+            code: String(k + 1).padStart(3, '0'),
+            name: site.name,
+            type: types[k % types.length],
+            address: `Largo ${zones[k]}, ${R.int(1, 90)}`,
+            postalCode: `${R.int(1000, 8900)}-${String(R.int(1, 999)).padStart(3, '0')}`,
+            city,
+            phone: `21${R.int(1000000, 9999999)}`,
+            salespersonId: sp,
+            visitDay: DAYS[(i + k) % 5],
+            visitOrder: k + 1,
+            deliveryNotes: R.pick(['Entregas das 9h às 11h', 'Descarga pela porta de serviço', 'Ligar antes de chegar', '']),
+            isDefault: k === 0,
+          });
+        }
       }
       await this.insert(
         tx,
@@ -384,6 +457,16 @@ export class DemoDataService {
         })),
       );
 
+      await this.insert(tx, customerSites, siteRows);
+      // Frota
+      const exVeh = await tx.select().from(vehicles).where(eq(vehicles.companyId, companyId));
+      if (!exVeh.length)
+        await tx.insert(vehicles).values([
+          { companyId, plate: 'AA-01-TM', description: 'Furgão ligeiro', tareKg: '1650', grossKg: '3500', payloadKg: '0', volumeM3: '12', driver: 'Rui Matos' },
+          { companyId, plate: 'BB-22-TM', description: 'Camião 7,5 t', tareKg: '3900', grossKg: '7490', payloadKg: '0', volumeM3: '30', driver: 'Paulo Reis' },
+          { companyId, plate: 'CC-33-TM', description: 'Ligeiro de mercadorias', tareKg: '1250', grossKg: '2100', payloadKg: '0', volumeM3: '6', driver: '' },
+        ]);
+
       // ── séries HIST ──
       const ftSeries = randomUUID();
       const ncSeries = randomUUID();
@@ -408,6 +491,11 @@ export class DemoDataService {
               : 1;
         return (MIX[c.segment][p.fam] ?? 1) * p.weight * s;
       };
+      const pickW = <T extends { w: number }>(xs: T[]) => {
+        let t = R.r() * xs.reduce((a, x) => a + x.w, 0);
+        for (const x of xs) if ((t -= x.w) <= 0) return x;
+        return xs[xs.length - 1];
+      };
       for (const mo of months) {
         const growth = 1 + mo.idx * 0.011;
         const inflation = 1 + mo.idx * 0.0028;
@@ -423,6 +511,7 @@ export class DemoDataService {
             let date = `${mo.y}-${String(mo.m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
             if (new Date(date + 'T12:00:00Z').getUTCDay() === 0) date = addDays(date, R.int(1, 6));
             if (date > end || date < historyStart) continue;
+            const site = c.sites.length ? pickW(c.sites) : null;
             const nLines = R.int(2, c.segment === 'Supermercado' ? 9 : 6);
             const ws = catalog.map((p) => weightFor(c, p, mo.m));
             const tot = ws.reduce((a, b) => a + b, 0);
@@ -512,7 +601,8 @@ export class DemoDataService {
               customerName: c.name,
               customerTaxId: c.taxId,
               customerCity: c.city,
-              salespersonId: c.sp,
+              ...(site ? { siteId: site.id, siteName: `${String(c.sites.indexOf(site) + 1).padStart(3, '0')} · ${site.name}` } : {}),
+              salespersonId: site?.sp ?? c.sp,
               warehouseId: warehouse.id,
               netTotal: f2(net),
               taxTotal: f2(tax),
@@ -923,7 +1013,7 @@ export class DemoDataService {
       const visitRows: any[] = [];
       const ordersByCustDate = new Set(docs.map((d) => `${d.customerId}|${d.date}`));
       for (const d of docs.filter((x) => x.documentType === 'FT' && R.chance(0.45)))
-        visitRows.push({ companyId, customerId: d.customerId, salespersonId: d.salespersonId, date: d.date, ordered: true, reason: 'Visita de rotina' });
+        visitRows.push({ companyId, customerId: d.customerId, siteId: d.siteId ?? null, salespersonId: d.salespersonId, date: d.date, ordered: true, reason: 'Visita de rotina' });
       for (const mo of months)
         for (let k = 0; k < 18; k++) {
           const c = R.pick(custs);
