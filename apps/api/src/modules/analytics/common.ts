@@ -94,3 +94,85 @@ export const inList = (ids: string[]) =>
     ids.map((i) => sql`${i}`),
     sql`, `,
   );
+
+/** Janela de N meses terminada no mês de `to`, e a mesma janela no ano anterior (29/02 tratado). */
+export function evoWindow(to: string, monthsParam?: string) {
+  const nMonths = Math.min(Math.max(Number(monthsParam) || 12, 3), 36);
+  const [ey, em] = to.slice(0, 7).split('-').map(Number);
+  const months: string[] = [];
+  for (let i = nMonths - 1; i >= 0; i--) months.push(new Date(Date.UTC(ey, em - 1 - i, 1)).toISOString().slice(0, 7));
+  const from = `${months[0]}-01`;
+  const pfrom = `${Number(months[0].slice(0, 4)) - 1}${months[0].slice(4)}-01`;
+  const [ty, tm, td] = to.split('-').map(Number);
+  const pto = new Date(Date.UTC(ty - 1, tm - 1, Math.min(td, new Date(Date.UTC(ty - 1, tm, 0)).getUTCDate()))).toISOString().slice(0, 10);
+  return { months, from, to, pfrom, pto };
+}
+
+export type EvoItem = { id: string; label: string; m: string; v: number };
+
+/** Matriz entidade × mês, com o ano anterior, tendência (mínimos quadrados) e quem mais sobe/desce. */
+export function evoBuild(months: string[], items: EvoItem[]) {
+  const nMonths = months.length;
+  const byKey = new Map<string, { id: string; label: string; cur: Map<string, number>; prev: Map<string, number> }>();
+  for (const it of items) {
+    const e = byKey.get(it.id) ?? { id: it.id, label: it.label, cur: new Map(), prev: new Map() };
+    if (!e.label && it.label) e.label = it.label;
+    const isCur = it.m >= months[0];
+    const mm = isCur ? it.m : `${Number(it.m.slice(0, 4)) + 1}${it.m.slice(4)}`;
+    const target = isCur ? e.cur : e.prev;
+    target.set(mm, (target.get(mm) ?? 0) + it.v);
+    byKey.set(it.id, e);
+  }
+  const half = Math.floor(nMonths / 2);
+  const out = [...byKey.values()].map((e) => {
+    const values = months.map((m) => round2(e.cur.get(m) ?? 0));
+    const prevValues = months.map((m) => round2(e.prev.get(m) ?? 0));
+    const total = values.reduce((a, b) => a + b, 0);
+    const prevTotal = prevValues.reduce((a, b) => a + b, 0);
+    const mean = total / nMonths;
+    const xm = (nMonths - 1) / 2;
+    let num = 0;
+    let den = 0;
+    values.forEach((y, x) => {
+      num += (x - xm) * (y - mean);
+      den += (x - xm) ** 2;
+    });
+    const slope = den ? num / den : 0;
+    const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+    const idx = values.map((v, i) => (v !== 0 ? i : -1)).filter((i) => i >= 0);
+    return {
+      id: e.id,
+      label: e.label || e.id,
+      values,
+      prevValues,
+      total: round2(total),
+      prevTotal: round2(prevTotal),
+      growth: growth(total, prevTotal),
+      trendPct: mean ? round2((slope / mean) * 100) : null,
+      last3vsPrev3: growth(sum(values.slice(-3)), sum(values.slice(-6, -3))),
+      halfGrowth: growth(sum(values.slice(half)), sum(values.slice(0, half))),
+      activeMonths: idx.length,
+      lastActive: idx.length ? months[idx[idx.length - 1]] : null,
+    };
+  });
+  out.sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
+  const grand = months.map((_, i) => round2(out.reduce((s, r) => s + r.values[i], 0)));
+  const grandPrev = months.map((_, i) => round2(out.reduce((s, r) => s + r.prevValues[i], 0)));
+  const total = grand.reduce((a, b) => a + b, 0);
+  const prevTotal = grandPrev.reduce((a, b) => a + b, 0);
+  const movers = out.filter((r) => r.prevTotal !== 0 || r.total !== 0).map((r) => ({ id: r.id, label: r.label, delta: round2(r.total - r.prevTotal), growth: r.growth }));
+  return {
+    months,
+    rows: out.slice(0, 200),
+    count: out.length,
+    total: { values: grand, prevValues: grandPrev, total: round2(total), prevTotal: round2(prevTotal), growth: growth(total, prevTotal) },
+    risers: [...movers]
+      .sort((a, b) => b.delta - a.delta)
+      .slice(0, 8)
+      .filter((r) => r.delta > 0),
+    fallers: [...movers]
+      .sort((a, b) => a.delta - b.delta)
+      .slice(0, 8)
+      .filter((r) => r.delta < 0),
+  };
+}

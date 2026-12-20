@@ -4,7 +4,7 @@ import { addDays } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
 import { brands, customers, partners, productFamilies, products, salespeople } from '../../database/schema';
 import { buildTree, subtreeIds, type FamilyNode } from '../master-data/families';
-import { Agg, bucketOf, buckets, daysBetween, growth, inList, n, parsePeriod, pct, round2, rows } from './common';
+import { Agg, bucketOf, buckets, daysBetween, evoBuild, evoWindow, type EvoItem, growth, inList, n, parsePeriod, pct, round2, rows } from './common';
 
 export interface SalesFilter {
   from?: string;
@@ -383,20 +383,7 @@ export class SalesAnalyticsService {
    * os últimos N meses até à data final, com o mesmo período do ano anterior, tendência e variação.
    */
   async evolution(companyId: string, f: SalesFilter & { dim?: string; months?: string; metric?: string }) {
-    const P = parsePeriod(f);
-    const nMonths = Math.min(Math.max(Number(f.months) || 12, 3), 36);
-    const end = P.to.slice(0, 7);
-    const [ey, em] = end.split('-').map(Number);
-    const months: string[] = [];
-    for (let i = nMonths - 1; i >= 0; i--) {
-      const d = new Date(Date.UTC(ey, em - 1 - i, 1));
-      months.push(d.toISOString().slice(0, 7));
-    }
-    const from = `${months[0]}-01`;
-    const to = P.to;
-    const pfrom = `${Number(months[0].slice(0, 4)) - 1}${months[0].slice(4)}-01`;
-    const [ty, tm, td] = to.split('-').map(Number);
-    const pto = new Date(Date.UTC(ty - 1, tm - 1, Math.min(td, new Date(Date.UTC(ty - 1, tm, 0)).getUTCDate()))).toISOString().slice(0, 10);
+    const { months, from, to, pfrom, pto } = evoWindow(parsePeriod(f).to, f.months);
     const fams = await this.db.select().from(productFamilies).where(eq(productFamilies.companyId, companyId));
     const tree = buildTree(fams);
     const W = await this.dims(companyId, f, tree);
@@ -447,88 +434,16 @@ export class SalesAnalyticsService {
       product: '(sem artigo)',
     };
     const val = (r: { net: string; cost: string; qty: string }) => (metric === 'margin' ? n(r.net) - n(r.cost) : metric === 'qty' ? n(r.qty) : n(r.net));
-    const byKey = new Map<string, { id: string; label: string; cur: Map<string, number>; prev: Map<string, number> }>();
-    for (const r of data) {
+    const items: EvoItem[] = data.map((r) => {
       let id = r.k;
       let label = r.label ?? '';
       if (dim === 'family') ({ id, label } = famRoot(r.k));
       else if (['partner', 'brand', 'salesperson'].includes(dim)) label = names.get(r.k) ?? '';
       else if (['city', 'siteType'].includes(dim)) label = r.k;
       if (id === 'none') label = NONE[dim] ?? id;
-      const e = byKey.get(id) ?? { id, label, cur: new Map(), prev: new Map() };
-      if (!e.label && label) e.label = label;
-      const isCur = r.m >= months[0];
-      const mm = isCur ? r.m : `${Number(r.m.slice(0, 4)) + 1}${r.m.slice(4)}`;
-      const target = isCur ? e.cur : e.prev;
-      target.set(mm, (target.get(mm) ?? 0) + val(r));
-      byKey.set(id, e);
-    }
-    const half = Math.floor(nMonths / 2);
-    const out = [...byKey.values()].map((e) => {
-      const values = months.map((m) => round2(e.cur.get(m) ?? 0));
-      const prevValues = months.map((m) => round2(e.prev.get(m) ?? 0));
-      const total = values.reduce((a, b) => a + b, 0);
-      const prevTotal = prevValues.reduce((a, b) => a + b, 0);
-      // tendência: declive da reta (mínimos quadrados) em % da média mensal
-      const mean = total / nMonths;
-      const xm = (nMonths - 1) / 2;
-      let num = 0;
-      let den = 0;
-      values.forEach((y, x) => {
-        num += (x - xm) * (y - mean);
-        den += (x - xm) ** 2;
-      });
-      const slope = den ? num / den : 0;
-      const recent = values.slice(-3).reduce((a, b) => a + b, 0);
-      const before = values.slice(-6, -3).reduce((a, b) => a + b, 0);
-      const firstHalf = values.slice(0, half).reduce((a, b) => a + b, 0);
-      const secondHalf = values.slice(half).reduce((a, b) => a + b, 0);
-      const activeMonths = values.filter((v) => v !== 0).length;
-      const lastActive =
-        months[
-          values
-            .map((v, i) => (v !== 0 ? i : -1))
-            .filter((i) => i >= 0)
-            .pop() ?? -1
-        ] ?? null;
-      return {
-        id: e.id,
-        label: e.label || e.id,
-        values,
-        prevValues,
-        total: round2(total),
-        prevTotal: round2(prevTotal),
-        growth: growth(total, prevTotal),
-        trendPct: mean ? round2((slope / mean) * 100) : null,
-        last3vsPrev3: growth(recent, before),
-        halfGrowth: growth(secondHalf, firstHalf),
-        activeMonths,
-        lastActive,
-      };
+      return { id, label, m: r.m, v: val(r) };
     });
-    out.sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
-    const grand = months.map((_, i) => round2(out.reduce((s2, r) => s2 + r.values[i], 0)));
-    const grandPrev = months.map((_, i) => round2(out.reduce((s2, r) => s2 + r.prevValues[i], 0)));
-    const total = grand.reduce((a, b) => a + b, 0);
-    const prevTotal = grandPrev.reduce((a, b) => a + b, 0);
-    // em destaque: os que mais crescem e os que mais caem (em valor), com base relevante
-    const movers = out.filter((r) => r.prevTotal !== 0 || r.total !== 0).map((r) => ({ id: r.id, label: r.label, delta: round2(r.total - r.prevTotal), growth: r.growth }));
-    return {
-      dim,
-      metric,
-      months,
-      rows: out.slice(0, 200),
-      count: out.length,
-      total: { values: grand, prevValues: grandPrev, total: round2(total), prevTotal: round2(prevTotal), growth: growth(total, prevTotal) },
-      risers: [...movers]
-        .sort((a, b) => b.delta - a.delta)
-        .slice(0, 8)
-        .filter((r) => r.delta > 0),
-      fallers: [...movers]
-        .sort((a, b) => a.delta - b.delta)
-        .slice(0, 8)
-        .filter((r) => r.delta < 0),
-    };
+    return { dim, metric, ...evoBuild(months, items) };
   }
 
   /** Segmentação RFM (recência, frequência, valor) dos clientes nos 12 meses até à data final. */

@@ -10,6 +10,7 @@ import { Corrections } from './pages/Corrections';
 import { Hr } from './pages/Hr';
 import { Products, Stock } from './pages/Inventory';
 import { StockCountView } from './pages/StockCounts';
+import { PurchasesAnalytics } from './pages/analytics/PurchasesAnalytics';
 import { SalesAnalytics } from './pages/analytics/SalesAnalytics';
 import { Deliveries, Guides, Picking, PickingView } from './pages/Logistics';
 import { Login } from './pages/Login';
@@ -33,6 +34,7 @@ export function App() {
         <Route path="vendas/novo" element={<DocumentForm key={location.search} />} />
         <Route path="vendas/recibos" element={<Receipts />} />
         <Route path="vendas/analise" element={<SalesAnalytics />} />
+        <Route path="compras/analise" element={<PurchasesAnalytics />} />
         <Route path="vendas/pendentes" element={<CustomerOpenItems />} />
         <Route path="clientes" element={<CustomerList />} />
         <Route path="clientes/:id" element={<CustomerView />} />

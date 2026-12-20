@@ -39,6 +39,7 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
       { to: '/compras/pagamentos', label: 'Pagamentos' },
       { to: '/compras/fornecedores', label: 'Fornecedores' },
       { to: '/compras/sugestao', label: 'Sugestão de encomenda' },
+      { to: '/compras/analise', label: '📊 Análise de compras' },
     ],
   },
   {
@@ -53,7 +54,14 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
     title: 'Financeiro',
     items: [{ to: '/tesouraria', label: 'Tesouraria', role: 'MANAGER' }, { to: '/rh', label: 'Recursos humanos', role: 'MANAGER' }, { label: 'Contabilidade' }],
   },
-  { title: 'Análise', items: [{ to: '/relatorios', label: 'Relatórios e SAF-T' }] },
+  {
+    title: 'Análise',
+    items: [
+      { to: '/vendas/analise', label: '📊 Análise de vendas' },
+      { to: '/compras/analise', label: '📊 Análise de compras' },
+      { to: '/relatorios', label: 'Relatórios e SAF-T' },
+    ],
+  },
   {
     title: 'Ferramentas',
     items: [

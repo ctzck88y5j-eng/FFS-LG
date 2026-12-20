@@ -1,10 +1,24 @@
 import { Controller, Get, Module, Query } from '@nestjs/common';
 import { Company, type CompanyContext } from '../../common/auth.decorators';
+import { PurchasesAnalyticsService, type PurchaseFilter } from './purchases';
 import { SalesAnalyticsService, type SalesFilter } from './sales';
 
 @Controller('analytics')
 export class AnalyticsController {
-  constructor(private readonly sales: SalesAnalyticsService) {}
+  constructor(
+    private readonly sales: SalesAnalyticsService,
+    private readonly purchases: PurchasesAnalyticsService,
+  ) {}
+
+  @Get('purchases/options') purchaseOptions(@Company() c: CompanyContext) {
+    return this.purchases.options(c.companyId);
+  }
+  @Get('purchases') purchaseAnalysis(@Company() c: CompanyContext, @Query() f: PurchaseFilter) {
+    return this.purchases.analyse(c.companyId, f);
+  }
+  @Get('purchases/evolution') purchaseEvolution(@Company() c: CompanyContext, @Query() f: PurchaseFilter & { dim?: string; months?: string; metric?: string }) {
+    return this.purchases.evolution(c.companyId, f);
+  }
 
   @Get('options') options(@Company() c: CompanyContext) {
     return this.sales.options(c.companyId);
@@ -26,5 +40,5 @@ export class AnalyticsController {
   }
 }
 
-@Module({ controllers: [AnalyticsController], providers: [SalesAnalyticsService] })
+@Module({ controllers: [AnalyticsController], providers: [SalesAnalyticsService, PurchasesAnalyticsService] })
 export class AnalyticsModule {}
