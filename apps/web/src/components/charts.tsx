@@ -206,7 +206,36 @@ export function ChartCard<T>({
           </div>
         </Exportable>
       ) : (
-        children
+        <>
+          {children}
+          {table && (
+            // dados do gráfico, invisíveis, para a exportação da análise completa para Excel
+            <div hidden className="xl-src" data-xl-title={table.title ?? (typeof title === 'string' ? title : '')}>
+              <table>
+                <thead>
+                  <tr>
+                    {table.columns.map((c) => (
+                      <th key={c.h} className={c.num ? 'num' : ''}>
+                        {c.h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {table.rows.map((r, i) => (
+                    <tr key={i}>
+                      {table.columns.map((c) => (
+                        <td key={c.h} className={c.num ? 'num' : ''}>
+                          {c.r(r)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

@@ -3,7 +3,8 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { type ModuleKey, useAuth } from '../lib/auth';
 
 /** Mapa de módulos do ERP. Os que ainda não existem aparecem como "brevemente". */
-const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string; role?: 'MANAGER' | 'ADMIN' }> }> = [
+type MenuItem = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; children?: MenuItem[] };
+const MODULES: Array<{ title: string; items: MenuItem[] }> = [
   { title: 'Geral', items: [{ to: '/', label: 'Painel' }] },
   {
     title: 'Vendas',
@@ -62,10 +63,15 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
   {
     title: 'Contabilidade',
     items: [
-      { to: '/tesouraria?tab=contas', label: 'Tesouraria: bancos e caixa', role: 'MANAGER' },
-      { to: '/tesouraria?tab=movimentos', label: 'Tesouraria: movimentos', role: 'MANAGER' },
-      { to: '/tesouraria?tab=conciliacao', label: 'Tesouraria: conciliação bancária', role: 'MANAGER' },
-      { to: '/tesouraria?tab=previsao', label: 'Tesouraria: previsão', role: 'MANAGER' },
+      {
+        label: 'Tesouraria',
+        children: [
+          { to: '/tesouraria?tab=contas', label: 'Bancos e caixa', role: 'MANAGER' },
+          { to: '/tesouraria?tab=movimentos', label: 'Movimentos', role: 'MANAGER' },
+          { to: '/tesouraria?tab=conciliacao', label: 'Conciliação bancária', role: 'MANAGER' },
+          { to: '/tesouraria?tab=previsao', label: 'Previsão de tesouraria', role: 'MANAGER' },
+        ],
+      },
       { to: '/relatorios?tab=saft', label: 'SAF-T para o contabilista', role: 'MANAGER' },
       { to: '/relatorios?tab=iva', label: 'Mapa de IVA' },
       { to: '/relatorios?tab=recap', label: 'Mapa recapitulativo de vendas' },
@@ -126,6 +132,7 @@ export function Layout() {
   const { pathname, search } = useLocation();
   const [open, setOpen] = useState<string | null>(null);
   const [alignRight, setAlignRight] = useState(false);
+  const [openSub, setOpenSub] = useState<string | null>(null);
   const navRef = useRef<HTMLElement>(null);
   // fecha o submenu ao mudar de página, ao tocar fora ou com Esc
   useEffect(() => setOpen(null), [pathname, search]);
@@ -139,9 +146,11 @@ export function Layout() {
       document.removeEventListener('keydown', esc);
     };
   }, []);
-  const groups = MODULES.map((g) => ({ ...g, items: g.items.filter((i) => (!i.role || can(i.role)) && (!i.to || !moduleOf(i.to) || perm(moduleOf(i.to)!))) })).filter(
-    (g) => g.items.length,
-  );
+  const allowed = (i: MenuItem) => (!i.role || can(i.role)) && (!i.to || !moduleOf(i.to) || perm(moduleOf(i.to)!));
+  const groups = MODULES.map((g) => ({
+    ...g,
+    items: g.items.map((i) => (i.children ? { ...i, children: i.children.filter(allowed) } : i)).filter((i) => (i.children ? i.children.length > 0 : allowed(i))),
+  })).filter((g) => g.items.length);
   return (
     <div className="app">
       <header className="appbar">
@@ -181,7 +190,7 @@ export function Layout() {
         </div>
         <nav className="menu" ref={navRef} aria-label="Menu principal">
           {groups.map((g) => {
-            const active = g.items.some((i) => i.to && isActive(i.to, pathname, search));
+            const active = g.items.some((i) => (i.to && isActive(i.to, pathname, search)) || i.children?.some((c) => c.to && isActive(c.to, pathname, search)));
             // menus com uma só opção são ligação direta
             if (g.items.length === 1) {
               const i = g.items[0];
@@ -217,7 +226,20 @@ export function Layout() {
                 {isOpen && (
                   <div className={`submenu${alignRight ? ' right' : ''}`} role="menu">
                     {g.items.map((i) =>
-                      i.to ? (
+                      i.children ? (
+                        <div key={i.label} className={`submenu-group${openSub === i.label || i.children.some((c) => c.to && isActive(c.to, pathname, search)) ? ' open' : ''}`}>
+                          <button type="button" className="submenu-head" aria-expanded={openSub === i.label} onClick={() => setOpenSub(openSub === i.label ? null : i.label)}>
+                            {i.label} <span aria-hidden>▸</span>
+                          </button>
+                          <div className="submenu-children">
+                            {i.children.map((c) => (
+                              <NavLink key={c.label} to={c.to!} role="menuitem" className={() => (isActive(c.to!, pathname, search) ? 'active' : '')}>
+                                {c.label}
+                              </NavLink>
+                            ))}
+                          </div>
+                        </div>
+                      ) : i.to ? (
                         <NavLink key={i.label} to={i.to} role="menuitem" className={() => (isActive(i.to!, pathname, search) ? 'active' : '')}>
                           {i.label}
                         </NavLink>

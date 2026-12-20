@@ -226,3 +226,88 @@ export async function pagePdf(root: HTMLElement, title?: string) {
   }
   download(doc.output('blob'), fileBase({ title: pageTitle, subtitle: '', headers: [], rows: [], numeric: [] }) + '.pdf');
 }
+
+/** Lê a página de análise inteira: indicadores (KPI) e todas as tabelas, incluindo os dados dos gráficos */
+export function readPage(root: HTMLElement): TableData[] {
+  const sheets: TableData[] = [];
+  const page = clean(document.querySelector('.page-head h1')?.textContent ?? '') || document.title;
+  const period = clean((root.querySelector('.an-bar .muted') as HTMLElement | null)?.textContent ?? '');
+  const filters = Array.from(root.querySelectorAll('.an-chip')).map((c) => clean((c.textContent ?? '').replace('×', '')));
+  const kpis = Array.from(root.querySelectorAll('.kpi'));
+  if (kpis.length) {
+    sheets.push({
+      title: 'Indicadores',
+      subtitle: [period, ...filters].filter(Boolean).join(' · '),
+      headers: ['Indicador', 'Valor', 'Variação', 'Nota'],
+      rows: kpis.map((k) => {
+        const foot = k.querySelector('.kpi-foot');
+        const delta = clean(foot?.querySelector('.delta, [class*="delta"]')?.textContent ?? '');
+        const note = clean(foot?.querySelector('.muted')?.textContent ?? '');
+        return [clean(k.querySelector('.kpi-label')?.textContent ?? ''), clean(k.querySelector('.kpi-value')?.textContent ?? ''), delta, note];
+      }),
+      numeric: [false, true, false, false],
+    });
+  }
+  const seen = new Set<string>();
+  root.querySelectorAll('table').forEach((t) => {
+    const src = t.closest('[data-xl-title]') as HTMLElement | null;
+    const card = t.closest('.card, section');
+    const title = src?.dataset.xlTitle || clean(card?.querySelector('h3, h2')?.textContent ?? '') || page;
+    const d = readTableEl(t as HTMLTableElement, (card as HTMLElement) ?? root, title);
+    if (!d.rows.length) return;
+    const key = title + '|' + d.headers.join('|') + '|' + d.rows.length;
+    if (seen.has(key)) return;
+    seen.add(key);
+    sheets.push({ ...d, subtitle: [period, ...filters].filter(Boolean).join(' · ') });
+  });
+  return sheets;
+}
+
+/** Livro Excel com uma folha por tabela */
+export async function toExcelBook(sheets: TableData[], name: string) {
+  const { default: writeXlsxFile } = await import('write-excel-file/browser');
+  const used = new Set<string>();
+  const sheetName = (t: string) => {
+    const base =
+      t
+        .replace(/[[\]:*?/\\]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 28) || 'Folha';
+    let n = base;
+    for (let i = 2; used.has(n.toLowerCase()); i++) n = `${base.slice(0, 26)} ${i}`;
+    used.add(n.toLowerCase());
+    return n;
+  };
+  const datas = sheets.map((d) => {
+    const head = d.headers.map((h) => ({ value: h, fontWeight: 'bold' as const, backgroundColor: '#E6EBD6' }));
+    const body = d.rows.map((r) =>
+      r.map((v, i) => {
+        const n = d.numeric[i] ? ptNumber(v) : null;
+        if (n !== null)
+          return {
+            value: /%$/.test(v.trim()) ? n / 100 : n,
+            type: Number,
+            format: /€/.test(v) ? '#,##0.00 €' : /%$/.test(v.trim()) ? '0.0%' : /,\d{2}$/.test(v) ? '#,##0.00' : undefined,
+          };
+        return { value: v, type: String };
+      }),
+    );
+    return [
+      [{ value: `${name} — ${d.title}`, fontWeight: 'bold' as const, fontSize: 13 }],
+      [{ value: [d.subtitle, company(), new Date().toLocaleString('pt-PT')].filter(Boolean).join(' · ') }],
+      [],
+      head,
+      ...body,
+    ];
+  });
+  const columns = sheets.map((d) => d.headers.map((h, i) => ({ width: Math.min(50, Math.max(8, h.length + 2, ...d.rows.map((r) => (r[i] ?? '').length + 2))) })));
+  const blob = await writeXlsxFile(datas.map((data, i) => ({ sheet: sheetName(sheets[i].title), data, columns: columns[i], stickyRowsCount: 4 })) as never).toBlob();
+  const base = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\w\- ]+/g, '')
+    .trim()
+    .replace(/\s+/g, '_');
+  download(blob, `${base || 'analise'}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}

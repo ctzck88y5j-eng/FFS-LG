@@ -1,7 +1,8 @@
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { dmy, today } from '../lib/format';
-import { PrintPage } from './ui';
+import { PrintPage, useToast } from './ui';
+import { useAuth } from '../lib/auth';
 
 /** Períodos rápidos das análises */
 export const PRESETS: Array<[string, string]> = [
@@ -142,7 +143,8 @@ export function PeriodBar<K extends string>({
       )}
       {children}
       <span className="grow" />
-      <div className="no-print">
+      <div className="no-print row" style={{ gap: 6 }}>
+        <ExcelAll title={title} />
         <PrintPage title={title} />
       </div>
       {active.length > 0 && (
@@ -232,5 +234,34 @@ export function DimSelect({
         ))}
       </select>
     </label>
+  );
+}
+
+/** Exporta a análise que está aberta (indicadores, dados de todos os gráficos e tabelas) para um livro Excel, uma folha por quadro */
+export function ExcelAll({ title }: { title?: string }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const toast = useToast();
+  const { rights } = useAuth();
+  const [busy, setBusy] = useState(false);
+  if (!rights.export) return null;
+  const go = async () => {
+    setBusy(true);
+    try {
+      const { readPage, toExcelBook } = await import('../lib/exportTable');
+      const root = (ref.current?.closest('.main') as HTMLElement | null) ?? document.body;
+      const sheets = readPage(root);
+      if (!sheets.length) throw new Error('Não há dados para exportar');
+      await toExcelBook(sheets, title || document.title);
+      toast(`Excel com ${sheets.length} folhas`);
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button ref={ref} type="button" className="btn small" disabled={busy} onClick={go} title="Exportar esta análise completa para Excel (uma folha por quadro)">
+      {busy ? '…' : '⤓'} Excel
+    </button>
   );
 }

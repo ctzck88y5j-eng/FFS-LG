@@ -502,3 +502,15 @@ select.an-sel { width: auto !important; min-width: 0; flex: 0 0 auto; }
 .kpi-tile strong { font-size: 22px; }
 .kpi-tile.on { border-color: var(--accent, #6a7d1e); box-shadow: 0 0 0 2px rgba(106, 125, 30, 0.18); }
 .stock-filters .family-select, .stock-filters select { min-width: 160px; }
+
+/* Submenu dentro de um menu (ex.: Contabilidade › Tesouraria) */
+.submenu-head { display: flex; width: 100%; justify-content: space-between; align-items: center; padding: 10px 12px; border: 0; border-radius: 7px; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-align: left; }
+.submenu-head:hover { background: var(--primary-bg); }
+.submenu-head span { transition: transform 0.15s; color: var(--muted, #888); }
+.submenu-children { display: none; margin: 0 0 4px 10px; padding-left: 6px; border-left: 2px solid var(--primary-bg); }
+.submenu-group.open .submenu-children { display: block; }
+.submenu-group.open .submenu-head span { transform: rotate(90deg); }
+@media (hover: hover) {
+  .submenu-group:hover .submenu-children { display: block; }
+  .submenu-group:hover .submenu-head span { transform: rotate(90deg); }
+}

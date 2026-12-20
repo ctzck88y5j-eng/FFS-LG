@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { get, openFile, printFile, qs } from '../lib/api';
 import { eur, qty } from '../lib/format';
+import { useAuth } from '../lib/auth';
 
 // ───────────── Avisos ─────────────
 type Toast = { id: number; text: string; error?: boolean };
@@ -401,7 +402,8 @@ export function Exportable({ title, children, disabled }: { title?: string; chil
   const ref = useRef<HTMLDivElement>(null);
   const toast = useToast();
   const [busy, setBusy] = useState<'' | 'xlsx' | 'pdf'>('');
-  if (disabled) return <>{children}</>;
+  const { rights } = useAuth();
+  if (disabled || !rights.export) return <>{children}</>;
   const go = async (kind: 'xlsx' | 'pdf') => {
     if (!ref.current) return;
     setBusy(kind);
