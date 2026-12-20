@@ -300,8 +300,8 @@ export function Products() {
   );
 }
 
-type StockTab = 'analise' | 'saldos' | 'movimentos' | 'inventario' | 'quebras';
-const STOCK_TABS: StockTab[] = ['analise', 'saldos', 'movimentos', 'inventario', 'quebras'];
+type StockTab = 'analise' | 'parado' | 'saldos' | 'movimentos' | 'inventario' | 'quebras';
+const STOCK_TABS: StockTab[] = ['analise', 'parado', 'saldos', 'movimentos', 'inventario', 'quebras'];
 
 export function Stock() {
   const { can, rights } = useAuth();
@@ -310,7 +310,8 @@ export function Stock() {
   const setTab = (t: StockTab) => setParams(t === 'analise' ? {} : { tab: t }, { replace: true });
   const [status, setStatus] = useState('');
   const [move, setMove] = useState<'move' | 'transfer' | null>(null);
-  const { data: analysis } = useQuery({ queryKey: ['stock-analysis'], queryFn: () => get('/inventory/analysis'), enabled: tab === 'analise' });
+  const [flt, setFlt] = useState<StockFilter>({ partnerId: '', supplierId: '', brandId: '', familyId: '' });
+  const { data: analysis } = useQuery({ queryKey: ['stock-analysis', flt], queryFn: () => get('/inventory/analysis' + qs(flt)), enabled: tab === 'analise' || tab === 'parado' });
   const { data: levels } = useQuery({ queryKey: ['stock-levels'], queryFn: () => get('/inventory/levels'), enabled: tab === 'saldos' });
   const { data: moves } = useQuery({ queryKey: ['stock-moves'], queryFn: () => get('/inventory/movements'), enabled: tab === 'movimentos' });
   const rows = (analysis ?? []).filter((r: any) => !status || r.status === status);
@@ -334,12 +335,15 @@ export function Stock() {
         onChange={setTab}
         tabs={[
           ['analise', 'Análise e alertas'],
+          ['parado', 'Stock parado'],
           ['saldos', 'Saldos por armazém'],
           ['movimentos', 'Movimentos'],
           ['inventario', 'Inventário'],
           ['quebras', 'Resumo de quebras'],
         ]}
       />
+      {(tab === 'analise' || tab === 'parado') && <StockFilters value={flt} onChange={setFlt} />}
+      {tab === 'parado' && <DeadStock rows={analysis} costs={rights.costs} />}
       {tab === 'analise' && (
         <>
           <div className="card row" style={{ marginBottom: 16 }}>
@@ -360,6 +364,8 @@ export function Stock() {
                 { h: 'Código', r: (r: any) => <strong>{r.code}</strong> },
                 { h: 'Artigo', r: (r: any) => r.description },
                 { h: 'Marca', r: (r: any) => r.brand ?? '' },
+                { h: 'Parceiro', r: (r: any) => r.partner ?? '' },
+                { h: 'Fornecedor', r: (r: any) => r.supplier ?? '' },
                 { h: 'Stock', num: true, r: (r: any) => `${qty(r.stock)} ${r.unit}` },
                 ...(rights.costs
                   ? [
@@ -539,5 +545,144 @@ function MovementForm({ kind, onClose }: { kind: 'move' | 'transfer'; onClose: (
         </Field>
       </div>
     </Modal>
+  );
+}
+
+type StockFilter = { partnerId: string; supplierId: string; brandId: string; familyId: string };
+
+function StockFilters({ value, onChange }: { value: StockFilter; onChange: (v: StockFilter) => void }) {
+  const { data: partners = [] } = useQuery({ queryKey: ['/partners'], queryFn: () => get('/partners') });
+  const { data: suppliers = [] } = useQuery({ queryKey: ['suppliers', ''], queryFn: () => get('/suppliers') });
+  const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: () => get('/brands') });
+  const set = (k: keyof StockFilter) => (e: React.ChangeEvent<HTMLSelectElement>) => onChange({ ...value, [k]: e.target.value });
+  const any = Object.values(value).some(Boolean);
+  return (
+    <div className="card row stock-filters" style={{ marginBottom: 12, alignItems: 'flex-end' }}>
+      <Field label="Parceiro">
+        <select className="an-sel" value={value.partnerId} onChange={set('partnerId')}>
+          <option value="">Todos</option>
+          <option value="none">(sem parceiro)</option>
+          {partners.map((p: any) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Fornecedor">
+        <select className="an-sel" value={value.supplierId} onChange={set('supplierId')}>
+          <option value="">Todos</option>
+          {(suppliers.rows ?? suppliers).map((p: any) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Marca">
+        <select className="an-sel" value={value.brandId} onChange={set('brandId')}>
+          <option value="">Todas</option>
+          {brands.map((p: any) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Família">
+        <FamilySelect value={value.familyId} onChange={(v: string) => onChange({ ...value, familyId: v })} empty="Todas" />
+      </Field>
+      {any && (
+        <button className="btn small" onClick={() => onChange({ partnerId: '', supplierId: '', brandId: '', familyId: '' })}>
+          Limpar filtros
+        </button>
+      )}
+    </div>
+  );
+}
+
+const BUCKETS: Array<[string, number, number]> = [
+  ['90 a 179 dias', 90, 180],
+  ['180 a 364 dias', 180, 365],
+  ['1 ano ou mais', 365, Infinity],
+];
+
+function DeadStock({ rows, costs }: { rows?: any[]; costs: boolean }) {
+  const [minDays, setMinDays] = useState(90);
+  const stocked = (rows ?? []).filter((r) => Number(r.stock) > 0);
+  const dead = stocked.filter((r) => r.idleDays != null && r.idleDays >= minDays).sort((a, b) => b.idleDays - a.idleDays);
+  const val = (arr: any[]) => arr.reduce((s, r) => s + Number(r.value), 0);
+  const totalValue = val(stocked);
+  const byPartner = new Map<string, { name: string; total: number; b: number[] }>();
+  for (const r of stocked) {
+    const k = r.partner ?? '(sem parceiro)';
+    const e = byPartner.get(k) ?? { name: k, total: 0, b: [0, 0, 0] };
+    e.total += Number(r.value);
+    BUCKETS.forEach(([, lo, hi], i) => r.idleDays != null && r.idleDays >= lo && r.idleDays < hi && (e.b[i] += Number(r.value)));
+    byPartner.set(k, e);
+  }
+  const partners = [...byPartner.values()].filter((p) => p.b.some((x) => x > 0)).sort((a, b) => b.b.reduce((s, x) => s + x, 0) - a.b.reduce((s, x) => s + x, 0));
+  const money = (v: number) => (costs ? eur(v) : '—');
+  return (
+    <>
+      <div className="kpi-row">
+        {BUCKETS.map(([label, lo, hi]) => {
+          const arr = stocked.filter((r) => r.idleDays != null && r.idleDays >= lo && r.idleDays < hi);
+          return (
+            <button key={label} className={`kpi-tile ${minDays === lo ? 'on' : ''}`} onClick={() => setMinDays(lo)}>
+              <span className="muted small">Sem saídas há {label}</span>
+              <strong>{money(val(arr))}</strong>
+              <span className="muted small">
+                {arr.length} artigos{costs && totalValue ? ` · ${((val(arr) / totalValue) * 100).toFixed(1).replace('.', ',')}% do stock` : ''}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {partners.length > 0 && (
+        <div className="card flush" style={{ marginBottom: 12 }}>
+          <h3 style={{ padding: '12px 12px 0' }}>Stock parado por parceiro</h3>
+          <DataTable
+            rows={partners}
+            columns={[
+              { h: 'Parceiro', r: (p: any) => <strong>{p.name}</strong> },
+              { h: 'Stock total', num: true, r: (p: any) => money(p.total) },
+              ...BUCKETS.map(([label], i) => ({ h: label, num: true, r: (p: any) => money(p.b[i]) })),
+              { h: 'Parado (90+ dias)', num: true, r: (p: any) => <strong>{money(p.b.reduce((s: number, x: number) => s + x, 0))}</strong> },
+              { h: '% parado', num: true, r: (p: any) => (p.total ? `${((p.b.reduce((s: number, x: number) => s + x, 0) / p.total) * 100).toFixed(0)}%` : '') },
+            ]}
+          />
+        </div>
+      )}
+      <div className="card row" style={{ marginBottom: 8 }}>
+        <span>Artigos sem saídas há pelo menos</span>
+        {[90, 180, 365].map((d) => (
+          <button key={d} className={`btn small ${minDays === d ? 'primary' : ''}`} onClick={() => setMinDays(d)}>
+            {d} dias
+          </button>
+        ))}
+        <span className="grow" />
+        <span className="muted">
+          {dead.length} artigos · <strong>{money(val(dead))}</strong>
+        </span>
+      </div>
+      <div className="card flush">
+        <DataTable
+          rows={rows ? dead : undefined}
+          columns={[
+            { h: 'Código', r: (r: any) => <strong>{r.code}</strong> },
+            { h: 'Artigo', r: (r: any) => r.description },
+            { h: 'Parceiro', r: (r: any) => r.partner ?? '' },
+            { h: 'Fornecedor', r: (r: any) => r.supplier ?? '' },
+            { h: 'Stock', num: true, r: (r: any) => `${qty(r.stock)} ${r.unit}` },
+            ...(costs ? [{ h: 'Valor', num: true, r: (r: any) => eur(r.value) }] : []),
+            { h: 'Última saída', r: (r: any) => (r.lastOut ? dmy(r.lastOut) : <span className="muted">nunca</span>) },
+            { h: 'Última entrada', r: (r: any) => dmy(r.lastIn) },
+            { h: 'Dias parado', num: true, r: (r: any) => <Badge color={r.idleDays >= 365 ? 'red' : r.idleDays >= 180 ? 'orange' : 'yellow'} label={`${r.idleDays} d.`} /> },
+          ]}
+        />
+      </div>
+      <p className="muted small">Dias parado: desde a última saída do artigo (venda, guia, consumo ou quebra); se nunca saiu, desde a última entrada.</p>
+    </>
   );
 }

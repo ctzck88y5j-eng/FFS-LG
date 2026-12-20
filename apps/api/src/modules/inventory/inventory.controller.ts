@@ -51,8 +51,15 @@ export class InventoryController {
   @Get('levels') levels(@Company() c: CompanyContext, @Query('warehouseId') w?: string) {
     return this.svc.levels(c.companyId, w || undefined);
   }
-  @Get('analysis') analysis(@Company() c: CompanyContext) {
-    return this.svc.analysis(c.companyId);
+  @Get('analysis') analysis(
+    @Company() c: CompanyContext,
+    @Query('partnerId') partnerId?: string,
+    @Query('supplierId') supplierId?: string,
+    @Query('brandId') brandId?: string,
+    @Query('familyId') familyId?: string,
+  ) {
+    const u = (v?: string) => (v && /^[0-9a-f-]{36}$/i.test(v) ? v : undefined);
+    return this.svc.analysis(c.companyId, { partnerId: partnerId === 'none' ? 'none' : u(partnerId), supplierId: u(supplierId), brandId: u(brandId), familyId: u(familyId) });
   }
   @Get('movements') movements(
     @Company() c: CompanyContext,

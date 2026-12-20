@@ -392,8 +392,21 @@ export class InventoryService {
    * Análise de stock por artigo: valor, vendas dos últimos 90 dias, cobertura em dias e estado
    * (Rutura, Falta próxima ≤15 dias, Abaixo do mínimo, Excesso >180 dias, Parado sem vendas há 90 dias, OK).
    */
-  async analysis(companyId: string, days = 90) {
+  async analysis(companyId: string, f: { partnerId?: string; supplierId?: string; brandId?: string; familyId?: string } = {}, days = 90) {
     const since = addDays(todayIso(), -days);
+    const today = todayIso();
+    const conds = [eq(products.companyId, companyId), eq(products.trackStock, true), eq(products.active, true)];
+    if (f.partnerId) conds.push(f.partnerId === 'none' ? sql`${products.partnerId} is null` : eq(products.partnerId, f.partnerId));
+    if (f.brandId) conds.push(eq(products.brandId, f.brandId));
+    if (f.familyId)
+      conds.push(
+        sql`${products.familyId} in (with recursive t(id) as (select ${f.familyId}::uuid union all select pf.id from product_families pf join t on pf.parent_id = t.id) select id from t)`,
+      );
+    if (f.supplierId)
+      conds.push(
+        sql`(exists (select 1 from supplier_products sp where sp.product_id = "products"."id" and sp.supplier_id = ${f.supplierId})
+          or exists (select 1 from purchase_lines pl join purchase_documents pd on pd.id = pl.document_id where pl.product_id = "products"."id" and pd.supplier_id = ${f.supplierId}))`,
+      );
     const rows = await this.db
       .select({
         productId: products.id,
@@ -401,18 +414,26 @@ export class InventoryService {
         description: products.description,
         unit: products.unit,
         brand: brands.name,
+        partner: sql<string | null>`(select name from partners pt where pt.id = "products"."partner_id")`,
+        supplier: sql<string | null>`coalesce(
+          (select s.name from supplier_products sp join suppliers s on s.id = sp.supplier_id where sp.product_id = "products"."id" order by sp.last_date desc nulls last limit 1),
+          (select s.name from purchase_lines pl join purchase_documents pd on pd.id = pl.document_id join suppliers s on s.id = pd.supplier_id where pl.product_id = "products"."id" order by pd.date desc limit 1))`,
         minStock: products.minStock,
         averageCost: products.averageCost,
+        createdAt: products.createdAt,
         stock: sql<string>`coalesce((select sum(quantity) from stock_levels sl where sl.product_id = "products"."id"), 0)`,
         sold: sql<string>`coalesce((select -sum(quantity) from stock_movements sm where sm.product_id = "products"."id" and sm.date > ${since} and (sm.type in ('SALE','RETURN','SHIP') or (sm.type = 'CANCEL' and exists (select 1 from documents d where d.id = sm.document_id and d.document_type in ('FT','FS','FR','NC','GT','GR'))))), 0)`,
         lastSale: sql<string | null>`(select max(date) from stock_movements sm where sm.product_id = "products"."id" and sm.type in ('SALE','SHIP'))`,
+        lastOut: sql<string | null>`(select max(date) from stock_movements sm where sm.product_id = "products"."id" and sm.quantity < 0)`,
+        lastIn: sql<string | null>`(select max(date) from stock_movements sm where sm.product_id = "products"."id" and sm.quantity > 0)`,
       })
       .from(products)
       .leftJoin(brands, eq(brands.id, products.brandId))
-      .where(and(eq(products.companyId, companyId), eq(products.trackStock, true), eq(products.active, true)))
+      .where(and(...conds))
       .orderBy(products.code);
 
-    return rows.map((r) => {
+    const dayDiff = (d: string) => Math.max(0, Math.round((Date.parse(today) - Date.parse(d)) / 86_400_000));
+    return rows.map(({ createdAt, ...r }) => {
       const stock = dec(r.stock);
       const sold = Decimal.max(dec(r.sold), 0);
       const perDay = sold.div(days);
@@ -423,12 +444,16 @@ export class InventoryService {
       else if (coverage != null && coverage <= 15) status = 'Falta próxima';
       else if (stock.lt(dec(r.minStock))) status = 'Abaixo do mínimo';
       else if (coverage != null && coverage > 180) status = 'Excesso';
+      // dias sem saída: desde a última saída (venda, guia, consumo…); sem saídas, desde a última entrada ou criação do artigo
+      const ref = r.lastOut ?? r.lastIn ?? (createdAt ? createdAt.toISOString().slice(0, 10) : null);
+      const idleDays = stock.gt(0) && ref ? dayDiff(ref) : null;
       return {
         ...r,
         stock: stock.toString(),
         sold: sold.toString(),
         value: Decimal.max(stock, 0).mul(dec(r.averageCost)).toFixed(2),
         coverageDays: coverage,
+        idleDays,
         status,
       };
     });

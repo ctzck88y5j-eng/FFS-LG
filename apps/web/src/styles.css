@@ -495,3 +495,10 @@ select.an-sel { width: auto !important; min-width: 0; flex: 0 0 auto; }
 .perm-rights .check input { width: auto; }
 .perm-summary { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line, #ddd); }
 .perm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+
+/* Stock parado */
+.kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.kpi-tile { display: flex; flex-direction: column; gap: 4px; text-align: left; background: var(--card, #fff); border: 1px solid var(--line, #e5e5e0); border-radius: 10px; padding: 12px 14px; cursor: pointer; font: inherit; color: inherit; }
+.kpi-tile strong { font-size: 22px; }
+.kpi-tile.on { border-color: var(--accent, #6a7d1e); box-shadow: 0 0 0 2px rgba(106, 125, 30, 0.18); }
+.stock-filters .family-select, .stock-filters select { min-width: 160px; }

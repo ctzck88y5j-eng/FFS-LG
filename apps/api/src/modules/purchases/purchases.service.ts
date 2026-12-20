@@ -375,16 +375,14 @@ export class PurchasesService {
         const data = Buffer.from(input.file.data.replace(/^data:[^,]*,/, ''), 'base64');
         if (data.length > 15 * 1024 * 1024) throw bad('Ficheiro demasiado grande (máximo 15 MB)');
         if (data.length)
-          await tx
-            .insert(purchaseFiles)
-            .values({
-              companyId: ctx.companyId,
-              documentId: doc.id,
-              name: input.file.name.replace(/[\\/]/g, '_').slice(0, 200) || 'documento',
-              mimeType: (input.file.mimeType || 'application/octet-stream').slice(0, 100),
-              size: data.length,
-              data,
-            });
+          await tx.insert(purchaseFiles).values({
+            companyId: ctx.companyId,
+            documentId: doc.id,
+            name: input.file.name.replace(/[\\/]/g, '_').slice(0, 200) || 'documento',
+            mimeType: (input.file.mimeType || 'application/octet-stream').slice(0, 100),
+            size: data.length,
+            data,
+          });
       }
 
       // Encomenda: quantidades recebidas e conclusão
@@ -755,7 +753,7 @@ export class PurchasesService {
    * menos o stock atual e as quantidades já encomendadas e por receber.
    */
   async reorderSuggestions(companyId: string, supplierId?: string) {
-    const analysis = await this.inventory.analysis(companyId, 90);
+    const analysis = await this.inventory.analysis(companyId, {}, 90);
     const onOrderRows = await this.db.execute<{ product_id: string; qty: string }>(sql`
       select pl.product_id, sum(pl.quantity - pl.received_qty) as qty
       from purchase_lines pl join purchase_documents pd on pd.id = pl.document_id
