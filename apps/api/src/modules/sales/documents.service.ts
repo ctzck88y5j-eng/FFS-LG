@@ -727,6 +727,7 @@ export class DocumentsService {
         .where(and(eq(documents.companyId, ctx.companyId), eq(documents.id, id)))
         .for('update');
       if (!d) throw notFound('Documento');
+      if (d.imported) throw bad('Documento importado de outro programa: a anulação faz-se nesse programa (use uma nota de crédito para corrigir valores)');
       if (d.status === 'A') throw bad('O documento já está anulado');
       if (d.status === 'F') throw bad('Documento já faturado: anule primeiro a fatura');
 

@@ -663,7 +663,7 @@ export function DocumentForm() {
                           {l.isOffer && <span className="offer-tag">🎁 Oferta · reposta pelo parceiro</span>}
                           {lowStock && (
                             <div className="small" style={{ color: 'var(--red)' }}>
-                              Stock disponível: {qty(l.product!.stock)}
+                              Stock insuficiente (disponível: {qty(l.product!.stock)}) — o stock não pode ficar negativo
                             </div>
                           )}
                           {Number(l.taxPercentage) === 0 && (
@@ -891,7 +891,7 @@ export function DocumentView() {
             Receber
           </Link>
         )}
-        {d.status !== 'A' && can('MANAGER') && (
+        {d.status !== 'A' && !d.imported && can('MANAGER') && (
           <button className="btn danger" onClick={() => setCancelOpen(true)}>
             Anular
           </button>
@@ -957,6 +957,12 @@ export function DocumentView() {
       </div>
 
       {isMovement && <TransportCard d={d} />}
+
+      {d.imported && (
+        <div className="alert info mt">
+          Documento emitido noutro programa e importado como histórico: não entra no SAF-T nem na comunicação à AT e não pode ser anulado aqui. A impressão é uma cópia informativa.
+        </div>
+      )}
 
       {d.status === 'A' && (
         <div className="alert error mt">
@@ -1032,9 +1038,11 @@ export function DocumentView() {
         </div>
       )}
       {d.notes && <div className="card mt">{d.notes}</div>}
-      <div className="muted small mt">
-        Hash (assinatura): {d.hash.slice(0, 40)}… · versão da chave {d.hashControl}
-      </div>
+      {!d.imported && (
+        <div className="muted small mt">
+          Hash (assinatura): {d.hash.slice(0, 40)}… · versão da chave {d.hashControl}
+        </div>
+      )}
 
       {cancelOpen && (
         <Modal

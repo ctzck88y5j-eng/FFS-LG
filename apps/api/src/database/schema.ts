@@ -63,7 +63,6 @@ export const companies = pgTable('companies', {
   shareCapital: varchar('share_capital', { length: 50 }).notNull().default(''),
   commercialRegistry: varchar('commercial_registry', { length: 200 }).notNull().default(''),
   currency: varchar('currency', { length: 3 }).notNull().default('EUR'),
-  allowNegativeStock: boolean('allow_negative_stock').notNull().default(false),
   /** Empresa de testes (formação): cópia de outra empresa, documentos sem valor fiscal */
   isSandbox: boolean('is_sandbox').notNull().default(false),
   sandboxOfId: uuid('sandbox_of_id'),
@@ -597,6 +596,8 @@ export const documentSeries = pgTable(
     lastSystemEntry: timestamp('last_system_entry', { withTimezone: true }),
     isDefault: boolean('is_default').notNull().default(false),
     active: boolean('active').notNull().default(true),
+    /** Série de outro programa (documentos importados): não serve para emitir */
+    external: boolean('external').notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('series_uq').on(t.companyId, t.documentType, t.code)],
@@ -654,6 +655,11 @@ export const documents = pgTable(
     discountTotal: money('discount_total'),
     /** Valor em dívida (FT/ND); recibos abatem este valor */
     openAmount: money('open_amount'),
+    /**
+     * Importado de outro programa (histórico de vendas / documentos em aberto): já foi certificado e comunicado
+     * por esse programa — não entra no SAF-T nem nas comunicações à AT, não pode ser anulado e não movimenta stock.
+     */
+    imported: boolean('imported').notNull().default(false),
     hash: text('hash').notNull().default(''),
     hashControl: varchar('hash_control', { length: 40 }).notNull().default(''),
     qrCode: text('qr_code').notNull().default(''),

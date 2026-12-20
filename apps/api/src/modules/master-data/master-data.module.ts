@@ -6,6 +6,7 @@ import { CarriersController, CarriersService } from './carriers';
 import { ExportController, ExportService } from './export';
 import { FamiliesController, FamiliesService } from './families';
 import { ImportController, ImportService } from './import';
+import { ImportHistoryController, ImportHistoryService } from './import-history';
 import { ProductsController, ProductsService } from './products';
 import { BrandsController, BrandsService, PartnersController, PartnersService, SalespeopleController, SalespeopleService } from './salespeople-brands';
 import { TaxesController, TaxesService } from './taxes';
@@ -24,6 +25,7 @@ import { TaxesController, TaxesService } from './taxes';
     CarriersController,
     ProductsController,
     ImportController,
+    ImportHistoryController,
   ],
   providers: [
     ExportService,
@@ -38,6 +40,7 @@ import { TaxesController, TaxesService } from './taxes';
     CarriersService,
     ProductsService,
     ImportService,
+    ImportHistoryService,
   ],
   exports: [CustomersService, CustomerSitesService, VehiclesService, ProductsService, FamiliesService],
 })

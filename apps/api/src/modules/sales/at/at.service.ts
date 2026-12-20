@@ -223,6 +223,7 @@ export class AtService implements OnModuleInit, OnModuleDestroy {
       .from(documents)
       .where(and(eq(documents.companyId, ctx.companyId), eq(documents.id, documentId)));
     if (!d) throw notFound('Documento');
+    if (d.imported) throw bad('Documento importado de outro programa: a comunicação à AT foi feita por esse programa');
     const kind = isMovement(d.documentType) ? 'TRANSPORT' : INVOICE_TYPES.includes(d.documentType) ? 'INVOICE' : null;
     if (!kind) throw bad('Este tipo de documento não é comunicado à AT');
     const env = (await this.settings(ctx.companyId)).environment;
@@ -306,6 +307,7 @@ export class AtService implements OnModuleInit, OnModuleDestroy {
         .where(
           and(
             eq(documents.companyId, companyId),
+            eq(documents.imported, false),
             inArray(documents.documentType, types),
             gte(documents.systemEntryDate, since),
             isNull(atSubmissions.id),

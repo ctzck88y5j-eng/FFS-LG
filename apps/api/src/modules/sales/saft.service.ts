@@ -33,7 +33,7 @@ export class SaftService {
     const docs = await this.db
       .select()
       .from(documents)
-      .where(and(eq(documents.companyId, companyId), gte(documents.date, from), lte(documents.date, to)))
+      .where(and(eq(documents.companyId, companyId), eq(documents.imported, false), gte(documents.date, from), lte(documents.date, to)))
       .orderBy(documents.documentType, documents.seriesId, documents.number);
     const docIds = docs.map((d) => d.id);
     const lines = docIds.length ? await this.db.select().from(documentLines).where(inArray(documentLines.documentId, docIds)).orderBy(documentLines.lineNumber) : [];
@@ -49,7 +49,12 @@ export class SaftService {
           .select({ receiptId: receiptLines.receiptId, amount: receiptLines.amount, fullNumber: documents.fullNumber, date: documents.date, documentType: documents.documentType })
           .from(receiptLines)
           .innerJoin(documents, eq(documents.id, receiptLines.documentId))
-          .where(inArray(receiptLines.receiptId, rcs.map((r) => r.id)))
+          .where(
+            inArray(
+              receiptLines.receiptId,
+              rcs.map((r) => r.id),
+            ),
+          )
       : [];
 
     const customerIds = [...new Set([...docs.map((d) => d.customerId), ...rcs.map((r) => r.customerId)].filter((x): x is string => !!x))];

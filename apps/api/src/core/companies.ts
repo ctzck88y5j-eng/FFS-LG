@@ -25,7 +25,6 @@ class CompanyDto {
   @IsOptional() @IsString() iban?: string;
   @IsOptional() @IsString() shareCapital?: string;
   @IsOptional() @IsString() commercialRegistry?: string;
-  @IsOptional() @IsBoolean() allowNegativeStock?: boolean;
 }
 
 class AddUserDto {

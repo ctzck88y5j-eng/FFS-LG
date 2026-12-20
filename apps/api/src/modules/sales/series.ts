@@ -28,11 +28,18 @@ export class SeriesService {
   list(companyId: string, documentType?: string) {
     const conds = [eq(documentSeries.companyId, companyId)];
     if (documentType) conds.push(eq(documentSeries.documentType, documentType));
-    return this.db.select().from(documentSeries).where(and(...conds)).orderBy(documentSeries.documentType, documentSeries.code);
+    return this.db
+      .select()
+      .from(documentSeries)
+      .where(and(...conds))
+      .orderBy(documentSeries.documentType, documentSeries.code);
   }
 
   async get(companyId: string, id: string) {
-    const [s] = await this.db.select().from(documentSeries).where(and(eq(documentSeries.companyId, companyId), eq(documentSeries.id, id)));
+    const [s] = await this.db
+      .select()
+      .from(documentSeries)
+      .where(and(eq(documentSeries.companyId, companyId), eq(documentSeries.id, id)));
     if (!s) throw notFound('Série');
     return s;
   }
@@ -49,8 +56,14 @@ export class SeriesService {
     this.check(dto);
     return this.db.transaction(async (tx) => {
       if (dto.isDefault)
-        await tx.update(documentSeries).set({ isDefault: false }).where(and(eq(documentSeries.companyId, ctx.companyId), eq(documentSeries.documentType, dto.documentType)));
-      const [s] = await tx.insert(documentSeries).values({ ...dto, companyId: ctx.companyId }).returning();
+        await tx
+          .update(documentSeries)
+          .set({ isDefault: false })
+          .where(and(eq(documentSeries.companyId, ctx.companyId), eq(documentSeries.documentType, dto.documentType)));
+      const [s] = await tx
+        .insert(documentSeries)
+        .values({ ...dto, companyId: ctx.companyId })
+        .returning();
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'series', entityId: s.id, data: dto }, tx);
       return s;
     });
@@ -58,13 +71,17 @@ export class SeriesService {
 
   async update(ctx: CompanyContext, user: AuthUser, id: string, dto: SeriesDto) {
     const s = await this.get(ctx.companyId, id);
+    if (s.external) throw bad('Série de outro programa (documentos importados): não pode ser alterada nem usada para emitir');
     this.check(dto);
     const used = s.nextNumber > 1;
     if (used && (dto.code !== s.code || dto.documentType !== s.documentType)) throw bad('Série já utilizada: não é possível alterar o tipo nem o código');
     if (used && (s.validationCode ?? null) !== dto.validationCode) throw bad('Série já utilizada: o código de validação AT não pode ser alterado');
     return this.db.transaction(async (tx) => {
       if (dto.isDefault)
-        await tx.update(documentSeries).set({ isDefault: false }).where(and(eq(documentSeries.companyId, ctx.companyId), eq(documentSeries.documentType, dto.documentType)));
+        await tx
+          .update(documentSeries)
+          .set({ isDefault: false })
+          .where(and(eq(documentSeries.companyId, ctx.companyId), eq(documentSeries.documentType, dto.documentType)));
       const [r] = await tx.update(documentSeries).set(dto).where(eq(documentSeries.id, id)).returning();
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'series', entityId: id, data: dto }, tx);
       return r;

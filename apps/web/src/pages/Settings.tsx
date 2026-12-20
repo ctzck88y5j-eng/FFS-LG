@@ -187,9 +187,7 @@ function CompanyForm({ data, onSave, busy, readOnly }: { data: any; onSave: (v: 
           </select>
         </Field>
       </div>
-      <label className="field check mt">
-        <input type="checkbox" disabled={readOnly} {...f.check('allowNegativeStock')} /> Permitir vender sem stock (stock negativo)
-      </label>
+      <div className="alert info mt">O stock nunca pode ficar negativo: as saídas sem stock suficiente são sempre bloqueadas.</div>
       {!readOnly && (
         <button
           className="btn primary mt"
@@ -464,7 +462,8 @@ function ImportTab() {
   const { run, busy } = useAction();
   const [result, setResult] = useState<any>(null);
   const [setStock, setSetStock] = useState(true);
-  const upload = (kind: 'customers' | 'products') => (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const upload = (kind: 'customers' | 'products' | 'sales-history' | 'open-items') => (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = '';
@@ -473,7 +472,7 @@ function ImportTab() {
       // Programas de faturação portugueses exportam muitas vezes em Windows-1252
       let csv = new TextDecoder('utf-8').decode(buf);
       if (csv.includes('�')) csv = new TextDecoder('windows-1252').decode(buf);
-      const r = await post(`/import/${kind}`, { csv, setStock });
+      const r = await post(`/import/${kind}`, kind === 'open-items' ? { csv, replace: replaceOpen } : kind === 'sales-history' ? { csv } : { csv, setStock });
       setResult({ kind, ...r });
       qc.invalidateQueries();
       return r;
@@ -485,6 +484,27 @@ function ImportTab() {
     <div className="row mt" style={{ flexWrap: 'wrap' }}>
       <button className="btn" disabled={busy} onClick={() => download(kind, `${name}_${today}.csv`)}>
         ⬇ Exportar (descarregar ficheiro)
+      </button>
+      {can('MANAGER') && (
+        <label className={`btn primary file-btn${busy ? ' disabled' : ''}`}>
+          ⬆ Importar (enviar ficheiro)
+          <input type="file" accept=".csv,.txt,text/csv,text/plain" disabled={busy} onChange={upload(kind)} />
+        </label>
+      )}
+    </div>
+  );
+  const template = (name: string, rows: string[][]) => {
+    const csv = '\ufeff' + rows.map((r) => r.join(';')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const ImportOnly = ({ kind, tpl }: { kind: 'sales-history' | 'open-items'; tpl: () => void }) => (
+    <div className="row mt" style={{ flexWrap: 'wrap' }}>
+      <button className="btn" onClick={tpl}>
+        ⬇ Modelo (ficheiro de exemplo)
       </button>
       {can('MANAGER') && (
         <label className={`btn primary file-btn${busy ? ' disabled' : ''}`}>
@@ -523,12 +543,72 @@ function ImportTab() {
         </label>
         <Actions kind="products" name="artigos" />
       </div>
+      <div className="card" style={{ gridColumn: '1 / -1' }}>
+        <h2>Dados de outro programa de faturação</h2>
+        <p className="muted small" style={{ marginTop: 0 }}>
+          Para começar a trabalhar com o histórico e as dívidas dos clientes. Importe primeiro clientes e artigos. Os dois ficheiros juntam-se pelo <strong>n.º da fatura</strong>{' '}
+          (ex.: <code>FT A/123</code>), em qualquer ordem: a fatura do histórico fica com o valor em aberto, e uma fatura em aberto sem histórico fica só com o total. Os documentos
+          importados aparecem nas análises, na ficha do cliente e nos documentos pendentes (recebem-se com recibos deste programa), mas{' '}
+          <strong>não entram no SAF-T nem na comunicação à AT, não se anulam e não mexem no stock</strong> — já foram comunicados pelo programa anterior.
+        </p>
+      </div>
+      <div className="card">
+        <h2>Histórico de vendas</h2>
+        <p className="muted small">
+          Uma linha por artigo de cada fatura. Colunas:{' '}
+          <code>documento, data, codigo cliente, nif, cliente, artigo, descricao, quantidade, unidade, preco, desconto, iva, total, vendedor</code>. Basta o preço ou o total (s/
+          IVA) da linha. Tipos aceites: FT, FS, FR, NC, ND. As faturas do histórico ficam pagas, salvo se constarem dos documentos em aberto.
+        </p>
+        <ImportOnly
+          kind="sales-history"
+          tpl={() =>
+            template('modelo_historico_vendas.csv', [
+              ['documento', 'data', 'codigo cliente', 'nif', 'cliente', 'artigo', 'descricao', 'quantidade', 'unidade', 'preco', 'desconto', 'iva', 'total', 'vendedor'],
+              ['FT A/1520', '15-03-2025', 'C001', '500000000', 'Cliente Exemplo, Lda', 'ART001', 'Artigo de exemplo', '12', 'UN', '3,50', '5', '23', '39,90', 'V1'],
+              ['FT A/1520', '15-03-2025', 'C001', '500000000', 'Cliente Exemplo, Lda', 'ART002', 'Outro artigo', '2', 'CX', '18,00', '0', '23', '36,00', 'V1'],
+            ])
+          }
+        />
+      </div>
+      <div className="card">
+        <h2>Documentos em aberto</h2>
+        <p className="muted small">
+          Uma linha por fatura (ou nota de crédito) por pagar. Colunas: <code>documento, data, vencimento, codigo cliente, nif, cliente, total, em aberto</code>. As notas de
+          crédito ficam como crédito do cliente.
+        </p>
+        <label className="field check">
+          <input type="checkbox" checked={replaceOpen} onChange={(e) => setReplaceOpen(e.target.checked)} /> Substituir: as faturas importadas que não estejam neste ficheiro passam
+          a pagas
+        </label>
+        <ImportOnly
+          kind="open-items"
+          tpl={() =>
+            template('modelo_documentos_em_aberto.csv', [
+              ['documento', 'data', 'vencimento', 'codigo cliente', 'nif', 'cliente', 'total', 'em aberto'],
+              ['FT A/1520', '15-03-2025', '14-04-2025', 'C001', '500000000', 'Cliente Exemplo, Lda', '93,35', '50,00'],
+              ['NC A/88', '20-03-2025', '', 'C001', '500000000', 'Cliente Exemplo, Lda', '12,30', '12,30'],
+            ])
+          }
+        />
+      </div>
       {result && (
         <div className="card">
           <h3>Resultado</h3>
-          <p>
-            {result.rows} linhas · {result.created} criados · {result.updated} atualizados{result.stockSet != null && ` · ${result.stockSet} acertos de stock`}
-          </p>
+          {result.kind === 'sales-history' ? (
+            <p>
+              {result.rows} linhas · {result.documents} documentos: {result.created} novos, {result.completed} completados (já estavam em aberto), {result.skipped} já importados ·{' '}
+              {result.lines} linhas de artigos · {result.customersCreated} clientes criados
+            </p>
+          ) : result.kind === 'open-items' ? (
+            <p>
+              {result.rows} documentos · {result.created} novos · {result.updated} atualizados{result.cleared ? ` · ${result.cleared} passaram a pagos` : ''} ·{' '}
+              {result.customersCreated} clientes criados · total em aberto {n2(result.totalOpen)} €
+            </p>
+          ) : (
+            <p>
+              {result.rows} linhas · {result.created} criados · {result.updated} atualizados{result.stockSet != null && ` · ${result.stockSet} acertos de stock`}
+            </p>
+          )}
           {result.errors.length > 0 && (
             <div className="alert error">
               {result.errors.slice(0, 30).map((e: string) => (

@@ -5,7 +5,7 @@ import { bad, notFound } from '../../common/errors';
 import { addDays, dec, s4, s6, todayIso } from '../../common/util';
 import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
 import { defaultReason, MANUAL_REASONS } from './reasons';
-import { brands, companies, documentLines, documents, products, stockLevels, stockMovements, stockReservations, warehouses } from '../../database/schema';
+import { brands, documentLines, documents, products, stockLevels, stockMovements, stockReservations, warehouses } from '../../database/schema';
 
 /**
  * SHIP: saída por guia de transporte/remessa · PURCHASE: entrada por compra ·
@@ -121,9 +121,14 @@ export class InventoryService {
       })
       .returning();
 
+    // Regra absoluta: o stock nunca pode ficar negativo (sem exceções nem configuração).
     if (q.lt(0) && dec(level.quantity).lt(0)) {
-      const [c] = await tx.select({ allow: companies.allowNegativeStock }).from(companies).where(eq(companies.id, m.companyId));
-      if (!c?.allow) throw bad(`Stock insuficiente de ${product.code} (${product.description}): ficaria ${dec(level.quantity).toString()}`);
+      const before = dec(level.quantity).minus(q);
+      const [w] = await tx.select({ name: warehouses.name }).from(warehouses).where(eq(warehouses.id, m.warehouseId));
+      throw bad(
+        `Stock insuficiente de ${product.code} (${product.description}) em ${w?.name ?? 'armazém'}: ` +
+          `existem ${Decimal.max(before, 0).toString()} ${product.unit} e a saída é de ${q.abs().toString()}. O stock nunca pode ficar negativo.`,
+      );
     }
     if (q.lt(0) && BLOCKED_BY_RESERVATION.has(m.type)) {
       const reserved = await this.reserved(tx, m.productId, m.warehouseId);

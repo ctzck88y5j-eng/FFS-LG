@@ -153,10 +153,12 @@ export class PdfService {
 
   async document(company: Company, d: Doc, copy = 'Original') {
     const info = DOCUMENT_TYPES[d.documentType as DocumentType];
-    const qr = await QRCode.toBuffer(d.qrCode, { errorCorrectionLevel: 'M', margin: 0, width: 260 });
+    const imported = !!(d as any).imported;
+    const qr = !imported && d.qrCode ? await QRCode.toBuffer(d.qrCode, { errorCorrectionLevel: 'M', margin: 0, width: 260 }) : null;
+    if (imported) copy = 'Cópia informativa';
 
     return this.toBuffer((doc) => {
-      this.header(doc, company, info?.name ?? d.documentType, d.fullNumber, copy, d.atcud, d.status);
+      this.header(doc, company, info?.name ?? d.documentType, d.fullNumber, copy, d.atcud || '—', d.status);
       const isMov = info?.category === 'movement';
       this.customerBox(doc, 130, { ...d, label: d.supplierId ? 'FORNECEDOR' : isMov ? 'DESTINATÁRIO' : 'CLIENTE' });
       const meta: Array<[string, string]> = [['Data', dmy(d.date)]];
@@ -319,7 +321,7 @@ export class PdfService {
 
       // QR code e notas
       const qy = Math.max(yy, y) + 20 > 690 ? (doc.addPage(), 40) : Math.max(yy, y) + 20;
-      if (!company.isSandbox) doc.image(qr, 40, qy, { width: 90 });
+      if (!company.isSandbox && qr) doc.image(qr, 40, qy, { width: 90 });
       doc.fillColor(GREY).font('Helvetica').fontSize(8);
       let ny = qy;
       if (d.notes) {
@@ -335,7 +337,15 @@ export class PdfService {
       const legal = [company.shareCapital && `Capital social: ${company.shareCapital}`, company.commercialRegistry].filter(Boolean).join(' · ');
       if (legal) doc.fillColor(GREY).text(legal, 145, doc.y + 4, { width: 410 });
 
-      this.footer(doc, company.isSandbox ? TRAINING_TEXT : certificationText(d.hash), company.isSandbox);
+      this.footer(
+        doc,
+        company.isSandbox
+          ? TRAINING_TEXT
+          : imported
+            ? 'Documento emitido noutro programa e importado como histórico — esta cópia não substitui o original nem tem valor fiscal'
+            : certificationText(d.hash),
+        company.isSandbox,
+      );
     });
   }
 
