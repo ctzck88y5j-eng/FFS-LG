@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { get, post } from '../lib/api';
 import { dmy, dmyhm } from '../lib/format';
-import { Badge, DataTable, Field, PageHead, useAction } from '../components/ui';
+import { Badge, DataTable, Field, PageHead, Tabs, useAction } from '../components/ui';
+import { SimpleCrud } from './Settings';
 
 const DELIVERY: Record<string, string> = { PENDING: 'Por expedir', IN_TRANSIT: 'Em trânsito', DELIVERED: 'Entregue', FAILED: 'Não entregue' };
 
@@ -17,7 +18,7 @@ function saveText(name: string, text: string, type = 'text/csv;charset=utf-8') {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export function CarrierOperator() {
+function Shipments({ onCreate }: { onCreate: () => void }) {
   const qc = useQueryClient();
   const { run, busy } = useAction();
   const { data: carriers = [] } = useQuery<any[]>({ queryKey: ['/carriers'], queryFn: () => get('/carriers') });
@@ -63,21 +64,22 @@ export function CarrierOperator() {
 
   if (!carriers.length)
     return (
-      <>
-        <PageHead title="Operador logístico" />
-        <div className="card">
-          <p>Ainda não há transportadores nem operadores logísticos.</p>
-          <p>
-            Crie-os em <Link to="/configuracao?tab=transportadores">Configuração → Transportadores</Link>. Depois pode associar um armazém ao operador (Configuração → Armazéns)
-            para que tudo o que sai desse armazém lhe seja atribuído automaticamente, ou escolher o transportador em cada guia.
-          </p>
-        </div>
-      </>
+      <div className="card">
+        <p>Ainda não há transportadores nem operadores logísticos.</p>
+        <p>
+          <button className="btn primary" onClick={onCreate}>
+            + Criar transportador
+          </button>
+        </p>
+        <p className="muted">
+          Depois pode associar um armazém ao operador (Configuração → Armazéns) para que tudo o que sai desse armazém lhe seja atribuído automaticamente, ou escolher o
+          transportador em cada guia.
+        </p>
+      </div>
     );
 
   return (
     <>
-      <PageHead title="Operador logístico" sub="Expedições por transportador: enviar as guias ao operador e receber os estados de entrega" />
       <div className="card row" style={{ alignItems: 'flex-end', marginBottom: 12 }}>
         <Field label="Transportador / operador">
           <select className="an-sel" value={carrierId} onChange={(e) => (setCarrierId(e.target.value), setPicked(new Set()))}>
@@ -172,6 +174,46 @@ export function CarrierOperator() {
           <li>Na guia fica impresso o nome e o NIF do transportador. A comunicação à AT continua a ser feita pelo programa, antes do início do transporte.</li>
         </ol>
       </div>
+    </>
+  );
+}
+
+/** Operador logístico: expedições a enviar e ficha dos transportadores */
+export function CarrierOperator() {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'transportadores' ? 'transportadores' : 'expedicoes';
+  const setTab = (t: 'expedicoes' | 'transportadores') => setParams(t === 'expedicoes' ? {} : { tab: t }, { replace: true });
+  return (
+    <>
+      <PageHead title="Operadores logísticos e transportadores" sub="Transportadores, expedições a enviar ao operador e estados de entrega" />
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          ['expedicoes', '📦 Expedições'],
+          ['transportadores', '🚚 Transportadores e operadores'],
+        ]}
+      />
+      {tab === 'expedicoes' ? (
+        <Shipments onCreate={() => setTab('transportadores')} />
+      ) : (
+        <SimpleCrud
+          endpoint="/carriers"
+          title="transportador"
+          hint="Transportadores e operadores logísticos que fazem as entregas por si. O nome e o NIF do transportador ficam impressos na guia; as expedições exportam-se para o operador no separador «Expedições», e os estados de entrega que ele devolver podem ser importados."
+          fields={[
+            ['name', 'Nome'],
+            ['taxId', 'NIF'],
+            ['accountCode', 'N.º de cliente no operador'],
+            ['email', 'Email de expedição'],
+            ['phone', 'Telefone'],
+            ['address', 'Morada'],
+            ['trackingUrl', 'Seguimento (URL com {tracking})'],
+          ]}
+          flags={[['isOperator', 'Operador logístico (armazena e expede)']]}
+          blank={{ name: '', taxId: '', accountCode: '', email: '', phone: '', address: '', trackingUrl: '', isOperator: false, active: true }}
+        />
+      )}
     </>
   );
 }

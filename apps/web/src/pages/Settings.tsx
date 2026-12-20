@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, openFile, post, put } from '../lib/api';
-import { useSearchParams } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { DOC_NAMES, n2 } from '../lib/format';
 import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction, useForm } from '../components/ui';
@@ -25,13 +25,13 @@ type Tab =
   | 'familias'
   | 'parceiros'
   | 'viaturas'
-  | 'transportadores'
   | 'at';
 
 export function Settings() {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'empresa';
+  if ((tab as string) === 'transportadores') return <Navigate to="/logistica/operador?tab=transportadores" replace />;
   const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
   return (
     <>
@@ -50,7 +50,6 @@ export function Settings() {
           ['parceiros', 'Parceiros'],
           ['armazens', 'Armazéns'],
           ['viaturas', 'Viaturas'],
-          ['transportadores', 'Transportadores'],
           ['at', 'Comunicação AT'],
           ['utilizadores', 'Utilizadores'],
           ['perfis', 'Perfis e permissões'],
@@ -119,24 +118,6 @@ export function Settings() {
           selects={[['carrierId', 'Gerido por operador logístico', '/carriers']]}
           hint="Se um armazém for gerido por um operador logístico, as guias e faturas que saem desse armazém ficam atribuídas ao operador e entram na lista de expedições a enviar-lhe."
           blank={{ code: '', name: '', address: '', isDefault: false, active: true, carrierId: '' }}
-        />
-      )}
-      {tab === 'transportadores' && (
-        <SimpleCrud
-          endpoint="/carriers"
-          title="transportador"
-          hint="Transportadores e operadores logísticos que fazem as entregas por si. O nome e o NIF do transportador ficam impressos na guia; as expedições exportam-se para o operador em Logística → Operador logístico, e os estados de entrega que ele devolver podem ser importados."
-          fields={[
-            ['name', 'Nome'],
-            ['taxId', 'NIF'],
-            ['accountCode', 'N.º de cliente no operador'],
-            ['email', 'Email de expedição'],
-            ['phone', 'Telefone'],
-            ['address', 'Morada'],
-            ['trackingUrl', 'Seguimento (URL com {tracking})'],
-          ]}
-          flags={[['isOperator', 'Operador logístico (armazena e expede)']]}
-          blank={{ name: '', taxId: '', accountCode: '', email: '', phone: '', address: '', trackingUrl: '', isOperator: false, active: true }}
         />
       )}
       {tab === 'viaturas' && (
@@ -376,7 +357,7 @@ function TaxesTab() {
   );
 }
 
-function SimpleCrud({
+export function SimpleCrud({
   endpoint,
   title,
   fields,

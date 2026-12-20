@@ -47,7 +47,7 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
       { to: '/logistica/picking', label: '🛒 Picking' },
       { to: '/logistica/guias', label: '📄 Guias de transporte' },
       { to: '/logistica/entregas', label: '🚚 Entregas' },
-      { to: '/logistica/operador', label: '🏬 Operador logístico' },
+      { to: '/logistica/operador', label: '🏬 Operadores logísticos e transportadores' },
     ],
   },
   {
