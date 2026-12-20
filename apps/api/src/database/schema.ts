@@ -310,9 +310,11 @@ export const partners = pgTable(
     taxId: varchar('tax_id', { length: 20 }).notNull().default(''),
     /** Prefixo do código de artigo que identifica o parceiro (ex.: U81) */
     productCodePrefix: varchar('product_code_prefix', { length: 20 }).notNull().default(''),
+    /** Fornecedor marcado como parceiro (os artigos desse fornecedor ficam com este parceiro) */
+    supplierId: uuid('supplier_id'),
     active: boolean('active').notNull().default(true),
   },
-  (t) => [uniqueIndex('partners_uq').on(t.companyId, t.code)],
+  (t) => [uniqueIndex('partners_uq').on(t.companyId, t.code), uniqueIndex('partners_supplier_uq').on(t.supplierId)],
 );
 
 /** Famílias de artigos em árvore: família > subfamília > ... (sem limite de níveis) */
@@ -1060,6 +1062,8 @@ export const suppliers = pgTable(
     leadTimeDays: integer('lead_time_days').notNull().default(7),
     /** Marca associada (os artigos da marca são sugeridos a este fornecedor) */
     brandId: uuid('brand_id').references(() => brands.id),
+    /** Também é parceiro: os artigos deste fornecedor entram no mapa de reposições e nos filtros por parceiro */
+    isPartner: boolean('is_partner').notNull().default(false),
     contacts: jsonb('contacts')
       .notNull()
       .default(sql`'[]'::jsonb`),

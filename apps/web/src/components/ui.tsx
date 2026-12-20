@@ -36,11 +36,12 @@ export function useAction() {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const run = useCallback(
-    async <T,>(fn: () => Promise<T>, ok?: string): Promise<T | undefined> => {
+    async <T,>(fn: () => Promise<T>, ok?: string | ((r: T) => string)): Promise<T | undefined> => {
       setBusy(true);
       try {
         const r = await fn();
-        if (ok) toast(ok);
+        const msg = typeof ok === 'function' ? ok(r) : ok;
+        if (msg) toast(msg);
         return r;
       } catch (e) {
         toast((e as Error).message, true);

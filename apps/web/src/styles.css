@@ -524,3 +524,4 @@ select.an-sel { width: auto !important; min-width: 0; flex: 0 0 auto; }
 .allowance-head input { width: auto; }
 .allowance-tags { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; }
 .allowance-total { text-align: right; padding: 4px 2px; }
+.partner-box { grid-column: 1 / -1; border: 1px dashed var(--line, #e5e5e0); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }

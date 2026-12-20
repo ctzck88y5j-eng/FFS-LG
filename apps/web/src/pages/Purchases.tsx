@@ -45,25 +45,33 @@ export function SupplierForm({ initial, onClose, onSaved }: { initial?: any; onC
     paymentTermsDays: '30',
     leadTimeDays: '7',
     brandId: '',
+    isPartner: false,
+    partnerPrefix: '',
     notes: '',
     active: true,
     ...(initial ?? {}),
   });
   const save = () =>
-    run(async () => {
-      const v = f.values;
-      const body = { ...v, code: v.code || undefined, paymentTermsDays: Number(v.paymentTermsDays), leadTimeDays: Number(v.leadTimeDays), brandId: v.brandId || null };
-      delete (body as any).id;
-      delete (body as any).companyId;
-      delete (body as any).createdAt;
-      delete (body as any).updatedAt;
-      delete (body as any).balance;
-      delete (body as any).contacts;
-      const s = initial?.id ? await put(`/suppliers/${initial.id}`, body) : await post('/suppliers', body);
-      qc.invalidateQueries();
-      onSaved?.(s);
-      onClose();
-    }, 'Fornecedor guardado');
+    run(
+      async () => {
+        const v = f.values;
+        const body = { ...v, code: v.code || undefined, paymentTermsDays: Number(v.paymentTermsDays), leadTimeDays: Number(v.leadTimeDays), brandId: v.brandId || null };
+        delete (body as any).id;
+        delete (body as any).companyId;
+        delete (body as any).createdAt;
+        delete (body as any).updatedAt;
+        delete (body as any).balance;
+        delete (body as any).contacts;
+        delete (body as any).partnerId;
+        if (!body.partnerPrefix && initial?.id && !('partnerPrefix' in initial)) delete (body as any).partnerPrefix;
+        const s: any = initial?.id ? await put(`/suppliers/${initial.id}`, body) : await post('/suppliers', body);
+        qc.invalidateQueries();
+        onSaved?.(s);
+        onClose();
+        return s;
+      },
+      (s: any) => (s?.partner?.assigned ? `Fornecedor guardado · ${s.partner.assigned} artigo(s) atribuídos ao parceiro` : 'Fornecedor guardado'),
+    );
   return (
     <Modal
       title={initial?.id ? `Editar ${initial.name}` : 'Novo fornecedor'}
@@ -121,6 +129,24 @@ export function SupplierForm({ initial, onClose, onSaved }: { initial?: any; onC
         <label className="field check">
           <input type="checkbox" {...f.check('active')} /> Ativo
         </label>
+        <div className="partner-box">
+          <label className="field check">
+            <input type="checkbox" {...f.check('isPartner')} /> <strong>Parceiro</strong> — este fornecedor também é parceiro
+          </label>
+          {f.values.isPartner ? (
+            <>
+              <div className="muted small">
+                Os artigos deste fornecedor (já comprados a ele, da marca representada ou com o prefixo abaixo) passam a ter este parceiro e entram no mapa de reposições, nas
+                análises e nos filtros por parceiro. As compras seguintes atribuem automaticamente os artigos novos. Artigos que já tenham outro parceiro não são alterados.
+              </div>
+              <Field label="Prefixo do código dos artigos (opcional, ex.: U81)">
+                <input {...f.bind('partnerPrefix')} style={{ textTransform: 'uppercase' }} autoCapitalize="characters" />
+              </Field>
+            </>
+          ) : (
+            initial?.isPartner && <div className="muted small">Ao desmarcar, o parceiro fica inativo; os artigos e o histórico mantêm-se.</div>
+          )}
+        </div>
         <Field label="Notas" className="span-2">
           <textarea {...f.bind('notes')} />
         </Field>
@@ -150,7 +176,14 @@ export function SupplierList() {
           onRow={(s: any) => nav(`/compras/fornecedores/${s.id}`)}
           columns={[
             { h: 'Código', r: (s: any) => s.code },
-            { h: 'Nome', r: (s: any) => <strong>{s.name}</strong> },
+            {
+              h: 'Nome',
+              r: (s: any) => (
+                <>
+                  <strong>{s.name}</strong> {s.isPartner && <Badge color="blue" label="Parceiro" />}
+                </>
+              ),
+            },
             { h: 'NIF', r: (s: any) => s.taxId },
             { h: 'Localidade', r: (s: any) => s.city },
             { h: 'Prazo pag.', num: true, r: (s: any) => `${s.paymentTermsDays} d` },

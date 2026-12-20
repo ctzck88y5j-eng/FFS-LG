@@ -1,3 +1,4 @@
+import { assignAfterPurchase } from './supplier-partner';
 import { Injectable } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import { and, desc, eq, gte, ilike, inArray, lte, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -446,6 +447,12 @@ export class PurchasesService {
             .onConflictDoUpdate({ target: [supplierProducts.supplierId, supplierProducts.productId], set: { lastPrice: s6(l.unitCost.div(l.factor)), lastDate: date } });
         }
       }
+      if (['VGR', 'VFT', 'ECF'].includes(input.documentType))
+        await assignAfterPurchase(
+          tx,
+          supplier.id,
+          prepared.map((l) => l.product.id),
+        );
       void company;
       await this.audit.log(
         { companyId: ctx.companyId, userId: user.id, action: 'ISSUE', entity: 'purchase', entityId: doc.id, data: { fullNumber, grossTotal: s2(totals.grossTotal) } },

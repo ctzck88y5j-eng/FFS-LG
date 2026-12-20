@@ -7,7 +7,8 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../
 import { bad, notFound } from '../../common/errors';
 import { likePattern } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { suppliers } from '../../database/schema';
+import { partners, suppliers } from '../../database/schema';
+import { syncSupplierPartner } from './supplier-partner';
 import { ContactDto } from '../master-data/customers';
 import { isValidTaxId } from '../sales/fiscal/nif';
 
@@ -25,6 +26,10 @@ export class SupplierDto {
   @IsOptional() @IsInt() @Min(0) paymentTermsDays?: number;
   @IsOptional() @IsInt() @Min(0) leadTimeDays?: number;
   @IsOptional() @IsUUID() brandId?: string | null;
+  /** Também é parceiro (cria o parceiro e atribui-lhe os artigos do fornecedor) */
+  @IsOptional() @IsBoolean() isPartner?: boolean;
+  /** Prefixo do código dos artigos do parceiro (opcional) */
+  @IsOptional() @IsString() @Length(0, 20) partnerPrefix?: string;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ContactDto) contacts?: ContactDto[];
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsBoolean() active?: boolean;
@@ -62,13 +67,15 @@ export class SuppliersService {
       .from(suppliers)
       .where(and(eq(suppliers.companyId, companyId), eq(suppliers.id, id)));
     if (!s) throw notFound('Fornecedor');
-    return s;
+    const [p] = await this.db.select().from(partners).where(eq(partners.supplierId, s.id));
+    return { ...s, partnerPrefix: p?.productCodePrefix ?? '', partnerId: p?.id ?? null };
   }
 
   private normalize(dto: SupplierDto) {
     const taxId = (dto.taxId ?? '').replace(/\s+/g, '');
     if (taxId && (dto.country ?? 'PT') === 'PT' && !isValidTaxId(taxId)) throw bad('NIF inválido');
-    return { ...dto, taxId, iban: (dto.iban ?? '').replace(/\s+/g, '').toUpperCase() };
+    const { partnerPrefix: _p, ...rest } = dto;
+    return { ...rest, taxId, iban: (dto.iban ?? '').replace(/\s+/g, '').toUpperCase() };
   }
 
   async create(ctx: CompanyContext, user: AuthUser, dto: SupplierDto) {
@@ -88,23 +95,29 @@ export class SuppliersService {
         .where(eq(suppliers.companyId, ctx.companyId));
       code = `F${String(n + 1).padStart(4, '0')}`;
     }
-    const [s] = await this.db
-      .insert(suppliers)
-      .values({ ...values, code, companyId: ctx.companyId })
-      .returning();
-    await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'supplier', entityId: s.id });
-    return s;
+    return this.db.transaction(async (tx) => {
+      const [s] = await tx
+        .insert(suppliers)
+        .values({ ...values, code, companyId: ctx.companyId })
+        .returning();
+      const partner = await syncSupplierPartner(tx, s, dto.partnerPrefix);
+      await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'supplier', entityId: s.id }, tx);
+      return { ...s, partner };
+    });
   }
 
   async update(ctx: CompanyContext, user: AuthUser, id: string, dto: SupplierDto) {
     await this.get(ctx.companyId, id);
-    const [s] = await this.db
-      .update(suppliers)
-      .set({ ...this.normalize(dto), updatedAt: new Date() })
-      .where(eq(suppliers.id, id))
-      .returning();
-    await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'supplier', entityId: id });
-    return s;
+    return this.db.transaction(async (tx) => {
+      const [s] = await tx
+        .update(suppliers)
+        .set({ ...this.normalize(dto), updatedAt: new Date() })
+        .where(eq(suppliers.id, id))
+        .returning();
+      const partner = await syncSupplierPartner(tx, s, dto.partnerPrefix);
+      await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'supplier', entityId: id }, tx);
+      return { ...s, partner };
+    });
   }
 }
 

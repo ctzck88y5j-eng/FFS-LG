@@ -81,7 +81,7 @@ export function Settings() {
         <SimpleCrud
           endpoint="/partners"
           title="parceiro"
-          hint="Parceiros (ex.: casas representadas ou fornecedores principais), em separado das marcas. O prefixo do código de artigo associa automaticamente os artigos importados ao parceiro (ex.: U81)."
+          hint="Parceiros (ex.: casas representadas ou fornecedores principais), em separado das marcas. A forma mais simples: na ficha do fornecedor, marque «Parceiro» — o parceiro é criado e recebe os artigos desse fornecedor. O prefixo do código de artigo associa automaticamente os artigos importados ao parceiro (ex.: U81)."
           fields={[
             ['code', 'Código'],
             ['name', 'Nome'],

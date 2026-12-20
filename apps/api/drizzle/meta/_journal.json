@@ -169,6 +169,13 @@
       "when": 1797771054457,
       "tag": "0023_imported_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797771327473,
+      "tag": "0024_supplier_partner",
+      "breakpoints": true
     }
   ]
 }
