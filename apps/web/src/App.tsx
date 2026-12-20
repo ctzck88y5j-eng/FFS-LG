@@ -17,6 +17,7 @@ import { CrmAnalytics, ExecutiveAnalytics, HrAnalytics, LogisticsAnalytics, Stoc
 import { PurchasesAnalytics } from './pages/analytics/PurchasesAnalytics';
 import { SalesAnalytics } from './pages/analytics/SalesAnalytics';
 import { Deliveries, Guides, Picking, PickingView } from './pages/Logistics';
+import { DeliveryRoutes, DeliveryRouteView } from './pages/DeliveryRoutes';
 import { CarrierOperator } from './pages/CarrierOperator';
 import { Login } from './pages/Login';
 import { PurchaseForm, PurchaseList, PurchaseView, Reorder, SupplierList, SupplierPayments, SupplierView } from './pages/Purchases';
@@ -70,6 +71,8 @@ export function App() {
         <Route path="compras/sugestao" element={<Reorder />} />
         <Route path="logistica/picking" element={<Picking />} />
         <Route path="logistica/picking/:id" element={<PickingView />} />
+        <Route path="logistica/mapas" element={<DeliveryRoutes />} />
+        <Route path="logistica/mapas/:id" element={<DeliveryRouteView />} />
         <Route path="logistica/guias" element={<Guides />} />
         <Route path="logistica/entregas" element={<Deliveries />} />
         <Route path="logistica/operador" element={<CarrierOperator />} />

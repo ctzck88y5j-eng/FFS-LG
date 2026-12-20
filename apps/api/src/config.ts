@@ -7,6 +7,8 @@ export const config = {
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://erp:erp@localhost:5432/erp',
   jwtSecret: process.env.JWT_SECRET ?? 'dev-secret-change-me',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '12h',
+  /** Chave da Google Maps Platform (Routes API) para otimizar os mapas de entregas; opcional */
+  googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || undefined,
   corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
   /** Chave privada RSA usada na assinatura dos documentos */
   signingKeyPath: process.env.SIGNING_KEY_PATH ?? './keys/private.pem',

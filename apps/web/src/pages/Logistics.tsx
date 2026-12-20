@@ -538,6 +538,11 @@ export function PickingView() {
                   Imprimir faturas ({invoices.length})
                 </button>
               )}
+              {invoices.length > 0 && (
+                <Link className="btn" to="/logistica/mapas" title="Juntar este picking (e outros) num mapa de entregas ordenado pela rota">
+                  🗺️ Mapa de entregas
+                </Link>
+              )}
               {toInvoice > 0 && (
                 <>
                   <button className="btn" disabled={busy || needsVehicle} onClick={() => invoiceAll('GT')}>

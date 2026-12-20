@@ -1533,3 +1533,72 @@ export const atSubmissions = pgTable(
     uniqueIndex('at_sub_period_uq').on(t.companyId, t.kind, t.period),
   ],
 );
+
+/**
+ * Mapas de entregas: junta uma ou mais listas de picking concluídas e ordena as faturas/guias
+ * pela rota de entrega. status: OPEN (em preparação/em rota), DONE (concluído), CANCELLED.
+ * optimizedBy: GOOGLE (rota otimizada pelo Google Maps), POSTAL (aproximação pelo código postal), MANUAL.
+ */
+export const deliveryRoutes = pgTable(
+  'delivery_routes',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    date: date('date', { mode: 'string' }).notNull(),
+    status: varchar('status', { length: 10 }).notNull().default('OPEN'),
+    vehicleId: uuid('vehicle_id').references(() => vehicles.id),
+    driver: varchar('driver', { length: 100 }).notNull().default(''),
+    /** Ponto de partida (e de regresso) da rota: morada do armazém ou da empresa */
+    origin: varchar('origin', { length: 300 }).notNull().default(''),
+    optimizedBy: varchar('optimized_by', { length: 10 }).notNull().default(''),
+    distanceKm: numeric('distance_km', { precision: 10, scale: 1 }),
+    durationMin: integer('duration_min'),
+    notes: text('notes').notNull().default(''),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('delivery_routes_number_uq').on(t.companyId, t.number)],
+);
+
+export const deliveryRoutePickings = pgTable(
+  'delivery_route_pickings',
+  {
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    routeId: uuid('route_id')
+      .notNull()
+      .references(() => deliveryRoutes.id, { onDelete: 'cascade' }),
+    pickingId: uuid('picking_id')
+      .notNull()
+      .references(() => pickingLists.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.routeId, t.pickingId] }), index('delivery_route_pickings_pk_idx').on(t.pickingId)],
+);
+
+/** Paragens do mapa: uma por fatura/guia, pela ordem de entrega (seq). status: PENDING, DELIVERED, FAILED */
+export const deliveryRouteStops = pgTable(
+  'delivery_route_stops',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    routeId: uuid('route_id')
+      .notNull()
+      .references(() => deliveryRoutes.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull().default(0),
+    address: varchar('address', { length: 200 }).notNull().default(''),
+    postalCode: varchar('postal_code', { length: 20 }).notNull().default(''),
+    city: varchar('city', { length: 100 }).notNull().default(''),
+    status: varchar('status', { length: 10 }).notNull().default('PENDING'),
+    notes: text('notes').notNull().default(''),
+  },
+  (t) => [uniqueIndex('delivery_route_stops_uq').on(t.routeId, t.documentId)],
+);

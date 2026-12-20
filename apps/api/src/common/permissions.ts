@@ -201,6 +201,8 @@ export function requirement(method: string, path: string, body: any): { any: Mod
       return R('vendas', 'logistica');
     case 'receipts':
       return R('vendas', 'financeiro');
+    case 'delivery-routes':
+      return R('logistica');
     case 'picking':
     case 'carriers':
     case 'vehicles':

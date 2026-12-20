@@ -79,6 +79,25 @@ const monthStart = (y: number, m: number) => `${y}-${String(m + 1).padStart(2, '
 const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
 
 const CITIES = ['Lisboa', 'Porto', 'Braga', 'Coimbra', 'Faro', 'Setúbal', 'Aveiro', 'Leiria', 'Évora', 'Viseu', 'Cascais', 'Guimarães'];
+const postalFor = (R: { int: (a: number, b: number) => number }, city: string) => {
+  const [a, b] = CITY_CP[city] ?? [1000, 8900];
+  return `${R.int(a, b)}-${String(R.int(1, 999)).padStart(3, '0')}`;
+};
+/** Códigos postais (CP4) de cada cidade, para as moradas de demonstração serem coerentes (mapas de entregas) */
+const CITY_CP: Record<string, [number, number]> = {
+  Lisboa: [1000, 1990],
+  Porto: [4000, 4369],
+  Braga: [4700, 4719],
+  Coimbra: [3000, 3049],
+  Faro: [8000, 8009],
+  Setúbal: [2900, 2914],
+  Aveiro: [3800, 3814],
+  Leiria: [2400, 2419],
+  Évora: [7000, 7009],
+  Viseu: [3500, 3514],
+  Cascais: [2750, 2789],
+  Guimarães: [4800, 4839],
+};
 const SEGMENTS = ['Restauração', 'Hotelaria', 'Garrafeira', 'Supermercado', 'Bar'];
 const DAYS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta'];
 const NAMES_A = ['Restaurante', 'Taberna', 'Hotel', 'Garrafeira', 'Mercearia', 'Bar', 'Café', 'Pastelaria', 'Supermercado', 'Adega', 'Cervejaria', 'Marisqueira'];
@@ -426,7 +445,7 @@ export class DemoDataService {
             name: site.name,
             type: types[k % types.length],
             address: `Largo ${zones[k]}, ${R.int(1, 90)}`,
-            postalCode: `${R.int(1000, 8900)}-${String(R.int(1, 999)).padStart(3, '0')}`,
+            postalCode: postalFor(R, city),
             city,
             phone: `21${R.int(1000000, 9999999)}`,
             salespersonId: sp,
@@ -448,7 +467,7 @@ export class DemoDataService {
           taxId: c.taxId,
           city: c.city,
           address: `Rua ${R.pick(NAMES_B).replace(/^d[aoe]s? /, '')}, ${R.int(1, 200)}`,
-          postalCode: `${R.int(1000, 8900)}-${String(R.int(1, 999)).padStart(3, '0')}`,
+          postalCode: postalFor(R, c.city),
           segment: c.segment,
           salespersonId: c.sp,
           paymentTermsDays: c.terms,
