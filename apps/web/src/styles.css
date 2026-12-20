@@ -467,3 +467,6 @@ table.cohort td.hm-cell { display: table-cell; border-radius: 0; text-align: cen
 @media (max-width: 760px) { .evo-movers { grid-template-columns: 1fr; } }
 select.an-sel { width: auto !important; min-width: 0; flex: 0 0 auto; }
 .evo-wrap .table-wrap { overflow-x: auto; }
+.order-prev-head { display: flex; flex-wrap: wrap; gap: 12px 28px; }
+.order-prev-tot { display: flex; justify-content: flex-end; gap: 18px; padding-top: 10px; }
+.linkish { background: none; border: 0; padding: 0; color: var(--primary); text-decoration: underline; cursor: pointer; font: inherit; }

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { get, openFile, post, put, qs } from '../lib/api';
 import { fmtKg, LoadMeter } from '../components/Load';
+import { OrderPreview } from '../components/OrderPreview';
 import { DELIVERY, DOC_NAMES, dmy, dmyhm, eur, MOVEMENT_TYPES, qty, STATUS } from '../lib/format';
 import { Badge, DataTable, Field, Loading, PageHead, PrintPage, useAction } from '../components/ui';
 
@@ -163,6 +164,7 @@ export function Picking() {
   const { run, busy } = useAction();
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState<'TOTAL' | 'ORDER'>('TOTAL');
+  const [preview, setPreview] = useState<string | null>(null);
   const { data: orders } = useQuery({ queryKey: ['picking-orders'], queryFn: () => get<any[]>('/picking/orders') });
   const { data: lists } = useQuery({ queryKey: ['picking-lists'], queryFn: () => get<any[]>('/picking') });
   const canPick = (o: any) => (!o.picking || o.picking.status !== 'OPEN') && !o.ready && Number(o.ordered) > 0;
@@ -181,6 +183,7 @@ export function Picking() {
     }, 'Reservas atualizadas com o stock disponível');
   return (
     <>
+      {preview && <OrderPreview id={preview} onClose={() => setPreview(null)} />}
       <PageHead title="Picking" sub="O stock das notas de encomenda fica reservado ao gravar. Escolha as encomendas a separar e o modo de picking.">
         <button className="btn" disabled={busy} onClick={reserve} title="Reserva o stock que entretanto entrou para as encomendas incompletas (as mais antigas primeiro)">
           Atribuir stock em falta
@@ -229,6 +232,23 @@ export function Picking() {
               r: (o: any) => <input type="checkbox" disabled={!canPick(o)} checked={sel.has(o.id)} onChange={() => toggle(o.id)} onClick={(e) => e.stopPropagation()} />,
             },
             { h: 'Encomenda', r: (o: any) => <strong>{o.fullNumber}</strong> },
+            {
+              h: 'Ver',
+              w: 44,
+              r: (o: any) => (
+                <button
+                  className="btn small icon"
+                  title="Ver a nota de encomenda"
+                  aria-label={`Ver a nota de encomenda ${o.fullNumber}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPreview(o.id);
+                  }}
+                >
+                  📄
+                </button>
+              ),
+            },
             { h: 'Data', r: (o: any) => dmy(o.date) },
             { h: 'Cliente', r: (o: any) => o.customerName },
             { h: 'Localidade', r: (o: any) => o.customerCity },
@@ -285,6 +305,7 @@ export function PickingView() {
   const [errors, setErrors] = useState<{ order: string; message: string }[]>([]);
   const { data: invoices = [] } = useQuery({ queryKey: ['picking-invoices', id], queryFn: () => get<any[]>(`/picking/${id}/invoices`), enabled: p?.status === 'DONE' });
   const { data: vehicles = [] } = useQuery<any[]>({ queryKey: ['vehicles'], queryFn: () => get('/vehicles') });
+  const [preview, setPreview] = useState<string | null>(null);
   if (!p) return <Loading />;
   const setVehicle = (vehicleId: string) =>
     run(async () => {
@@ -364,6 +385,7 @@ export function PickingView() {
     );
   return (
     <>
+      {preview && <OrderPreview id={preview} onClose={() => setPreview(null)} />}
       <PageHead
         title={`Picking n.º ${p.number}`}
         sub={
@@ -421,7 +443,10 @@ export function PickingView() {
                   <td className="small">
                     {x.orders.map((o: any) => (
                       <div key={o.documentId}>
-                        {o.fullNumber} · {o.customerName}: {qty(open ? o.reserved : (o.picked ?? 0))}
+                        <button className="linkish" onClick={() => setPreview(o.documentId)} title="Ver a nota de encomenda">
+                          {o.fullNumber}
+                        </button>{' '}
+                        · {o.customerName}: {qty(open ? o.reserved : (o.picked ?? 0))}
                       </div>
                     ))}
                   </td>
@@ -438,8 +463,13 @@ export function PickingView() {
                 {o.fullNumber} · {o.customerName}
                 {o.siteName && <span className="muted small"> · 🏪 {o.siteName}</span>}
               </h3>
-              <span className="muted small">
-                {dmy(o.date)} · {o.customerCity}
+              <span className="row" style={{ gap: 8 }}>
+                <span className="muted small">
+                  {dmy(o.date)} · {o.customerCity}
+                </span>
+                <button className="btn small" onClick={() => setPreview(o.id)}>
+                  📄 Ver encomenda
+                </button>
               </span>
             </div>
             <table className="pick-table">
@@ -535,7 +565,14 @@ export function PickingView() {
           <DataTable
             rows={p.orders}
             columns={[
-              { h: 'Encomenda', r: (o: any) => <Link to={`/vendas/documentos/${o.id}`}>{o.fullNumber}</Link> },
+              {
+                h: 'Encomenda',
+                r: (o: any) => (
+                  <button className="linkish" onClick={() => setPreview(o.id)} title="Ver a nota de encomenda">
+                    {o.fullNumber}
+                  </button>
+                ),
+              },
               { h: 'Cliente', r: (o: any) => o.customerName },
               {
                 h: 'Estado',
