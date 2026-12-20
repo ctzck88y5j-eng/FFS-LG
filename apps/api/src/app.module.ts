@@ -18,6 +18,7 @@ import { OpenItemsModule } from './modules/open-items/open-items';
 import { PurchasesModule } from './modules/purchases/purchases.module';
 import { SalesModule } from './modules/sales/sales.module';
 import { TreasuryModule } from './modules/treasury/treasury.module';
+import { FinanceModule } from './modules/finance/finance.module';
 
 /**
  * Módulos do ERP. Novos módulos (contabilidade, ...) entram aqui,
@@ -35,6 +36,7 @@ import { TreasuryModule } from './modules/treasury/treasury.module';
     MasterDataModule,
     InventoryModule,
     TreasuryModule,
+    FinanceModule,
     SalesModule,
     CrmModule,
     PurchasesModule,

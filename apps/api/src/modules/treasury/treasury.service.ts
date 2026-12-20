@@ -8,7 +8,7 @@ import { type Database, InjectDb, type Tx } from '../../database/database.module
 import { bankStatementLines, documents, payrollRuns, purchaseDocuments, treasuryAccounts, treasuryMovements } from '../../database/schema';
 import { parseCsv, parseNumber } from '../master-data/import';
 
-export type TreasuryOrigin = 'RECEIPT' | 'SALE' | 'SUPPLIER_PAYMENT' | 'PAYROLL' | 'TRANSFER' | 'MANUAL' | 'STATEMENT';
+export type TreasuryOrigin = 'RECEIPT' | 'SALE' | 'SUPPLIER_PAYMENT' | 'PAYROLL' | 'TRANSFER' | 'MANUAL' | 'STATEMENT' | 'LOAN';
 
 export interface RecordInput {
   companyId: string;

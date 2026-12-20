@@ -190,6 +190,13 @@
       "when": 1797797135522,
       "tag": "0026_product_supplier",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797798789129,
+      "tag": "0027_finance",
+      "breakpoints": true
     }
   ]
 }

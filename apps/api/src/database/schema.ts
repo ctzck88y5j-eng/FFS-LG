@@ -1760,3 +1760,215 @@ export const targets = pgTable(
   },
   (t) => [index('targets_company_idx').on(t.companyId, t.kind, t.year)],
 );
+
+// ───────────── Financeiro ─────────────
+
+const companyRef = () =>
+  uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' });
+
+/** Plano de contas (SNC). As contas base são criadas automaticamente; pode acrescentar subcontas. */
+export const chartAccounts = pgTable(
+  'chart_accounts',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: varchar('code', { length: 12 }).notNull(),
+    name: varchar('name', { length: 200 }).notNull(),
+    /** % do gasto que é variável (controlo de gestão / ponto de equilíbrio) */
+    variablePct: numeric('variable_pct', { precision: 5, scale: 2 }),
+    active: boolean('active').notNull().default(true),
+  },
+  (t) => [uniqueIndex('chart_accounts_uq').on(t.companyId, t.code)],
+);
+
+/** Parâmetros financeiros da empresa */
+export const financeSettings = pgTable('finance_settings', {
+  companyId: uuid('company_id')
+    .primaryKey()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  /** Categoria de tesouraria → conta SNC */
+  categoryAccounts: jsonb('category_accounts').$type<Record<string, string>>().notNull().default({}),
+  /** MONTHLY ou QUARTERLY */
+  vatPeriod: varchar('vat_period', { length: 10 }).notNull().default('QUARTERLY'),
+  isSme: boolean('is_sme').notNull().default(true),
+  ircRate: numeric('irc_rate', { precision: 5, scale: 2 }).notNull().default('19'),
+  smeRate: numeric('sme_rate', { precision: 5, scale: 2 }).notNull().default('15'),
+  smeLimit: money('sme_limit').default('50000'),
+  derramaPct: numeric('derrama_pct', { precision: 5, scale: 2 }).notNull().default('1.5'),
+  /** IRC liquidado do ano anterior (base dos pagamentos por conta) */
+  lastYearIrc: money('last_year_irc'),
+  updatedAt: updatedAt(),
+});
+
+/** Lançamentos contabilísticos manuais (os documentos geram os seus automaticamente) */
+export const journalEntries = pgTable(
+  'journal_entries',
+  {
+    id: id(),
+    companyId: companyRef(),
+    /** OPD operações diversas, ABE abertura, CXB caixa e bancos, VND, CMP, SAL */
+    journal: varchar('journal', { length: 4 }).notNull().default('OPD'),
+    number: integer('number').notNull(),
+    date: date('date').notNull(),
+    description: varchar('description', { length: 300 }).notNull(),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('journal_entries_company_idx').on(t.companyId, t.date)],
+);
+
+export const journalLines = pgTable('journal_lines', {
+  id: id(),
+  entryId: uuid('entry_id')
+    .notNull()
+    .references(() => journalEntries.id, { onDelete: 'cascade' }),
+  account: varchar('account', { length: 12 }).notNull(),
+  debit: money('debit'),
+  credit: money('credit'),
+  description: varchar('description', { length: 300 }).notNull().default(''),
+  costCenterId: uuid('cost_center_id'),
+});
+
+/** Centros de custo / lucro e as regras de imputação automática */
+export const costCenters = pgTable(
+  'cost_centers',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 200 }).notNull(),
+    /** COST (centro de custo) ou PROFIT (centro de lucro / unidade de negócio) */
+    type: varchar('type', { length: 6 }).notNull().default('PROFIT'),
+    familyIds: jsonb('family_ids').$type<string[]>().notNull().default([]),
+    departments: jsonb('departments').$type<string[]>().notNull().default([]),
+    supplierIds: jsonb('supplier_ids').$type<string[]>().notNull().default([]),
+    active: boolean('active').notNull().default(true),
+  },
+  (t) => [uniqueIndex('cost_centers_uq').on(t.companyId, t.code)],
+);
+
+export const budgets = pgTable(
+  'budgets',
+  {
+    id: id(),
+    companyId: companyRef(),
+    year: integer('year').notNull(),
+    name: varchar('name', { length: 200 }).notNull(),
+    notes: text('notes').notNull().default(''),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('budgets_company_idx').on(t.companyId, t.year)],
+);
+
+/** Linha do orçamento: conta (classe 6 ou 7) e os 12 valores mensais */
+export const budgetLines = pgTable('budget_lines', {
+  id: id(),
+  budgetId: uuid('budget_id')
+    .notNull()
+    .references(() => budgets.id, { onDelete: 'cascade' }),
+  account: varchar('account', { length: 12 }).notNull(),
+  monthly: jsonb('monthly').$type<string[]>().notNull().default([]),
+});
+
+/** Financiamentos e empréstimos */
+export const loans = pgTable('loans', {
+  id: id(),
+  companyId: companyRef(),
+  name: varchar('name', { length: 200 }).notNull(),
+  lender: varchar('lender', { length: 200 }).notNull().default(''),
+  /** Conta de tesouraria onde entra o dinheiro e saem as prestações */
+  accountId: uuid('account_id').references(() => treasuryAccounts.id),
+  principal: money('principal'),
+  /** Taxa anual nominal (%) */
+  annualRate: numeric('annual_rate', { precision: 8, scale: 4 }).notNull().default('0'),
+  startDate: date('start_date').notNull(),
+  firstPaymentDate: date('first_payment_date').notNull(),
+  termMonths: integer('term_months').notNull(),
+  /** FRENCH (prestação constante) ou CONSTANT (capital constante) */
+  method: varchar('method', { length: 10 }).notNull().default('FRENCH'),
+  /** Movimento de tesouraria do recebimento do empréstimo */
+  disbursementMovementId: uuid('disbursement_movement_id'),
+  notes: text('notes').notNull().default(''),
+  active: boolean('active').notNull().default(true),
+  createdAt: createdAt(),
+});
+
+export const loanPayments = pgTable(
+  'loan_payments',
+  {
+    id: id(),
+    loanId: uuid('loan_id')
+      .notNull()
+      .references(() => loans.id, { onDelete: 'cascade' }),
+    n: integer('n').notNull(),
+    date: date('date').notNull(),
+    principal: money('principal'),
+    interest: money('interest'),
+    movementId: uuid('movement_id'),
+  },
+  (t) => [uniqueIndex('loan_payments_uq').on(t.loanId, t.n)],
+);
+
+/** Contratos de leasing e renting */
+export const leases = pgTable('leases', {
+  id: id(),
+  companyId: companyRef(),
+  /** LEASING ou RENTING */
+  kind: varchar('kind', { length: 8 }).notNull().default('RENTING'),
+  description: varchar('description', { length: 200 }).notNull(),
+  lessor: varchar('lessor', { length: 200 }).notNull().default(''),
+  vehicleId: uuid('vehicle_id').references(() => vehicles.id),
+  startDate: date('start_date').notNull(),
+  months: integer('months').notNull(),
+  monthly: money('monthly'),
+  residual: money('residual'),
+  costCenterId: uuid('cost_center_id'),
+  notes: text('notes').notNull().default(''),
+  active: boolean('active').notNull().default(true),
+  createdAt: createdAt(),
+});
+
+/** Imobilizado (ativos fixos) com depreciação em linha reta (quotas constantes) */
+export const fixedAssets = pgTable(
+  'fixed_assets',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: varchar('code', { length: 20 }).notNull(),
+    description: varchar('description', { length: 200 }).notNull(),
+    /** Conta SNC: 432 edifícios, 433 equipamento básico, 434 transporte, 435 administrativo, 437 outros, 442 intangíveis */
+    account: varchar('account', { length: 12 }).notNull().default('433'),
+    acquisitionDate: date('acquisition_date').notNull(),
+    value: money('value'),
+    residual: money('residual'),
+    /** Vida útil em anos */
+    lifeYears: numeric('life_years', { precision: 5, scale: 2 }).notNull(),
+    vehicleId: uuid('vehicle_id').references(() => vehicles.id),
+    costCenterId: uuid('cost_center_id'),
+    /** Fatura de compra (Compras) onde foi registado: reclassifica de gasto para ativo */
+    purchaseDocumentId: uuid('purchase_document_id'),
+    supplierName: varchar('supplier_name', { length: 200 }).notNull().default(''),
+    disposalDate: date('disposal_date'),
+    notes: text('notes').notNull().default(''),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('fixed_assets_uq').on(t.companyId, t.code)],
+);
+
+/** Obrigações fiscais marcadas como cumpridas */
+export const fiscalObligations = pgTable(
+  'fiscal_obligations',
+  {
+    id: id(),
+    companyId: companyRef(),
+    key: varchar('key', { length: 40 }).notNull(),
+    period: varchar('period', { length: 10 }).notNull(),
+    doneAt: timestamp('done_at', { withTimezone: true }).notNull().defaultNow(),
+    note: varchar('note', { length: 300 }).notNull().default(''),
+    userId: uuid('user_id'),
+  },
+  (t) => [uniqueIndex('fiscal_obligations_uq').on(t.companyId, t.key, t.period)],
+);
