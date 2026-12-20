@@ -6,7 +6,8 @@ import { employees, salespeople } from '../../database/schema';
 type Employee = typeof employees.$inferSelect;
 
 /** A função na ficha do colaborador decide se é vendedor: Vendedor, Vendedora, Comercial, Delegado comercial… */
-export const isSalesRole = (jobTitle?: string | null) => /vended|vendas|comercial|key account|gestor de (mercado|conta|cliente)|delegado|promotor/i.test(jobTitle ?? '');
+export const isSalesRole = (jobTitle?: string | null) =>
+  /vended|vendas|comercial|key account|gestor de (mercado|conta|cliente)|delegado|promotor/i.test(jobTitle ?? '') && !/assistente/i.test(jobTitle ?? '');
 
 const today = () => new Date().toISOString().slice(0, 10);
 

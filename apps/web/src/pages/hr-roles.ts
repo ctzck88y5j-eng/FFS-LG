@@ -43,4 +43,6 @@ export const departmentOf = (jobTitle?: string) => ROLE_DEPT.get((jobTitle ?? ''
 
 /** Mesma regra da API (hr/sales-staff.ts): estas funções tornam o colaborador vendedor. */
 export const SALES_ROLE_RE = /vended|vendas|comercial|key account|gestor de (mercado|conta|cliente)|delegado|promotor/i;
-export const isSalesRole = (jobTitle?: string | null) => SALES_ROLE_RE.test(jobTitle ?? '');
+/** Funções de apoio (ex.: Assistente comercial) não são vendedores. */
+export const NOT_SALES_RE = /assistente/i;
+export const isSalesRole = (jobTitle?: string | null) => SALES_ROLE_RE.test(jobTitle ?? '') && !NOT_SALES_RE.test(jobTitle ?? '');
