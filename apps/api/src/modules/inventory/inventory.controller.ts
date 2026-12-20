@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@
 import { IsBoolean, IsDateString, IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length } from 'class-validator';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { InventoryService } from './inventory.service';
+import { COUNT_REASONS, MANUAL_REASONS } from './reasons';
 
 class WarehouseDto {
   @IsString() @Length(1, 20) code: string;
@@ -20,6 +21,8 @@ class MovementDto {
   @IsOptional() @IsDateString() date?: string;
   @IsOptional() @IsString() reference?: string;
   @IsOptional() @IsString() notes?: string;
+  /** Motivo do movimento (obrigatório nos movimentos manuais) */
+  @IsString() @Length(1, 40) reason: string;
 }
 
 class TransferDto {
@@ -59,6 +62,9 @@ export class InventoryController {
     @Query('to') to?: string,
   ) {
     return this.svc.movements(c.companyId, { productId: productId || undefined, warehouseId: warehouseId || undefined, from: from || undefined, to: to || undefined });
+  }
+  @Get('reasons') reasons() {
+    return { manual: MANUAL_REASONS, count: COUNT_REASONS };
   }
   @Roles('MANAGER') @Post('movements') movement(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: MovementDto) {
     return this.svc.manualMovement(c.companyId, u.id, dto);

@@ -78,6 +78,13 @@
       "when": 1797720347800,
       "tag": "0010_purchase_reception",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797721149663,
+      "tag": "0011_stock_counts",
+      "breakpoints": true
     }
   ]
 }

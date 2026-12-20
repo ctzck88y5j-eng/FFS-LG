@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
+import { LossesReport, StockCountList } from './StockCounts';
 import { get, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dmy, eur, n2, qty, today } from '../lib/format';
@@ -9,7 +11,19 @@ import { Badge, DataTable, Field, Modal, PageHead, ProductPicker, type ProductRe
 const locLabel = (l: any) => [l.aisle && `Corredor ${l.aisle}`, l.rack && `Rack ${l.rack}`, l.level && `Nível ${l.level}`].filter(Boolean).join(' · ');
 
 const PRODUCT_TYPES: Record<string, string> = { P: 'Produto', S: 'Serviço', O: 'Outro', E: 'Imposto especial', I: 'Imposto/taxa' };
-const MOVE_TYPES: Record<string, string> = { IN: 'Entrada', OUT: 'Saída', ADJUST: 'Inventário', TRANSFER: 'Transferência', SALE: 'Venda', RETURN: 'Devolução', CANCEL: 'Estorno' };
+const MOVE_TYPES: Record<string, string> = {
+  IN: 'Entrada',
+  OUT: 'Saída',
+  ADJUST: 'Acerto',
+  INV: 'Inventário',
+  TRANSFER: 'Transferência',
+  SALE: 'Venda',
+  SHIP: 'Guia',
+  PURCHASE: 'Compra',
+  PRET: 'Dev. fornecedor',
+  RETURN: 'Devolução',
+  CANCEL: 'Estorno',
+};
 
 function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void }) {
   const qc = useQueryClient();
@@ -73,7 +87,9 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
                 minStock: String(v.minStock).replace(',', '.'),
                 averageCost: String(v.averageCost).replace(',', '.'),
                 active: v.active,
-                ...(locs ? { locations: activeWh.map((w: any) => ({ warehouseId: w.id, aisle: locs[w.id]?.aisle ?? '', rack: locs[w.id]?.rack ?? '', level: locs[w.id]?.level ?? '' })) } : {}),
+                ...(locs
+                  ? { locations: activeWh.map((w: any) => ({ warehouseId: w.id, aisle: locs[w.id]?.aisle ?? '', rack: locs[w.id]?.rack ?? '', level: locs[w.id]?.level ?? '' })) }
+                  : {}),
               };
               if (initial?.id) await put(`/products/${initial.id}`, body);
               else await post('/products', body);
@@ -180,7 +196,12 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
                 ] as const
               ).map(([k, label]) => (
                 <Field key={k} label={label}>
-                  <input disabled={!locs} value={locs?.[w.id]?.[k] ?? ''} onChange={(e) => setLoc(w.id, k, e.target.value)} placeholder={k === 'aisle' ? 'ex.: 1' : k === 'rack' ? 'ex.: 3' : 'ex.: B'} />
+                  <input
+                    disabled={!locs}
+                    value={locs?.[w.id]?.[k] ?? ''}
+                    onChange={(e) => setLoc(w.id, k, e.target.value)}
+                    placeholder={k === 'aisle' ? 'ex.: 1' : k === 'rack' ? 'ex.: 3' : 'ex.: B'}
+                  />
                 </Field>
               ))}
             </div>
@@ -223,7 +244,21 @@ export function Products() {
       <div className="card flush">
         <DataTable
           rows={data}
-          onRow={can('MANAGER') ? (p: any) => setEdit({ ...p, price: String(Number(p.price)), minStock: String(Number(p.minStock)), averageCost: String(Number(p.averageCost)), brandId: p.brandId ?? '', partnerId: p.partnerId ?? '', familyId: p.familyId ?? '', exemptionCode: p.exemptionCode ?? '' }) : undefined}
+          onRow={
+            can('MANAGER')
+              ? (p: any) =>
+                  setEdit({
+                    ...p,
+                    price: String(Number(p.price)),
+                    minStock: String(Number(p.minStock)),
+                    averageCost: String(Number(p.averageCost)),
+                    brandId: p.brandId ?? '',
+                    partnerId: p.partnerId ?? '',
+                    familyId: p.familyId ?? '',
+                    exemptionCode: p.exemptionCode ?? '',
+                  })
+              : undefined
+          }
           rowClass={(p: any) => (p.active ? '' : 'cancelled')}
           columns={[
             {
@@ -259,11 +294,14 @@ export function Products() {
   );
 }
 
-type StockTab = 'analise' | 'saldos' | 'movimentos';
+type StockTab = 'analise' | 'saldos' | 'movimentos' | 'inventario' | 'quebras';
+const STOCK_TABS: StockTab[] = ['analise', 'saldos', 'movimentos', 'inventario', 'quebras'];
 
 export function Stock() {
   const { can } = useAuth();
-  const [tab, setTab] = useState<StockTab>('analise');
+  const [params, setParams] = useSearchParams();
+  const tab = (STOCK_TABS.find((t) => t === params.get('tab')) ?? 'analise') as StockTab;
+  const setTab = (t: StockTab) => setParams(t === 'analise' ? {} : { tab: t }, { replace: true });
   const [status, setStatus] = useState('');
   const [move, setMove] = useState<'move' | 'transfer' | null>(null);
   const { data: analysis } = useQuery({ queryKey: ['stock-analysis'], queryFn: () => get('/inventory/analysis'), enabled: tab === 'analise' });
@@ -292,6 +330,8 @@ export function Stock() {
           ['analise', 'Análise e alertas'],
           ['saldos', 'Saldos por armazém'],
           ['movimentos', 'Movimentos'],
+          ['inventario', 'Inventário'],
+          ['quebras', 'Resumo de quebras'],
         ]}
       />
       {tab === 'analise' && (
@@ -356,12 +396,15 @@ export function Stock() {
               { h: 'Armazém', r: (m: any) => m.warehouse },
               { h: 'Qtd.', num: true, r: (m: any) => qty(m.quantity) },
               { h: 'Custo', num: true, r: (m: any) => eur(m.unitCost) },
+              { h: 'Motivo', r: (m: any) => m.reason || <span className="muted">—</span> },
               { h: 'Referência', r: (m: any) => m.reference },
               { h: 'Notas', r: (m: any) => m.notes },
             ]}
           />
         </div>
       )}
+      {tab === 'inventario' && <StockCountList />}
+      {tab === 'quebras' && <LossesReport />}
       {move && <MovementForm kind={move} onClose={() => setMove(null)} />}
     </>
   );
@@ -373,7 +416,10 @@ function MovementForm({ kind, onClose }: { kind: 'move' | 'transfer'; onClose: (
   const { data: warehouses = [] } = useQuery({ queryKey: ['warehouses'], queryFn: () => get('/inventory/warehouses') });
   const [product, setProduct] = useState<ProductRef | null>(null);
   const def = warehouses.find((w: any) => w.isDefault)?.id ?? warehouses[0]?.id ?? '';
-  const f = useForm({ type: 'IN', warehouseId: '', toWarehouseId: '', quantity: '', unitCost: '', date: today(), reference: '', notes: '' });
+  const { data: reasons } = useQuery({ queryKey: ['stock-reasons'], queryFn: () => get('/inventory/reasons') });
+  const f = useForm({ type: 'IN', warehouseId: '', toWarehouseId: '', quantity: '', unitCost: '', date: today(), reference: '', notes: '', reason: '' });
+  const reasonList: string[] = reasons?.manual?.[f.values.type] ?? [];
+  const reason = reasonList.includes(f.values.reason) ? f.values.reason : '';
   const wh = f.values.warehouseId || def;
   return (
     <Modal
@@ -382,11 +428,19 @@ function MovementForm({ kind, onClose }: { kind: 'move' | 'transfer'; onClose: (
       footer={
         <button
           className="btn primary"
-          disabled={busy || !product || !f.values.quantity}
+          disabled={busy || !product || !f.values.quantity || (kind === 'move' && !reason)}
           onClick={() =>
             run(async () => {
               const v = f.values;
-              if (kind === 'transfer') await post('/inventory/transfers', { productId: product!.id, fromWarehouseId: wh, toWarehouseId: v.toWarehouseId, quantity: v.quantity.replace(',', '.'), date: v.date, notes: v.notes });
+              if (kind === 'transfer')
+                await post('/inventory/transfers', {
+                  productId: product!.id,
+                  fromWarehouseId: wh,
+                  toWarehouseId: v.toWarehouseId,
+                  quantity: v.quantity.replace(',', '.'),
+                  date: v.date,
+                  notes: v.notes,
+                });
               else
                 await post('/inventory/movements', {
                   productId: product!.id,
@@ -397,6 +451,7 @@ function MovementForm({ kind, onClose }: { kind: 'move' | 'transfer'; onClose: (
                   date: v.date,
                   reference: v.reference,
                   notes: v.notes,
+                  reason,
                 });
               qc.invalidateQueries();
               onClose();
@@ -417,6 +472,16 @@ function MovementForm({ kind, onClose }: { kind: 'move' | 'transfer'; onClose: (
               <option value="IN">Entrada</option>
               <option value="OUT">Saída</option>
               <option value="ADJUST">Inventário (quantidade contada)</option>
+            </select>
+          </Field>
+        )}
+        {kind === 'move' && (
+          <Field label="Motivo">
+            <select value={reason} onChange={(e) => f.set('reason', e.target.value)} aria-label="Motivo">
+              <option value="">— escolha o motivo —</option>
+              {reasonList.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
             </select>
           </Field>
         )}

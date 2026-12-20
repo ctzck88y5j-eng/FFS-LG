@@ -335,6 +335,8 @@ export const stockMovements = pgTable(
     documentId: uuid('document_id'),
     transferId: uuid('transfer_id'),
     reference: varchar('reference', { length: 100 }).notNull().default(''),
+    /** Motivo do movimento (Venda, Compra, Quebra, Inventário…) */
+    reason: varchar('reason', { length: 40 }).notNull().default(''),
     notes: text('notes').notNull().default(''),
     userId: uuid('user_id'),
     createdAt: createdAt(),
@@ -343,6 +345,55 @@ export const stockMovements = pgTable(
     index('stock_mov_product_idx').on(t.companyId, t.productId, t.date),
     index('stock_mov_doc_idx').on(t.documentId),
   ],
+);
+
+/** Inventários (contagens físicas): fichas de contagem → registo → acerto do stock */
+export const stockCounts = pgTable(
+  'stock_counts',
+  {
+    id: id(),
+    companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+    year: integer('year').notNull(),
+    number: integer('number').notNull(),
+    warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id),
+    date: date('date').notNull(),
+    description: varchar('description', { length: 200 }).notNull().default(''),
+    /** Âmbito: família (e subfamílias) e/ou corredor; vazio = todos */
+    familyId: uuid('family_id'),
+    aisle: varchar('aisle', { length: 20 }).notNull().default(''),
+    /** Aberto · Fechado · Anulado */
+    status: varchar('status', { length: 10 }).notNull().default('Aberto'),
+    lossValue: money('loss_value'),
+    gainValue: money('gain_value'),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    closedBy: uuid('closed_by'),
+  },
+  (t) => [uniqueIndex('stock_counts_number_uq').on(t.companyId, t.year, t.number)],
+);
+
+export const stockCountLines = pgTable(
+  'stock_count_lines',
+  {
+    id: id(),
+    countId: uuid('count_id').notNull().references(() => stockCounts.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id').notNull().references(() => products.id),
+    productCode: varchar('product_code', { length: 60 }).notNull(),
+    description: varchar('description', { length: 200 }).notNull(),
+    unit: varchar('unit', { length: 10 }).notNull().default('UN'),
+    location: varchar('location', { length: 80 }).notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    /** Stock no sistema quando a ficha foi criada */
+    systemQty: qty('system_qty'),
+    /** Quantidade contada (vazio = ainda não contado) */
+    countedQty: numeric('counted_qty', { precision: 14, scale: 4 }),
+    difference: numeric('difference', { precision: 14, scale: 4 }),
+    unitCost: numeric('unit_cost', { precision: 14, scale: 6 }),
+    reason: varchar('reason', { length: 40 }).notNull().default(''),
+    notes: varchar('notes', { length: 200 }).notNull().default(''),
+  },
+  (t) => [index('stock_count_lines_count_idx').on(t.countId)],
 );
 
 // ───────────────────────────── sales ─────────────────────────────

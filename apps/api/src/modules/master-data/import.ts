@@ -49,7 +49,12 @@ export function parseCsv(text: string): Array<Record<string, string>> {
     row.push(cell);
     rows.push(row);
   }
-  const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const norm = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
   const header = (rows.shift() ?? []).map(norm);
   return rows.filter((r) => r.some((c) => c.trim())).map((r) => Object.fromEntries(header.map((h, i) => [h, (r[i] ?? '').trim()])));
 }
@@ -99,20 +104,31 @@ export class ImportService {
         country,
         email: pick(r, 'email', 'mail').slice(0, 200),
         phone: pick(r, 'telefone', 'telemovel', 'phone', 'tel').slice(0, 50),
-        ...(pick(r, 'prazo', 'prazopagamento', 'paymenttermsdays') ? { paymentTermsDays: Math.max(0, Math.round(Number(parseNumber(pick(r, 'prazo', 'prazopagamento', 'paymenttermsdays'))))) } : {}),
+        ...(pick(r, 'prazo', 'prazopagamento', 'paymenttermsdays')
+          ? { paymentTermsDays: Math.max(0, Math.round(Number(parseNumber(pick(r, 'prazo', 'prazopagamento', 'paymenttermsdays'))))) }
+          : {}),
         ...(pick(r, 'desconto', 'descontohabitual') ? { defaultDiscountPct: parseNumber(pick(r, 'desconto', 'descontohabitual')) } : {}),
         ...(pick(r, 'tipo', 'segmento', 'tipocliente') ? { segment: pick(r, 'tipo', 'segmento', 'tipocliente').slice(0, 60) } : {}),
         ...(pick(r, 'ativo') ? { active: !/^(n|nao|0|false)$/i.test(pick(r, 'ativo')) } : {}),
       };
       const [existing] = taxId
-        ? await this.db.select().from(customers).where(and(eq(customers.companyId, companyId), eq(customers.taxId, taxId)))
+        ? await this.db
+            .select()
+            .from(customers)
+            .where(and(eq(customers.companyId, companyId), eq(customers.taxId, taxId)))
         : code
-          ? await this.db.select().from(customers).where(and(eq(customers.companyId, companyId), eq(customers.code, code)))
+          ? await this.db
+              .select()
+              .from(customers)
+              .where(and(eq(customers.companyId, companyId), eq(customers.code, code)))
           : [];
       if (existing) {
         // não altera o nome de clientes existentes (pode ter documentos emitidos)
         const { name: _n, ...rest } = data;
-        await this.db.update(customers).set({ ...rest, updatedAt: new Date() }).where(eq(customers.id, existing.id));
+        await this.db
+          .update(customers)
+          .set({ ...rest, updatedAt: new Date() })
+          .where(eq(customers.id, existing.id));
         updated++;
       } else {
         await this.db.insert(customers).values({ ...data, companyId, code: code || taxId || `IMP${i + 1}`, taxId: taxId || '999999990' });
@@ -165,15 +181,29 @@ export class ImportService {
           const familyId = await this.families.ensurePath(ctx.companyId, familyText);
           Object.assign(data, { familyId, family: (await this.families.pathOf(ctx.companyId, familyId)).slice(0, 250) });
         }
-        let [p] = await this.db.select().from(products).where(and(eq(products.companyId, ctx.companyId), eq(products.code, code)));
+        let [p] = await this.db
+          .select()
+          .from(products)
+          .where(and(eq(products.companyId, ctx.companyId), eq(products.code, code)));
         if (p) {
-          [p] = await this.db.update(products).set({ ...data, updatedAt: new Date() }).where(eq(products.id, p.id)).returning();
+          [p] = await this.db
+            .update(products)
+            .set({ ...data, updatedAt: new Date() })
+            .where(eq(products.id, p.id))
+            .returning();
           updated++;
         } else {
-          [p] = await this.db.insert(products).values({ ...data, companyId: ctx.companyId, code }).returning();
+          [p] = await this.db
+            .insert(products)
+            .values({ ...data, companyId: ctx.companyId, code })
+            .returning();
           created++;
         }
-        const loc = { aisle: pick(r, 'corredor', 'aisle').slice(0, 20), rack: pick(r, 'rack', 'estante').slice(0, 20), level: pick(r, 'nivel', 'prateleira', 'level').slice(0, 20) };
+        const loc = {
+          aisle: pick(r, 'corredor', 'aisle').slice(0, 20),
+          rack: pick(r, 'rack', 'estante').slice(0, 20),
+          level: pick(r, 'nivel', 'prateleira', 'level').slice(0, 20),
+        };
         if (loc.aisle || loc.rack || loc.level)
           await this.db
             .insert(productLocations)
@@ -182,7 +212,10 @@ export class ImportService {
         const qty = pick(r, 'stock', 'quantidade', 'qtd', 'existencia', 'qty');
         if (setStock && qty !== '' && p.trackStock) {
           await this.db.transaction(async (tx) => {
-            const [lvl] = await tx.select().from(stockLevels).where(and(eq(stockLevels.productId, p.id), eq(stockLevels.warehouseId, wh.id)));
+            const [lvl] = await tx
+              .select()
+              .from(stockLevels)
+              .where(and(eq(stockLevels.productId, p.id), eq(stockLevels.warehouseId, wh.id)));
             const delta = dec(parseNumber(qty)).minus(dec(lvl?.quantity));
             if (!delta.isZero()) {
               await this.inventory.applyMovement(tx, {
@@ -194,6 +227,7 @@ export class ImportService {
                 quantity: delta,
                 unitCost: dec(cost).gt(0) ? cost : null,
                 reference: 'Importação de stock',
+                reason: 'Stock inicial',
                 userId: user.id,
               });
               stockSet++;

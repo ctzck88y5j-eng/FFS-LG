@@ -4,13 +4,14 @@ import { and, desc, eq, gte, lte, sql, type SQL } from 'drizzle-orm';
 import { bad, notFound } from '../../common/errors';
 import { addDays, dec, s4, s6, todayIso } from '../../common/util';
 import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
+import { defaultReason, MANUAL_REASONS } from './reasons';
 import { brands, companies, documentLines, documents, products, stockLevels, stockMovements, stockReservations, warehouses } from '../../database/schema';
 
 /**
  * SHIP: saída por guia de transporte/remessa · PURCHASE: entrada por compra ·
  * PRET: devolução a fornecedor (guia GD ou nota de crédito de fornecedor)
  */
-export type MovementType = 'IN' | 'OUT' | 'ADJUST' | 'TRANSFER' | 'SALE' | 'RETURN' | 'CANCEL' | 'SHIP' | 'PURCHASE' | 'PRET';
+export type MovementType = 'IN' | 'OUT' | 'ADJUST' | 'TRANSFER' | 'SALE' | 'RETURN' | 'CANCEL' | 'SHIP' | 'PURCHASE' | 'PRET' | 'INV';
 
 export interface MovementInput {
   companyId: string;
@@ -24,6 +25,8 @@ export interface MovementInput {
   documentId?: string | null;
   transferId?: string | null;
   reference?: string;
+  /** Motivo; por omissão o do tipo de movimento (Venda, Compra…) */
+  reason?: string;
   notes?: string;
   userId?: string | null;
   /** Atualiza o custo médio ponderado (entradas com custo) */
@@ -56,7 +59,10 @@ export class InventoryService {
   }
 
   async getWarehouse(companyId: string, id: string, tx: Tx = this.db) {
-    const [w] = await tx.select().from(warehouses).where(and(eq(warehouses.companyId, companyId), eq(warehouses.id, id)));
+    const [w] = await tx
+      .select()
+      .from(warehouses)
+      .where(and(eq(warehouses.companyId, companyId), eq(warehouses.id, id)));
     if (!w) throw notFound('Armazém');
     return w;
   }
@@ -69,7 +75,10 @@ export class InventoryService {
         const [w] = await tx.update(warehouses).set(dto).where(eq(warehouses.id, id)).returning();
         return w;
       }
-      const [w] = await tx.insert(warehouses).values({ ...dto, companyId }).returning();
+      const [w] = await tx
+        .insert(warehouses)
+        .values({ ...dto, companyId })
+        .returning();
       return w;
     });
   }
@@ -93,7 +102,10 @@ export class InventoryService {
       const oldQty = Decimal.max(dec(total), 0);
       const cost = dec(m.unitCost);
       const avg = oldQty.isZero() ? cost : oldQty.mul(dec(product.averageCost)).plus(q.mul(cost)).div(oldQty.plus(q));
-      await tx.update(products).set({ averageCost: s6(avg), lastCost: s6(cost) }).where(eq(products.id, m.productId));
+      await tx
+        .update(products)
+        .set({ averageCost: s6(avg), lastCost: s6(cost) })
+        .where(eq(products.id, m.productId));
     }
 
     const [level] = await tx
@@ -131,6 +143,7 @@ export class InventoryService {
       documentId: m.documentId ?? null,
       transferId: m.transferId ?? null,
       reference: m.reference ?? '',
+      reason: (m.reason || defaultReason(m.type)).slice(0, 40),
       notes: m.notes ?? '',
       userId: m.userId ?? null,
     });
@@ -138,7 +151,10 @@ export class InventoryService {
 
   /** Estorna todos os movimentos de um documento (anulação). */
   async reverseDocument(tx: Tx, companyId: string, documentId: string, reference: string, userId: string | null) {
-    const moves = await tx.select().from(stockMovements).where(and(eq(stockMovements.companyId, companyId), eq(stockMovements.documentId, documentId)));
+    const moves = await tx
+      .select()
+      .from(stockMovements)
+      .where(and(eq(stockMovements.companyId, companyId), eq(stockMovements.documentId, documentId)));
     for (const mv of moves) {
       if (mv.type === 'CANCEL') continue;
       await this.applyMovement(tx, {
@@ -151,6 +167,7 @@ export class InventoryService {
         unitCost: mv.unitCost,
         documentId,
         reference: `Anulação ${reference}`,
+        reason: 'Anulação de documento',
         userId,
       });
     }
@@ -159,15 +176,29 @@ export class InventoryService {
   async manualMovement(
     companyId: string,
     userId: string,
-    dto: { productId: string; warehouseId: string; type: 'IN' | 'OUT' | 'ADJUST'; quantity: string; unitCost?: string; date?: string; reference?: string; notes?: string },
+    dto: {
+      productId: string;
+      warehouseId: string;
+      type: 'IN' | 'OUT' | 'ADJUST';
+      quantity: string;
+      unitCost?: string;
+      date?: string;
+      reference?: string;
+      notes?: string;
+      reason?: string;
+    },
     outer?: Tx,
   ) {
     return withTx(this.db, outer, async (tx) => {
       await this.getWarehouse(companyId, dto.warehouseId, tx);
+      if (dto.reason && !MANUAL_REASONS[dto.type]?.includes(dto.reason)) throw bad(`Motivo inválido para este movimento: ${dto.reason}`);
       let q = dec(dto.quantity);
       if (dto.type === 'ADJUST') {
         // quantidade contada → diferença face ao saldo atual
-        const [lvl] = await tx.select().from(stockLevels).where(and(eq(stockLevels.productId, dto.productId), eq(stockLevels.warehouseId, dto.warehouseId)));
+        const [lvl] = await tx
+          .select()
+          .from(stockLevels)
+          .where(and(eq(stockLevels.productId, dto.productId), eq(stockLevels.warehouseId, dto.warehouseId)));
         q = q.minus(dec(lvl?.quantity));
         if (q.isZero()) return { quantity: '0' };
       } else {
@@ -183,6 +214,7 @@ export class InventoryService {
         quantity: q,
         unitCost: dto.unitCost ?? null,
         reference: dto.reference,
+        reason: dto.reason || (dto.type === 'ADJUST' ? 'Acerto de inventário' : 'Correção de registo'),
         notes: dto.notes,
         userId,
         updateCost: dto.type === 'IN' && !!dto.unitCost,
@@ -219,7 +251,10 @@ export class InventoryService {
   /** Stock livre (em stock − reservado), com o artigo bloqueado até ao fim da transação. */
   private async free(tx: Tx, productId: string, warehouseId: string) {
     await tx.select({ id: products.id }).from(products).where(eq(products.id, productId)).for('update');
-    const [lvl] = await tx.select().from(stockLevels).where(and(eq(stockLevels.productId, productId), eq(stockLevels.warehouseId, warehouseId)));
+    const [lvl] = await tx
+      .select()
+      .from(stockLevels)
+      .where(and(eq(stockLevels.productId, productId), eq(stockLevels.warehouseId, warehouseId)));
     return Decimal.max(dec(lvl?.quantity).minus(await this.reserved(tx, productId, warehouseId)), 0);
   }
 
@@ -243,7 +278,10 @@ export class InventoryService {
    * quando volta ao estado normal. Linhas já reservadas só são completadas.
    */
   async reserveDocument(tx: Tx, companyId: string, documentId: string) {
-    const [d] = await tx.select().from(documents).where(and(eq(documents.companyId, companyId), eq(documents.id, documentId)));
+    const [d] = await tx
+      .select()
+      .from(documents)
+      .where(and(eq(documents.companyId, companyId), eq(documents.id, documentId)));
     if (!d || d.documentType !== 'NE' || d.status !== 'N') return;
     const warehouseId = d.warehouseId ?? (await this.defaultWarehouse(companyId, tx)).id;
     const lines = await tx
@@ -265,7 +303,11 @@ export class InventoryService {
       const have = Decimal.min(dec(cur?.quantity), target);
       const want = target.minus(have);
       const add = want.gt(0) ? Decimal.min(want, await this.free(tx, l.productId, warehouseId)) : new Decimal(0);
-      if (cur) await tx.update(stockReservations).set({ ordered: s4(target), quantity: s4(have.plus(add)), updatedAt: new Date() }).where(eq(stockReservations.id, cur.id));
+      if (cur)
+        await tx
+          .update(stockReservations)
+          .set({ ordered: s4(target), quantity: s4(have.plus(add)), updatedAt: new Date() })
+          .where(eq(stockReservations.id, cur.id));
       else await tx.insert(stockReservations).values({ companyId, documentId, lineId: l.id, productId: l.productId, warehouseId, ordered: s4(target), quantity: s4(add) });
     }
   }
@@ -329,6 +371,7 @@ export class InventoryService {
         quantity: stockMovements.quantity,
         unitCost: stockMovements.unitCost,
         reference: stockMovements.reference,
+        reason: stockMovements.reason,
         notes: stockMovements.notes,
         documentId: stockMovements.documentId,
         productId: products.id,

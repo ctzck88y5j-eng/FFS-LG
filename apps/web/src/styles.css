@@ -362,3 +362,8 @@ tr.sub-row td { background: var(--primary-bg); font-size: 13px; padding-top: 6px
 .export-btn { border: 1px solid var(--line); background: var(--surface, #fff); color: var(--text-2); border-radius: 6px; font-size: 12px; padding: 3px 9px; cursor: pointer; font-weight: 600; }
 .export-btn:hover { color: var(--primary-d); border-color: var(--primary); background: var(--primary-bg); }
 .export-btn:disabled { opacity: .6; cursor: default; }
+
+/* Inventário */
+.neg { color: var(--red); }
+.pos { color: #3d6b1f; }
+tr.row-warn td { background: #fff8ec; }

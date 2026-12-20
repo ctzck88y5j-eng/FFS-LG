@@ -9,6 +9,7 @@ import { Dashboard } from './pages/Dashboard';
 import { Corrections } from './pages/Corrections';
 import { Hr } from './pages/Hr';
 import { Products, Stock } from './pages/Inventory';
+import { StockCountView } from './pages/StockCounts';
 import { Deliveries, Guides, Picking, PickingView } from './pages/Logistics';
 import { Login } from './pages/Login';
 import { PurchaseForm, PurchaseList, PurchaseView, Reorder, SupplierList, SupplierPayments, SupplierView } from './pages/Purchases';
@@ -35,6 +36,7 @@ export function App() {
         <Route path="clientes/:id" element={<CustomerView />} />
         <Route path="artigos" element={<Products />} />
         <Route path="stocks" element={<Stock />} />
+        <Route path="stocks/inventario/:id" element={<StockCountView />} />
         <Route path="crm/agenda" element={<Agenda />} />
         <Route path="crm/prospetos" element={<Leads />} />
         <Route path="crm/pendentes" element={<Tasks />} />
