@@ -9,6 +9,7 @@ class WarehouseDto {
   @IsString() @Length(1, 200) name: string;
   @IsOptional() @IsString() address?: string;
   @IsOptional() @IsBoolean() isDefault?: boolean;
+  @IsOptional() @IsUUID() carrierId?: string | null;
   @IsOptional() @IsBoolean() active?: boolean;
 }
 

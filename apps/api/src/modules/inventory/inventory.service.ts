@@ -67,7 +67,11 @@ export class InventoryService {
     return w;
   }
 
-  async saveWarehouse(companyId: string, id: string | null, dto: { code: string; name: string; address?: string; isDefault?: boolean; active?: boolean }) {
+  async saveWarehouse(
+    companyId: string,
+    id: string | null,
+    dto: { code: string; name: string; address?: string; isDefault?: boolean; active?: boolean; carrierId?: string | null },
+  ) {
     return this.db.transaction(async (tx) => {
       if (dto.isDefault) await tx.update(warehouses).set({ isDefault: false }).where(eq(warehouses.companyId, companyId));
       if (id) {

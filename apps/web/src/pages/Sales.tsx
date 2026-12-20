@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { get, openFile, post, qs } from '../lib/api';
+import { get, openFile, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { EffectsView, type Simulation } from '../components/Effects';
 import { siteAddress, useSites } from '../components/CustomerSites';
@@ -180,6 +180,8 @@ export function DocumentForm() {
   const [startTime, setStartTime] = useState(localDateTime(new Date(Date.now() + 5 * 60000)));
   const [plate, setPlate] = useState('');
   const [vehicleId, setVehicleId] = useState('');
+  const [carrierId, setCarrierId] = useState('');
+  const [tracking, setTracking] = useState('');
   const movement = MOVEMENT_TYPES.includes(type);
   // estabelecimento do cliente (local de entrega)
   const [siteId, setSiteId] = useState<string | null>(null);
@@ -195,6 +197,7 @@ export function DocumentForm() {
   const site = sites.find((s) => s.id === siteId) ?? null;
   const { data: vehicles = [] } = useQuery<any[]>({ queryKey: ['vehicles'], queryFn: () => get('/vehicles') });
   const vehicle = vehicles.find((v) => v.id === vehicleId) ?? null;
+  const { data: carriersList = [] } = useQuery<any[]>({ queryKey: ['/carriers'], queryFn: () => get('/carriers') });
   const { data: weightList = [] } = useQuery<any[]>({ queryKey: ['products', 'weights'], queryFn: () => get('/products'), enabled: movement || !!vehicleId, staleTime: 300_000 });
 
   const { data: series = [] } = useQuery({ queryKey: ['series'], queryFn: () => get('/series') });
@@ -229,6 +232,7 @@ export function DocumentForm() {
       if (tpl.supplierId) setSupplier(await get(`/suppliers/${tpl.supplierId}`));
       setSiteId(tpl.siteId ?? '');
       if (tpl.vehicleId) setVehicleId(tpl.vehicleId);
+      if (tpl.carrierId) setCarrierId(tpl.carrierId);
       if (tpl.shipTo) setShipTo({ address: tpl.shipTo.address ?? '', postalCode: tpl.shipTo.postalCode ?? '', city: tpl.shipTo.city ?? '' });
       setSalespersonId(tpl.salespersonId ?? '');
       if (tpl.originDocumentId) setOrigin({ id: src.id, fullNumber: src.fullNumber });
@@ -347,6 +351,8 @@ export function DocumentForm() {
       movementStartTime: movement ? new Date(startTime).toISOString() : undefined,
       vehiclePlate: movement ? (vehicle ? vehicle.plate : plate) : undefined,
       vehicleId: vehicleId || undefined,
+      carrierId: carrierId === 'none' ? null : carrierId || undefined,
+      trackingNumber: carrierId && carrierId !== 'none' ? tracking : undefined,
       siteId: type === 'GD' || !customer ? undefined : siteId || null,
       date,
       salespersonId: salespersonId || undefined,
@@ -556,6 +562,25 @@ export function DocumentForm() {
               {!vehicle && (
                 <Field label="Matrícula">
                   <input value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="AA-00-BB" />
+                </Field>
+              )}
+              {carriersList.length > 0 && (
+                <Field label="Transportador / operador logístico">
+                  <select value={carrierId} onChange={(e) => setCarrierId(e.target.value)}>
+                    <option value="">— o do armazém (ou frota própria) —</option>
+                    <option value="none">Frota própria</option>
+                    {carriersList.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                        {c.isOperator ? ' (operador)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {carrierId && carrierId !== 'none' && (
+                <Field label="N.º de expedição (opcional)">
+                  <input value={tracking} maxLength={60} onChange={(e) => setTracking(e.target.value)} />
                 </Field>
               )}
               <LoadMeter weight={loadKg} vehicle={vehicle} missing={missingWeight} />
@@ -1066,6 +1091,7 @@ function TransportCard({ d }: { d: any }) {
           {dmyhm(d.movementStartTime)} {d.movementEndTime && `→ ${dmyhm(d.movementEndTime)}`} · {d.vehiclePlate || 'sem matrícula'}
         </div>
       </div>
+      <CarrierLine d={d} />
       {Number(d.weightKg) > 0 && (
         <div className="mt">
           <LoadMeter weight={Number(d.weightKg)} vehicle={d.vehicle ? { ...d.vehicle, capacityKg: d.load?.payloadKg ?? '0' } : null} />
@@ -1375,6 +1401,65 @@ export function DocPreview({ doc }: { doc: any }) {
         <span>IVA {eur(doc.taxTotal)}</span>
         <strong>Total {eur(doc.grossTotal)}</strong>
       </div>
+    </div>
+  );
+}
+
+function CarrierLine({ d }: { d: any }) {
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const [edit, setEdit] = useState<string | null>(null);
+  const { data: carriersList = [] } = useQuery<any[]>({ queryKey: ['/carriers'], queryFn: () => get('/carriers') });
+  const c = carriersList.find((x) => x.id === d.carrierId);
+  if (!d.carrierName && !carriersList.length) return null;
+  const url = c?.trackingUrl && d.trackingNumber ? c.trackingUrl.replace('{tracking}', encodeURIComponent(d.trackingNumber)) : '';
+  return (
+    <div className="row mt" style={{ flexWrap: 'wrap' }}>
+      <span className="muted small">Transportador:</span>
+      {d.carrierName ? (
+        <strong>
+          {d.carrierName}
+          {d.carrierTaxId && <span className="muted"> · NIF {d.carrierTaxId}</span>}
+        </strong>
+      ) : (
+        <span className="muted">frota própria</span>
+      )}
+      {d.sentToCarrierAt && <Badge color="blue" label={`Enviada ao operador ${dmyhm(d.sentToCarrierAt)}`} />}
+      {d.carrierName &&
+        (edit === null ? (
+          <>
+            <span className="muted small">N.º expedição:</span>
+            {url ? (
+              <a href={url} target="_blank" rel="noreferrer">
+                {d.trackingNumber}
+              </a>
+            ) : (
+              <span>{d.trackingNumber || '—'}</span>
+            )}
+            {d.status !== 'A' && (
+              <button className="btn small" onClick={() => setEdit(d.trackingNumber ?? '')}>
+                Alterar
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <input style={{ maxWidth: 200 }} value={edit} maxLength={60} onChange={(e) => setEdit(e.target.value)} placeholder="N.º de expedição" />
+            <button
+              className="btn small primary"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await put(`/carriers/documents/${d.id}`, { trackingNumber: edit });
+                  qc.invalidateQueries();
+                  setEdit(null);
+                }, 'Guardado')
+              }
+            >
+              Guardar
+            </button>
+          </>
+        ))}
     </div>
   );
 }

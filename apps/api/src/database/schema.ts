@@ -397,8 +397,36 @@ export const warehouses = pgTable(
     address: varchar('address', { length: 200 }).notNull().default(''),
     isDefault: boolean('is_default').notNull().default(false),
     active: boolean('active').notNull().default(true),
+    /** Armazém gerido por um operador logístico (expedições saem por ele) */
+    carrierId: uuid('carrier_id'),
   },
   (t) => [uniqueIndex('warehouses_uq').on(t.companyId, t.code)],
+);
+
+/** Transportadores e operadores logísticos (terceiros que fazem o transporte/armazenagem) */
+export const carriers = pgTable(
+  'carriers',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 200 }).notNull(),
+    taxId: varchar('tax_id', { length: 20 }).notNull().default(''),
+    /** Operador logístico (armazena e expede) ou só transportador */
+    isOperator: boolean('is_operator').notNull().default(false),
+    email: varchar('email', { length: 200 }).notNull().default(''),
+    phone: varchar('phone', { length: 40 }).notNull().default(''),
+    address: varchar('address', { length: 200 }).notNull().default(''),
+    /** Código de cliente da empresa no operador */
+    accountCode: varchar('account_code', { length: 40 }).notNull().default(''),
+    /** URL de seguimento, com {tracking} no lugar do código */
+    trackingUrl: varchar('tracking_url', { length: 300 }).notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('carriers_name_uq').on(t.companyId, t.name)],
 );
 
 export const stockLevels = pgTable(
@@ -623,6 +651,13 @@ export const documents = pgTable(
     movementEndTime: timestamp('movement_end_time', { withTimezone: true }),
     vehiclePlate: varchar('vehicle_plate', { length: 20 }).notNull().default(''),
     vehicleId: uuid('vehicle_id').references(() => vehicles.id),
+    /** Transporte por terceiros: transportador / operador logístico (dados fixados na emissão) */
+    carrierId: uuid('carrier_id').references(() => carriers.id),
+    carrierName: varchar('carrier_name', { length: 200 }).notNull().default(''),
+    carrierTaxId: varchar('carrier_tax_id', { length: 20 }).notNull().default(''),
+    trackingNumber: varchar('tracking_number', { length: 60 }).notNull().default(''),
+    /** Quando a guia foi enviada (exportada) ao operador */
+    sentToCarrierAt: timestamp('sent_to_carrier_at', { withTimezone: true }),
     /** Peso bruto da carga (kg), calculado pelas linhas */
     weightKg: numeric('weight_kg', { precision: 12, scale: 2 }).notNull().default('0'),
     /** Código de identificação atribuído pela AT na comunicação do documento de transporte */

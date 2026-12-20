@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { CustomersController, CustomersService } from './customers';
 import { CustomerSitesController, CustomerSitesService } from './customer-sites';
 import { VehiclesController, VehiclesService } from './vehicles';
+import { CarriersController, CarriersService } from './carriers';
 import { ExportController, ExportService } from './export';
 import { FamiliesController, FamiliesService } from './families';
 import { ImportController, ImportService } from './import';
@@ -20,6 +21,7 @@ import { TaxesController, TaxesService } from './taxes';
     CustomerSitesController,
     CustomersController,
     VehiclesController,
+    CarriersController,
     ProductsController,
     ImportController,
   ],
@@ -33,6 +35,7 @@ import { TaxesController, TaxesService } from './taxes';
     CustomersService,
     CustomerSitesService,
     VehiclesService,
+    CarriersService,
     ProductsService,
     ImportService,
   ],

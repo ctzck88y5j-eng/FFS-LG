@@ -25,6 +25,7 @@ type Tab =
   | 'familias'
   | 'parceiros'
   | 'viaturas'
+  | 'transportadores'
   | 'at';
 
 export function Settings() {
@@ -49,6 +50,7 @@ export function Settings() {
           ['parceiros', 'Parceiros'],
           ['armazens', 'Armazéns'],
           ['viaturas', 'Viaturas'],
+          ['transportadores', 'Transportadores'],
           ['at', 'Comunicação AT'],
           ['utilizadores', 'Utilizadores'],
           ['perfis', 'Perfis e permissões'],
@@ -114,7 +116,27 @@ export function Settings() {
             ['address', 'Morada'],
           ]}
           flags={[['isDefault', 'Armazém por omissão']]}
-          blank={{ code: '', name: '', address: '', isDefault: false, active: true }}
+          selects={[['carrierId', 'Gerido por operador logístico', '/carriers']]}
+          hint="Se um armazém for gerido por um operador logístico, as guias e faturas que saem desse armazém ficam atribuídas ao operador e entram na lista de expedições a enviar-lhe."
+          blank={{ code: '', name: '', address: '', isDefault: false, active: true, carrierId: '' }}
+        />
+      )}
+      {tab === 'transportadores' && (
+        <SimpleCrud
+          endpoint="/carriers"
+          title="transportador"
+          hint="Transportadores e operadores logísticos que fazem as entregas por si. O nome e o NIF do transportador ficam impressos na guia; as expedições exportam-se para o operador em Logística → Operador logístico, e os estados de entrega que ele devolver podem ser importados."
+          fields={[
+            ['name', 'Nome'],
+            ['taxId', 'NIF'],
+            ['accountCode', 'N.º de cliente no operador'],
+            ['email', 'Email de expedição'],
+            ['phone', 'Telefone'],
+            ['address', 'Morada'],
+            ['trackingUrl', 'Seguimento (URL com {tracking})'],
+          ]}
+          flags={[['isOperator', 'Operador logístico (armazena e expede)']]}
+          blank={{ name: '', taxId: '', accountCode: '', email: '', phone: '', address: '', trackingUrl: '', isOperator: false, active: true }}
         />
       )}
       {tab === 'viaturas' && (
@@ -359,6 +381,7 @@ function SimpleCrud({
   title,
   fields,
   flags = [],
+  selects = [],
   blank,
   hint,
 }: {
@@ -366,6 +389,8 @@ function SimpleCrud({
   title: string;
   fields: Array<[string, string]>;
   flags?: Array<[string, string]>;
+  /** [campo, rótulo, endpoint das opções (id, name)] */
+  selects?: Array<[string, string, string]>;
   blank: Record<string, any>;
   hint?: ReactNode;
 }) {
@@ -373,6 +398,8 @@ function SimpleCrud({
   const { can } = useAuth();
   const { run, busy } = useAction();
   const { data } = useQuery({ queryKey: [endpoint], queryFn: () => get(endpoint) });
+  const sel = selects[0];
+  const { data: options = [] } = useQuery({ queryKey: [sel?.[2] ?? 'none'], queryFn: () => get(sel![2]), enabled: !!sel });
   const [edit, setEdit] = useState<any>(null);
   return (
     <>
@@ -394,6 +421,7 @@ function SimpleCrud({
           onRow={can('MANAGER') ? setEdit : undefined}
           columns={[
             ...fields.map(([k, l]) => ({ h: l, r: (r: any) => r[k] })),
+            ...selects.map(([k, l]) => ({ h: l, r: (r: any) => options.find((o: any) => o.id === r[k])?.name ?? '' })),
             ...flags.map(([k, l]) => ({ h: l, r: (r: any) => (r[k] ? '✓' : '') })),
             { h: 'Estado', r: (r: any) => (r.active ? <Badge color="green" label="Ativo" /> : <Badge label="Inativo" />) },
           ]}
@@ -410,6 +438,7 @@ function SimpleCrud({
               onClick={() =>
                 run(async () => {
                   const body = Object.fromEntries([...fields.map(([k]) => k), ...flags.map(([k]) => k), 'active'].map((k) => [k, edit[k]]));
+                  selects.forEach(([k]) => (body[k] = edit[k] || null));
                   if (edit.id) await put(`${endpoint}/${edit.id}`, body);
                   else await post(endpoint, body);
                   qc.invalidateQueries({ queryKey: [endpoint] });
@@ -425,6 +454,18 @@ function SimpleCrud({
             {fields.map(([k, l]) => (
               <Field key={k} label={l}>
                 <input value={edit[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
+              </Field>
+            ))}
+            {selects.map(([k, l]) => (
+              <Field key={k} label={l}>
+                <select value={edit[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })}>
+                  <option value="">—</option>
+                  {options.map((o: any) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
               </Field>
             ))}
           </div>

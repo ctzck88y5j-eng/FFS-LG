@@ -12,6 +12,7 @@ import {
   customers,
   customerSites,
   customerPrices,
+  carriers,
   vehicles,
   documentLines,
   documents,
@@ -86,6 +87,9 @@ export interface IssueDocumentInput {
   /** Início do transporte (ISO). Por omissão: agora. Não pode ser anterior à emissão. */
   movementStartTime?: string | null;
   vehiclePlate?: string;
+  /** Transporte por terceiros (transportador / operador logístico). Por omissão: o operador do armazém de saída. */
+  carrierId?: string | null;
+  trackingNumber?: string;
   /** GA: armazém de destino */
   toWarehouseId?: string | null;
   /** Uso interno (correções): não movimenta stock (ex.: fatura de substituição de uma fatura feita a partir de guia) */
@@ -483,6 +487,19 @@ export class DocumentsService {
       });
 
       const warehouseId = info.stockEffect !== 0 || movement ? (input.warehouseId ?? (await this.inventory.defaultWarehouse(ctx.companyId, tx)).id) : (input.warehouseId ?? null);
+      // Transportador / operador logístico
+      let carrier: typeof carriers.$inferSelect | null = null;
+      if (input.carrierId) {
+        [carrier] = await tx
+          .select()
+          .from(carriers)
+          .where(and(eq(carriers.companyId, ctx.companyId), eq(carriers.id, input.carrierId)));
+        if (!carrier) throw notFound('Transportador');
+      } else if (input.carrierId === undefined && warehouseId && (movement || info.stockEffect === -1)) {
+        const [w] = await tx.select({ carrierId: warehouses.carrierId }).from(warehouses).where(eq(warehouses.id, warehouseId));
+        if (w?.carrierId) [carrier] = await tx.select().from(carriers).where(eq(carriers.id, w.carrierId));
+        carrier ??= null;
+      }
       if (toWarehouse && toWarehouse.id === warehouseId) throw bad('O armazém de destino tem de ser diferente do de origem');
       const dueDate = info.receivable ? input.dueDate || addDays(date, customer?.paymentTermsDays ?? 0) : null;
 
@@ -551,6 +568,10 @@ export class DocumentsService {
           warehouseId,
           vehicleId: vehicle?.id ?? null,
           vehiclePlate: (input.vehiclePlate || vehicle?.plate || '').toUpperCase().slice(0, 20),
+          carrierId: carrier?.id ?? null,
+          carrierName: carrier?.name ?? '',
+          carrierTaxId: carrier?.taxId ?? '',
+          trackingNumber: (input.trackingNumber ?? '').trim().slice(0, 60),
           weightKg: s2(prepared.reduce((t, l) => t.plus(l.qty.times(dec(l.product.weightKg))), new Decimal(0))),
           originDocumentId: origin?.id ?? null,
           reason: input.reason?.trim() ?? '',
@@ -782,6 +803,7 @@ export class DocumentsService {
       salespersonId: d.salespersonId,
       siteId: d.siteId,
       vehicleId: d.vehicleId,
+      carrierId: d.carrierId,
       warehouseId: d.warehouseId,
       shipTo: isMovement(targetType) ? d.shipTo : undefined,
       lines: d.lines

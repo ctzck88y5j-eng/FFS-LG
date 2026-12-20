@@ -43,6 +43,8 @@ class IssueDocumentDto {
   @IsOptional() @IsDateString() movementStartTime?: string | null;
   @IsOptional() @IsString() @MaxLength(20) vehiclePlate?: string;
   @IsOptional() @IsUUID() vehicleId?: string | null;
+  @IsOptional() @IsUUID() carrierId?: string | null;
+  @IsOptional() @IsString() @MaxLength(60) trackingNumber?: string;
   @IsOptional() @IsUUID() siteId?: string | null;
   @IsOptional() @IsUUID() toWarehouseId?: string | null;
   @IsOptional() @IsDateString() date?: string;

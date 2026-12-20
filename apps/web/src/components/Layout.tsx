@@ -46,15 +46,7 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
       { to: '/logistica/picking', label: 'Picking' },
       { to: '/logistica/guias', label: 'Guias de transporte' },
       { to: '/logistica/entregas', label: 'Entregas' },
-    ],
-  },
-  {
-    title: 'Tesouraria',
-    items: [
-      { to: '/tesouraria?tab=contas', label: 'Bancos e caixa', role: 'MANAGER' },
-      { to: '/tesouraria?tab=movimentos', label: 'Movimentos', role: 'MANAGER' },
-      { to: '/tesouraria?tab=conciliacao', label: 'Conciliação bancária', role: 'MANAGER' },
-      { to: '/tesouraria?tab=previsao', label: 'Previsão de tesouraria', role: 'MANAGER' },
+      { to: '/logistica/operador', label: 'Operador logístico' },
     ],
   },
   {
@@ -70,6 +62,10 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
   {
     title: 'Contabilidade',
     items: [
+      { to: '/tesouraria?tab=contas', label: 'Tesouraria: bancos e caixa', role: 'MANAGER' },
+      { to: '/tesouraria?tab=movimentos', label: 'Tesouraria: movimentos', role: 'MANAGER' },
+      { to: '/tesouraria?tab=conciliacao', label: 'Tesouraria: conciliação bancária', role: 'MANAGER' },
+      { to: '/tesouraria?tab=previsao', label: 'Tesouraria: previsão', role: 'MANAGER' },
       { to: '/relatorios?tab=saft', label: 'SAF-T para o contabilista', role: 'MANAGER' },
       { to: '/relatorios?tab=iva', label: 'Mapa de IVA' },
       { to: '/relatorios?tab=recap', label: 'Mapa recapitulativo de vendas' },
@@ -84,7 +80,7 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
       { to: '/vendas/analise', label: '📊 Análise de vendas' },
       { to: '/compras/analise', label: '📊 Análise de compras' },
       { to: '/analise/reposicoes', label: '🎁 Reposições de parceiros' },
-      { to: '/relatorios?tab=vendas', label: 'Relatórios de vendas' },
+      { to: '/relatorios?tab=vendas', label: 'Relatórios AT' },
     ],
   },
   {

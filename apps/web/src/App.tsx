@@ -14,6 +14,7 @@ import { Rebates } from './pages/analytics/Rebates';
 import { PurchasesAnalytics } from './pages/analytics/PurchasesAnalytics';
 import { SalesAnalytics } from './pages/analytics/SalesAnalytics';
 import { Deliveries, Guides, Picking, PickingView } from './pages/Logistics';
+import { CarrierOperator } from './pages/CarrierOperator';
 import { Login } from './pages/Login';
 import { PurchaseForm, PurchaseList, PurchaseView, Reorder, SupplierList, SupplierPayments, SupplierView } from './pages/Purchases';
 import { Reports } from './pages/Reports';
@@ -58,6 +59,7 @@ export function App() {
         <Route path="logistica/picking/:id" element={<PickingView />} />
         <Route path="logistica/guias" element={<Guides />} />
         <Route path="logistica/entregas" element={<Deliveries />} />
+        <Route path="logistica/operador" element={<CarrierOperator />} />
         <Route path="tesouraria" element={<Treasury />} />
         <Route path="rh" element={<Hr />} />
         <Route path="correcoes" element={<Corrections />} />

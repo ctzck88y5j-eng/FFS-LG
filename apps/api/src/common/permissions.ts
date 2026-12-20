@@ -171,6 +171,7 @@ const LOOKUP = new Set([
   'taxes',
   'salespeople',
   'vehicles',
+  'carriers',
   'series',
   'company',
   'sandbox',
@@ -192,7 +193,7 @@ export function requirement(method: string, path: string, body: any): { any: Mod
   const destructive = m === 'DELETE' || parts.includes('cancel') || parts.includes('void');
   const level = isRead ? 1 : destructive ? 3 : 2;
   if (['auth', 'profiles'].includes(root) && (root === 'auth' || parts[1] === 'me')) return null;
-  if (isRead && LOOKUP.has(root) && !(root === 'company' && parts[1])) return null;
+  if (isRead && LOOKUP.has(root) && !((root === 'company' || root === 'carriers') && parts[1])) return null;
   const R = (...any: ModuleKey[]) => ({ any, level });
   switch (root) {
     case 'documents':
@@ -201,8 +202,9 @@ export function requirement(method: string, path: string, body: any): { any: Mod
     case 'receipts':
       return R('vendas', 'financeiro');
     case 'picking':
+    case 'carriers':
     case 'vehicles':
-      return root === 'vehicles' ? R('configuracao', 'logistica') : R('logistica');
+      return root === 'vehicles' || (root === 'carriers' && !parts[1]?.match(/^(export|import|pending)$/)) ? R('configuracao', 'logistica') : R('logistica');
     case 'customers':
     case 'customer-sites':
     case 'attachments':

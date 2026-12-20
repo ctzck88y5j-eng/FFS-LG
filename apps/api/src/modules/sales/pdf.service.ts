@@ -199,7 +199,16 @@ export class PdfService {
         cell('Início do transporte', startTxt, 48, y0 + 30, 120);
         cell('Matrícula', d.vehiclePlate, 175, y0 + 30, 60);
         cell('Peso bruto', new Decimal(d.weightKg || 0).gt(0) ? `${num(d.weightKg, 0)} kg` : '', 240, y0 + 30, 60);
-        cell('Código AT', d.atDocCodeId ?? 'Por comunicar', 305, y0 + 30, 245);
+        if (d.carrierName) {
+          cell('Código AT', d.atDocCodeId ?? 'Por comunicar', 305, y0 + 30, 115);
+          cell(
+            'Transportador',
+            [d.carrierName, d.carrierTaxId && `NIF ${d.carrierTaxId}`, d.trackingNumber && `Exp. ${d.trackingNumber}`].filter(Boolean).join(' · '),
+            425,
+            y0 + 30,
+            125,
+          );
+        } else cell('Código AT', d.atDocCodeId ?? 'Por comunicar', 305, y0 + 30, 245);
         tableTop = y0 + 64;
       }
 
