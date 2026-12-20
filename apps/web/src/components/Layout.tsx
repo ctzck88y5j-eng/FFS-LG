@@ -83,8 +83,14 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
   {
     title: 'Análise',
     items: [
+      { to: '/analise/painel', label: '🎯 Painel executivo' },
       { to: '/vendas/analise', label: '📊 Análise de vendas' },
       { to: '/compras/analise', label: '📊 Análise de compras' },
+      { to: '/analise/stocks', label: '📦 Análise de stocks' },
+      { to: '/analise/tesouraria', label: '💶 Análise de tesouraria' },
+      { to: '/analise/crm', label: '🤝 Análise comercial (CRM)' },
+      { to: '/analise/logistica', label: '🚚 Análise de logística' },
+      { to: '/analise/rh', label: '👥 Análise de recursos humanos' },
       { to: '/analise/reposicoes', label: '🎁 Reposições de parceiros' },
       { to: '/relatorios?tab=vendas', label: 'Relatórios AT' },
     ],

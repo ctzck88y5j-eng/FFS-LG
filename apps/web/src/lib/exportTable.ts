@@ -252,7 +252,9 @@ export function readPage(root: HTMLElement): TableData[] {
   root.querySelectorAll('table').forEach((t) => {
     const src = t.closest('[data-xl-title]') as HTMLElement | null;
     const card = t.closest('.card, section');
-    const title = src?.dataset.xlTitle || clean(card?.querySelector('h3, h2')?.textContent ?? '') || page;
+    const prev = card?.previousElementSibling;
+    const section = prev?.classList.contains('an-section-title') ? clean(prev.querySelector('h2')?.textContent ?? '') : '';
+    const title = src?.dataset.xlTitle || clean(card?.querySelector('h3, h2')?.textContent ?? '') || section || page;
     const d = readTableEl(t as HTMLTableElement, (card as HTMLElement) ?? root, title);
     if (!d.rows.length) return;
     const key = title + '|' + d.headers.join('|') + '|' + d.rows.length;
