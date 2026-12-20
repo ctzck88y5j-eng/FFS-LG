@@ -380,6 +380,7 @@ export class DemoDataService {
         family: famPath[c.fam],
         familyId: famId[c.fam],
         brandId: brandId[c.brand],
+        supplierId: supplierOfBrand[c.brand]?.id ?? null,
         partnerId: ['QVALE', 'MALTO', 'HSUL', 'ASERRA'].includes(c.brand) ? partnerIds[0] : ['DNORTE', 'LUSA'].includes(c.brand) ? partnerIds[1] : null,
         price: f6(c.price * 1.06),
         taxRateId: rateOf(c.vat)?.id ?? null,

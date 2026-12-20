@@ -183,6 +183,13 @@
       "when": 1797771821817,
       "tag": "0025_targets",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797797135522,
+      "tag": "0026_product_supplier",
+      "breakpoints": true
     }
   ]
 }

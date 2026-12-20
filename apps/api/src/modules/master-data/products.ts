@@ -9,7 +9,7 @@ import { likePattern } from '../../common/util';
 import { normalizeUnits } from '../../common/units';
 import { type Database, InjectDb } from '../../database/database.module';
 import { FamiliesService } from './families';
-import { brands, customerPrices, partners, productLocations, warehouses, documentLines, products, stockLevels, taxRates } from '../../database/schema';
+import { brands, customerPrices, partners, productLocations, warehouses, documentLines, products, stockLevels, supplierProducts, suppliers, taxRates } from '../../database/schema';
 
 export class LocationDto {
   @IsUUID() warehouseId: string;
@@ -39,6 +39,8 @@ export class ProductDto {
   @IsOptional() @IsUUID() familyId?: string | null;
   @IsOptional() @IsUUID() brandId?: string | null;
   @IsOptional() @IsUUID() partnerId?: string | null;
+  /** Fornecedor principal: define também o parceiro, se o fornecedor for parceiro */
+  @IsOptional() @IsUUID() supplierId?: string | null;
   @IsNumberString() price: string;
   @IsUUID() taxRateId: string;
   @IsOptional() @IsString() exemptionCode?: string | null;
@@ -106,6 +108,7 @@ export class ProductsService {
         taxCode: taxRates.code,
         brandName: brands.name,
         partnerName: partners.name,
+        supplierName: sql<string | null>`(select s.name from suppliers s where s.id = "products"."supplier_id")`,
         stock: sql<string>`coalesce((select sum(${stockLevels.quantity}) from ${stockLevels} where ${stockLevels.productId} = "products"."id"), 0)`,
         bought,
         location: sql<{ aisle: string; rack: string; level: string } | null>`(select json_build_object('aisle', pl.aisle, 'rack', pl.rack, 'level', pl.level)
@@ -133,6 +136,7 @@ export class ProductsService {
           taxCode: r.taxCode,
           brandName: r.brandName,
           partnerName: r.partnerName,
+          supplierName: r.supplierName,
           location: r.location,
           stock: r.stock,
           history: r.bought > 0 ? { count: r.bought, ...last.get(r.product.id) } : null,
@@ -216,6 +220,28 @@ export class ProductsService {
       }
     }
     dto.family = (await this.families.pathOf(companyId, dto.familyId)).slice(0, 250);
+    if (dto.supplierId !== undefined) {
+      dto.supplierId = dto.supplierId || null;
+      if (dto.supplierId) {
+        const [s] = await this.db
+          .select({ id: suppliers.id })
+          .from(suppliers)
+          .where(and(eq(suppliers.companyId, companyId), eq(suppliers.id, dto.supplierId)));
+        if (!s) throw bad('Fornecedor inválido');
+        // o parceiro (reposições) é o do fornecedor, se este for parceiro
+        const [pt] = await this.db
+          .select({ id: partners.id })
+          .from(partners)
+          .where(and(eq(partners.companyId, companyId), eq(partners.supplierId, dto.supplierId), eq(partners.active, true)));
+        dto.partnerId = pt?.id ?? null;
+      } else dto.partnerId = null;
+    }
+  }
+
+  /** O fornecedor principal fica também nas referências de compra do artigo */
+  private async linkSupplier(companyId: string, productId: string, supplierId?: string | null) {
+    if (!supplierId) return;
+    await this.db.insert(supplierProducts).values({ companyId, supplierId, productId }).onConflictDoNothing();
   }
 
   async create(ctx: CompanyContext, user: AuthUser, dto: ProductDto) {
@@ -226,6 +252,7 @@ export class ProductsService {
       .values({ ...data, companyId: ctx.companyId })
       .returning();
     await this.saveLocations(ctx.companyId, p.id, locations);
+    await this.linkSupplier(ctx.companyId, p.id, dto.supplierId);
     await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'product', entityId: p.id });
     return p;
   }
@@ -247,6 +274,7 @@ export class ProductsService {
       .where(eq(products.id, id))
       .returning();
     await this.saveLocations(ctx.companyId, id, locations);
+    await this.linkSupplier(ctx.companyId, id, dto.supplierId);
     await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'product', entityId: id });
     return p;
   }

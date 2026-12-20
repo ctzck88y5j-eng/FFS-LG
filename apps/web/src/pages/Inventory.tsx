@@ -5,6 +5,7 @@ import { LossesReport, StockCountList } from './StockCounts';
 import { get, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dmy, eur, n2, qty, today } from '../lib/format';
+import { UNIT_PRESETS, unitName } from '../lib/units';
 import { FamilySelect } from '../components/families';
 import { Badge, DataTable, Field, Modal, PageHead, ProductPicker, type ProductRef, Tabs, useAction, useForm } from '../components/ui';
 
@@ -31,7 +32,9 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
   const { data: rates = [] } = useQuery({ queryKey: ['taxes'], queryFn: () => get('/taxes') });
   const { data: exemptions = [] } = useQuery({ queryKey: ['exemptions'], queryFn: () => get('/taxes/exemptions') });
   const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: () => get('/brands') });
-  const { data: partners = [] } = useQuery({ queryKey: ['/partners'], queryFn: () => get('/partners') });
+  const { data: supRaw = [] } = useQuery({ queryKey: ['suppliers', ''], queryFn: () => get<any>('/suppliers') });
+  const suppliers: any[] = supRaw.rows ?? supRaw.items ?? supRaw;
+  const [otherUnit, setOtherUnit] = useState(!!initial?.unit && !UNIT_PRESETS.some(([c]) => c === initial.unit));
   const { data: warehouses = [] } = useQuery({ queryKey: ['/inventory/warehouses'], queryFn: () => get('/inventory/warehouses') });
   // localização por armazém: lida do artigo completo
   const [locs, setLocs] = useState<Record<string, { aisle: string; rack: string; level: string }> | null>(initial?.id ? null : {});
@@ -53,7 +56,7 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
     barcode: '',
     familyId: '',
     brandId: '',
-    partnerId: '',
+    supplierId: '',
     price: '0',
     taxRateId: '',
     exemptionCode: '',
@@ -88,7 +91,7 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
                 purchaseUnit: v.purchaseUnit || '',
                 familyId: v.familyId || null,
                 brandId: v.brandId || null,
-                partnerId: v.partnerId || null,
+                supplierId: v.supplierId || null,
                 price: String(v.price).replace(',', '.'),
                 taxRateId: v.taxRateId,
                 exemptionCode: exempt ? v.exemptionCode || null : null,
@@ -130,7 +133,35 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
           </select>
         </Field>
         <Field label="Unidade base (stock)">
-          <input {...f.bind('unit')} placeholder="Ex.: GR (garrafa)" />
+          <select
+            value={otherUnit ? '__other' : (f.values.unit || 'UN').toUpperCase()}
+            onChange={(e) => {
+              if (e.target.value === '__other') {
+                setOtherUnit(true);
+                f.set('unit', '');
+              } else {
+                setOtherUnit(false);
+                f.set('unit', e.target.value);
+              }
+            }}
+          >
+            {UNIT_PRESETS.map(([c, n]) => (
+              <option key={c} value={c}>
+                {c} · {n}
+              </option>
+            ))}
+            <option value="__other">Outra…</option>
+          </select>
+          {otherUnit && (
+            <input
+              className="mt-s"
+              value={f.values.unit}
+              maxLength={10}
+              autoCapitalize="characters"
+              placeholder="Código da unidade (ex.: SACO)"
+              onChange={(e) => f.set('unit', e.target.value.toUpperCase())}
+            />
+          )}
         </Field>
         <Field label={`Preço de venda s/ IVA (por ${f.values.unit || 'unidade'})`}>
           <input inputMode="decimal" {...f.bind('price')} />
@@ -169,12 +200,13 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
             ))}
           </select>
         </Field>
-        <Field label="Parceiro">
-          <select {...f.bind('partnerId')}>
+        <Field label="Fornecedor">
+          <select {...f.bind('supplierId')}>
             <option value="">—</option>
-            {partners.map((b: any) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
+            {suppliers.map((x: any) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+                {x.isPartner ? ' (parceiro)' : ''}
               </option>
             ))}
           </select>
@@ -292,7 +324,7 @@ export function Products() {
                     weightKg: String(Number(p.weightKg ?? 0)),
                     averageCost: String(Number(p.averageCost)),
                     brandId: p.brandId ?? '',
-                    partnerId: p.partnerId ?? '',
+                    supplierId: p.supplierId ?? '',
                     familyId: p.familyId ?? '',
                     exemptionCode: p.exemptionCode ?? '',
                   })
@@ -320,7 +352,7 @@ export function Products() {
               ),
             },
             { h: 'Marca', r: (p: any) => p.brandName ?? '' },
-            { h: 'Parceiro', r: (p: any) => p.partnerName ?? '' },
+            { h: 'Fornecedor', r: (p: any) => p.supplierName ?? '' },
             { h: 'Preço', num: true, r: (p: any) => eur(p.price) },
             { h: 'IVA', num: true, r: (p: any) => `${n2(p.taxPercentage)}%` },
             ...(rights.costs ? [{ h: 'Custo médio', num: true, r: (p: any) => (p.trackStock ? eur(p.averageCost) : '') }] : []),
@@ -739,6 +771,13 @@ function UnitsEditor({
   return (
     <div className="locations mt">
       <h4>Unidades de medida</h4>
+      <datalist id="unit-presets">
+        {UNIT_PRESETS.map(([c, n]) => (
+          <option key={c} value={c}>
+            {n}
+          </option>
+        ))}
+      </datalist>
       <p className="muted small" style={{ margin: '0 0 8px' }}>
         O stock conta-se sempre na unidade base ({base}). Acrescente as embalagens em que vende ou compra e quantas {base} tem cada uma — ex.: CX = 6, PAL = 600.
       </p>
@@ -759,7 +798,17 @@ function UnitsEditor({
             {units.map((u, i) => (
               <tr key={i}>
                 <td>
-                  <input value={u.unit} onChange={(e) => upd(i, 'unit', e.target.value.toUpperCase())} placeholder="CX" style={{ width: 70 }} aria-label="Unidade" />
+                  <input
+                    value={u.unit}
+                    list="unit-presets"
+                    onChange={(e) => {
+                      const v = e.target.value.toUpperCase();
+                      setUnits(units.map((x, j) => (j === i ? { ...x, unit: v, name: x.name || unitName(v) } : x)));
+                    }}
+                    placeholder="CX"
+                    style={{ width: 80 }}
+                    aria-label="Unidade"
+                  />
                 </td>
                 <td>
                   <input value={u.name} onChange={(e) => upd(i, 'name', e.target.value)} placeholder="Caixa" aria-label="Nome da unidade" />

@@ -1,0 +1,26 @@
+/** Unidades de medida mais comuns (código curto usado nos documentos e no SAF-T) */
+export const UNIT_PRESETS: Array<[string, string]> = [
+  ['UN', 'Unidade'],
+  ['GR', 'Garrafa'],
+  ['CX', 'Caixa'],
+  ['PAC', 'Pack'],
+  ['EMB', 'Embalagem'],
+  ['FD', 'Fardo'],
+  ['PAL', 'Palete'],
+  ['BAR', 'Barril'],
+  ['LT', 'Lata'],
+  ['KG', 'Quilograma'],
+  ['G', 'Grama'],
+  ['L', 'Litro'],
+  ['ML', 'Mililitro'],
+  ['M', 'Metro'],
+  ['M2', 'Metro quadrado'],
+  ['M3', 'Metro cúbico'],
+  ['DZ', 'Dúzia'],
+  ['PAR', 'Par'],
+  ['ROL', 'Rolo'],
+  ['H', 'Hora'],
+  ['DIA', 'Dia'],
+  ['SRV', 'Serviço'],
+];
+export const unitName = (code: string) => UNIT_PRESETS.find(([c]) => c === code.toUpperCase())?.[1] ?? '';

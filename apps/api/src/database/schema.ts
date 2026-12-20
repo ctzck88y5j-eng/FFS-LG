@@ -364,6 +364,8 @@ export const products = pgTable(
     familyId: uuid('family_id').references(() => productFamilies.id, { onDelete: 'set null' }),
     brandId: uuid('brand_id').references(() => brands.id),
     partnerId: uuid('partner_id').references(() => partners.id),
+    /** Fornecedor principal (o parceiro deriva do fornecedor, se este for parceiro) */
+    supplierId: uuid('supplier_id').references((): AnyPgColumn => suppliers.id, { onDelete: 'set null' }),
     price: price('price'),
     taxRateId: uuid('tax_rate_id').references(() => taxRates.id),
     exemptionCode: varchar('exemption_code', { length: 3 }),
