@@ -80,10 +80,10 @@ function OpenItems({ kind }: { kind: Kind }) {
         title={isC ? 'Contas a receber' : 'Contas a pagar'}
         sub={isC ? 'Faturas e notas de débito por receber; notas de crédito por utilizar' : 'Faturas por pagar e notas de crédito por descontar'}
       >
-        <Link className="btn no-print" to={isC ? '/vendas/conta-corrente' : '/compras/conta-corrente'}>
+        <Link className="btn no-print" to={isC ? '/financeiro/receber/conta-corrente' : '/financeiro/pagar/conta-corrente'}>
           📒 Conta corrente
         </Link>
-        <Link className="btn no-print" to={isC ? '/vendas/encontro-contas' : '/compras/encontro-contas'}>
+        <Link className="btn no-print" to={isC ? '/financeiro/receber/encontro-contas' : '/financeiro/pagar/encontro-contas'}>
           🔄 Encontro de contas
         </Link>
         <PrintPage />
@@ -226,7 +226,7 @@ function OpenItems({ kind }: { kind: Kind }) {
                             </Link>
                           )}
                           {!isC && Number(g.total) > 0 && (
-                            <Link className="btn" to={`/compras/pagamentos?supplier=${g.partnerId}`} onClick={(e) => e.stopPropagation()}>
+                            <Link className="btn" to={`/financeiro/pagar/pagamentos?supplier=${g.partnerId}`} onClick={(e) => e.stopPropagation()}>
                               Pagar
                             </Link>
                           )}

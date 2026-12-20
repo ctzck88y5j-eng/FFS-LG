@@ -2377,3 +2377,18 @@ select.an-sel {
   grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
   gap: 8px;
 }
+
+/* Financeiro */
+tr.strong td {
+  background: color-mix(in srgb, var(--line) 35%, transparent);
+}
+tr.selected td {
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+}
+.seg {
+  display: inline-flex;
+  gap: 4px;
+}
+.submenu-children a {
+  white-space: normal;
+}

@@ -88,7 +88,7 @@ function Compensate({ customerId }: { customerId: string }) {
           <div className="label">A receber de {cp.customerName}</div>
           <div className="value">{eur(cp.receivable)}</div>
           <div className="delta">
-            <Link to={`/vendas/conta-corrente?id=${cp.customerId}&n=${encodeURIComponent(cp.customerName)}&conjunta=1`}>Conta conjunta →</Link>
+            <Link to={`/financeiro/receber/conta-corrente?id=${cp.customerId}&n=${encodeURIComponent(cp.customerName)}&conjunta=1`}>Conta conjunta →</Link>
           </div>
         </div>
         <div className="card kpi">

@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -20,6 +20,14 @@ const DIMS: Record<string, string> = {
   city: 'Localidade',
 };
 
+/** O mapa de IVA, o recapitulativo, a antiguidade de saldos e o SAF-T passaram para o Financeiro */
+const MOVED: Record<string, string> = {
+  iva: '/financeiro/fiscal/mapa-iva',
+  recap: '/financeiro/fiscal/recapitulativo',
+  saldos: '/financeiro/receber/antiguidade',
+  saft: '/financeiro/contabilidade/saft',
+};
+
 export function Reports() {
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'vendas';
@@ -27,20 +35,12 @@ export function Reports() {
   const y = today().slice(0, 4);
   const [from, setFrom] = useState(`${y}-01-01`);
   const [to, setTo] = useState(today());
+  const moved = MOVED[tab];
+  if (moved) return <Navigate to={moved} replace />;
   return (
     <>
-      <PageHead title="Relatórios" />
-      <Tabs<Tab>
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          ['vendas', 'Vendas por dimensão'],
-          ['saldos', 'Antiguidade de saldos'],
-          ['iva', 'Mapa de IVA'],
-          ['recap', 'Mapa recapitulativo'],
-          ['saft', 'SAF-T (PT)'],
-        ]}
-      />
+      <PageHead title="Relatórios AT" sub="Vendas por dimensão. O mapa de IVA, o recapitulativo, a antiguidade de saldos e o SAF-T estão no menu Financeiro." />
+      <Tabs<Tab> value={tab} onChange={setTab} tabs={[['vendas', 'Vendas por dimensão']]} />
       {tab !== 'saldos' && (
         <div className="card row" style={{ marginBottom: 16 }}>
           <Field label="De">
@@ -103,7 +103,7 @@ function SalesByDim({ from, to }: { from: string; to: string }) {
   );
 }
 
-function Aging() {
+export function Aging() {
   const { data } = useQuery({ queryKey: ['aging'], queryFn: () => get('/reports/aging') });
   const sum = (k: string) => (data ?? []).reduce((s: number, r: any) => s + Number(r[k]), 0);
   return (
@@ -138,7 +138,7 @@ function Aging() {
   );
 }
 
-function Vat({ from, to }: { from: string; to: string }) {
+export function Vat({ from, to }: { from: string; to: string }) {
   const { data } = useQuery({ queryKey: ['vat', from, to], queryFn: () => get('/reports/vat' + qs({ from, to })) });
   return (
     <div className="card flush">
@@ -159,7 +159,7 @@ function Vat({ from, to }: { from: string; to: string }) {
   );
 }
 
-function Saft({ from, to }: { from: string; to: string }) {
+export function Saft({ from, to }: { from: string; to: string }) {
   const { can } = useAuth();
   const { run, busy } = useAction();
   return (
@@ -188,7 +188,7 @@ const SCOPES: Record<string, string> = {
   extra: 'Clientes fora da UE (exportações)',
 };
 
-function Recap({ from, to }: { from: string; to: string }) {
+export function Recap({ from, to }: { from: string; to: string }) {
   const [scope, setScope] = useState('all');
   const [min, setMin] = useState('0');
   const { data } = useQuery({ queryKey: ['recap', from, to, scope, min], queryFn: () => get('/reports/recap' + qs({ from, to, scope, min })) });

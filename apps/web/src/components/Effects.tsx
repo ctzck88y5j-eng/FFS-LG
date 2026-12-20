@@ -28,18 +28,30 @@ export interface Simulation<T = any> {
 
 const STATUS: Record<string, string> = { N: 'Normal', A: 'Anulado', F: 'Faturado/concluído' };
 const linkOf = (d: Effects['documents'][number]) =>
-  d.kind === 'sale' ? `/vendas/documentos/${d.id}` : d.kind === 'purchase' ? `/compras/documentos/${d.id}` : d.kind === 'receipt' ? '/vendas/recibos' : '/compras/pagamentos';
+  d.kind === 'sale'
+    ? `/vendas/documentos/${d.id}`
+    : d.kind === 'purchase'
+      ? `/compras/documentos/${d.id}`
+      : d.kind === 'receipt'
+        ? '/vendas/recibos'
+        : '/financeiro/pagar/pagamentos';
 
 function change(d: Effects['documents'][number]) {
   if (d.created) return <span className="badge green">Novo</span>;
   const parts: string[] = [];
   if (d.before?.status !== d.after.status) parts.push(`${STATUS[d.before?.status ?? ''] ?? d.before?.status} → ${STATUS[d.after.status] ?? d.after.status}`);
   if (d.before?.openAmount != null && d.before.openAmount !== d.after.openAmount) parts.push(`em aberto ${eur(d.before.openAmount)} → ${eur(d.after.openAmount)}`);
-  if (d.before?.deliveryStatus !== d.after.deliveryStatus) parts.push(`entrega: ${DELIVERY[d.before?.deliveryStatus ?? ''] ?? '—'} → ${DELIVERY[d.after.deliveryStatus ?? ''] ?? '—'}`);
+  if (d.before?.deliveryStatus !== d.after.deliveryStatus)
+    parts.push(`entrega: ${DELIVERY[d.before?.deliveryStatus ?? ''] ?? '—'} → ${DELIVERY[d.after.deliveryStatus ?? ''] ?? '—'}`);
   return <span>{parts.join(' · ') || 'Alterado'}</span>;
 }
 
-const Delta = ({ v }: { v: number }) => <strong style={{ color: v < 0 ? 'var(--red)' : v > 0 ? 'var(--green)' : undefined }}>{v > 0 ? '+' : ''}{qty(v)}</strong>;
+const Delta = ({ v }: { v: number }) => (
+  <strong style={{ color: v < 0 ? 'var(--red)' : v > 0 ? 'var(--green)' : undefined }}>
+    {v > 0 ? '+' : ''}
+    {qty(v)}
+  </strong>
+);
 
 /** Mostra o que uma operação vai mudar (ou mudou). Texto sempre presente — nunca só cor. */
 export function EffectsView({ effects, steps, committed, provisional }: { effects: Effects; steps?: string[]; committed?: boolean; provisional?: boolean }) {
@@ -193,7 +205,9 @@ export function EffectsView({ effects, steps, committed, provisional }: { effect
           </table>
         </section>
       )}
-      {!documents.length && !stock.length && !treasury.length && !balances.length && !costs.length && <p className="muted">Sem efeitos em documentos, stock, tesouraria ou contas correntes.</p>}
+      {!documents.length && !stock.length && !treasury.length && !balances.length && !costs.length && (
+        <p className="muted">Sem efeitos em documentos, stock, tesouraria ou contas correntes.</p>
+      )}
     </div>
   );
 }

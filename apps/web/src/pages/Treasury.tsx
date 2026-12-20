@@ -45,7 +45,7 @@ export function Treasury() {
   );
 }
 
-function Accounts() {
+export function Accounts() {
   const { can } = useAuth();
   const [edit, setEdit] = useState<any>(null);
   const { data = [] } = useQuery({ queryKey: ['treasury-accounts'], queryFn: () => get('/treasury/accounts') });
@@ -139,21 +139,25 @@ function AccountForm({ initial, onClose }: { initial: any; onClose: () => void }
   );
 }
 
-function Movements() {
+export function Movements({ cash }: { cash?: boolean } = {}) {
   const qc = useQueryClient();
   const { can } = useAuth();
   const { run, busy } = useAction();
   const [f, setF] = useState({ accountId: '', from: '', to: '', q: '', reconciled: '' });
   const [modal, setModal] = useState<'manual' | 'transfer' | null>(null);
-  const { data: accounts = [] } = useQuery({ queryKey: ['treasury-accounts'], queryFn: () => get('/treasury/accounts') });
-  const { data } = useQuery({ queryKey: ['treasury-movements', f], queryFn: () => get('/treasury/movements' + qs(f)) });
+  const { data: allAccounts = [] } = useQuery({ queryKey: ['treasury-accounts'], queryFn: () => get('/treasury/accounts') });
+  // na caixa só aparecem as contas de caixa e, por omissão, a primeira
+  const accounts = cash ? allAccounts.filter((a: any) => a.type === 'CASH') : allAccounts;
+  const cashId = cash && !f.accountId ? accounts[0]?.id : undefined;
+  const fq = cashId ? { ...f, accountId: cashId } : f;
+  const { data } = useQuery({ queryKey: ['treasury-movements', fq], queryFn: () => get('/treasury/movements' + qs(fq)), enabled: !cash || !!fq.accountId });
   return (
     <>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="form-grid">
           <Field label="Conta">
-            <select value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })}>
-              <option value="">Todas</option>
+            <select value={fq.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })}>
+              {!cash && <option value="">Todas</option>}
               {accounts.map((a: any) => (
                 <option key={a.id} value={a.id}>
                   {a.code} · {a.name}
@@ -361,7 +365,7 @@ function TransferForm({ accounts, onClose }: { accounts: any[]; onClose: () => v
   );
 }
 
-function Reconciliation() {
+export function Reconciliation() {
   const qc = useQueryClient();
   const { run, busy } = useAction();
   const { data: accounts = [] } = useQuery({ queryKey: ['treasury-accounts'], queryFn: () => get('/treasury/accounts') });
@@ -542,7 +546,7 @@ function MatchModal({ line, onClose }: { line: any; onClose: () => void }) {
   );
 }
 
-function Forecast() {
+export function Forecast() {
   const [weeks, setWeeks] = useState(12);
   const [open, setOpen] = useState<number | null>(null);
   const { data } = useQuery({ queryKey: ['forecast', weeks], queryFn: () => get(`/treasury/forecast?weeks=${weeks}`) });

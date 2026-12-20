@@ -680,7 +680,7 @@ export function ExecutiveAnalytics() {
               ['/vendas/analise', 'Vendas'],
               ['/compras/analise', 'Compras'],
               ['/analise/stocks', 'Stocks'],
-              ['/analise/tesouraria', 'Tesouraria'],
+              ['/financeiro/tesouraria/analise', 'Tesouraria'],
               ['/analise/crm', 'CRM'],
               ['/analise/logistica', 'Logística'],
               ['/analise/rh', 'Recursos humanos'],

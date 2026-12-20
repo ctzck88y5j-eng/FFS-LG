@@ -17,6 +17,7 @@ const n = (v: unknown) => Number(v) || 0;
 const DAY = 86400000;
 const addDays = (d: string, k: number) => new Date(Date.parse(d) + k * DAY).toISOString().slice(0, 10);
 const prevYear = (d: string) => `${Number(d.slice(0, 4)) - 1}${d.slice(4)}`;
+const eurTxt = (v: number) => `${v.toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 const pctChange = (a: number, b: number) => (b ? r2(((a - b) / Math.abs(b)) * 100) : null);
 
 export class InventoryAdjustDto {
@@ -57,7 +58,7 @@ export class AnalysisService {
     return this.accounting.createEntry(ctx, user, {
       date: dto.date || todayIso(),
       journal: 'ABE',
-      description: `Acerto do inventário à valorização do stock (${c.stock.toFixed(2)} €)`,
+      description: `Acerto do inventário à valorização do stock (${eurTxt(c.stock)})`,
       lines: [
         { account: '32', debit: up ? v : undefined, credit: up ? undefined : v, description: 'Mercadorias' },
         { account: '56', debit: up ? undefined : v, credit: up ? v : undefined, description: 'Resultados transitados' },
@@ -110,9 +111,9 @@ export class AnalysisService {
       alerts.push({
         level: overdue.totals.b90p > 0 ? 'critical' : 'warning',
         area: 'Clientes',
-        text: `${overdue.totals.customers} cliente(s) com ${overdue.totals.docs} fatura(s) vencidas${overdue.totals.b90p > 0 ? `, das quais ${overdue.totals.b90p.toFixed(2)} € há mais de 90 dias` : ''}`,
+        text: `${overdue.totals.customers} cliente(s) com ${overdue.totals.docs} fatura(s) vencidas${overdue.totals.b90p > 0 ? `, das quais ${eurTxt(overdue.totals.b90p)} há mais de 90 dias` : ''}`,
         amount: overdue.totals.total,
-        to: '/financeiro/receber?tab=vencidas',
+        to: '/financeiro/receber/vencidas',
       });
     const over = (risk as any).customers?.filter((c: any) => c.status === 'OVER') ?? [];
     if (over.length)
@@ -123,16 +124,16 @@ export class AnalysisService {
           .slice(0, 3)
           .map((c: any) => c.name)
           .join(', ')}${over.length > 3 ? '…' : ''}`,
-        to: '/financeiro/receber?tab=risco',
+        to: '/financeiro/receber/risco',
       });
-    if (cash < 0) alerts.push({ level: 'critical', area: 'Tesouraria', text: 'O saldo de caixa e bancos está negativo', amount: cash, to: '/financeiro/tesouraria?tab=contas' });
+    if (cash < 0) alerts.push({ level: 'critical', area: 'Tesouraria', text: 'O saldo de caixa e bancos está negativo', amount: cash, to: '/financeiro/tesouraria/contas' });
     else if (projected30 < 0)
       alerts.push({
         level: 'critical',
         area: 'Tesouraria',
         text: 'A previsão de tesouraria a 30 dias fica negativa',
         amount: projected30,
-        to: '/financeiro/tesouraria?tab=cashflow',
+        to: '/financeiro/tesouraria/previsao',
       });
     const supOver = cal30.items.filter((i) => i.overdue);
     if (supOver.length)
@@ -141,7 +142,7 @@ export class AnalysisService {
         area: 'Fornecedores',
         text: `${supOver.length} fatura(s) de fornecedor vencidas por pagar`,
         amount: r2(supOver.reduce((a, i) => a + i.amount, 0)),
-        to: '/financeiro/pagar?tab=calendario',
+        to: '/financeiro/pagar/calendario',
       });
     if (taxes.overdue > 0)
       alerts.push({
@@ -149,7 +150,7 @@ export class AnalysisService {
         area: 'Fiscalidade',
         text: 'Há impostos com o prazo de pagamento ultrapassado',
         amount: taxes.overdue,
-        to: '/financeiro/fiscal?tab=impostos',
+        to: '/financeiro/fiscal/impostos',
       });
     const soon = cal.filter((o) => !o.done && (o.overdue || o.soon));
     const lateDecl = soon.filter((o) => o.overdue && o.kind === 'DECL');
@@ -161,7 +162,7 @@ export class AnalysisService {
           .map((o) => `${o.name} ${o.periodLabel}`)
           .slice(0, 3)
           .join(', ')}`,
-        to: '/financeiro/fiscal?tab=calendario',
+        to: '/financeiro/fiscal/calendario',
       });
     const next = soon.filter((o) => !o.overdue);
     if (next.length)
@@ -172,15 +173,15 @@ export class AnalysisService {
           .map((o) => `${o.name} (${o.due.slice(8, 10)}/${o.due.slice(5, 7)})`)
           .slice(0, 4)
           .join(', ')}`,
-        to: '/financeiro/fiscal?tab=calendario',
+        to: '/financeiro/fiscal/calendario',
       });
     if (Math.abs(inv.difference) >= 1)
       alerts.push({
         level: 'info',
         area: 'Contabilidade',
-        text: `O inventário contabilístico (${inv.ledger.toFixed(2)} €) difere da valorização do stock (${inv.stock.toFixed(2)} €)`,
+        text: `O inventário contabilístico (${eurTxt(inv.ledger)}) difere da valorização do stock (${eurTxt(inv.stock)})`,
         amount: inv.difference,
-        to: '/financeiro/contabilidade?tab=balanco',
+        to: '/financeiro/contabilidade/balanco',
       });
     const [b] = await this.db
       .select()
@@ -197,9 +198,9 @@ export class AnalysisService {
         alerts.push({
           level: 'warning',
           area: 'Orçamento',
-          text: `${r.name}: desvio de ${r.variancePct}% face ao orçamentado`,
+          text: `${r.name}: desvio de ${r.variancePct!.toLocaleString('pt-PT')}% face ao orçamentado`,
           amount: r.variance,
-          to: `/financeiro/orcamentos?id=${b.id}`,
+          to: `/financeiro/orcamentos/controlo?id=${b.id}`,
         });
     }
     const order = { critical: 0, warning: 1, info: 2 };

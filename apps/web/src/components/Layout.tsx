@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { type ModuleKey, useAuth } from '../lib/auth';
+import { FINANCE_MENU } from '../pages/finance';
 
 /** Mapa de módulos do ERP. Os que ainda não existem aparecem como "brevemente". */
 type MenuItem = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; children?: MenuItem[] };
@@ -11,9 +12,6 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
     items: [
       { to: '/vendas/documentos', label: '🧾 Documentos' },
       { to: '/vendas/novo', label: '➕ Novo documento' },
-      { to: '/vendas/pendentes', label: '⏳ Contas a receber' },
-      { to: '/vendas/conta-corrente', label: '📒 Conta corrente' },
-      { to: '/vendas/encontro-contas', label: '🔄 Encontro de contas' },
       { to: '/vendas/recibos', label: '💳 Recibos' },
       { to: '/vendas/objetivos', label: '🎯 Objetivos de vendas' },
       { to: '/clientes', label: '🧑‍💼 Clientes' },
@@ -38,10 +36,6 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
     title: 'Compras',
     items: [
       { to: '/compras/documentos', label: '🧾 Documentos de compra' },
-      { to: '/compras/pendentes', label: '⏳ Contas a pagar' },
-      { to: '/compras/conta-corrente', label: '📒 Conta corrente' },
-      { to: '/compras/encontro-contas', label: '🔄 Encontro de contas' },
-      { to: '/compras/pagamentos', label: '💸 Pagamentos' },
       { to: '/compras/fornecedores', label: '🏭 Fornecedores' },
       { to: '/compras/sugestao', label: '💡 Sugestão de encomenda' },
       { to: '/compras/objetivos', label: '🎯 Objetivos de compra' },
@@ -68,26 +62,7 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
       { to: '/rh?tab=simulador', label: '🧮 Simulador salarial', role: 'MANAGER' },
     ],
   },
-  {
-    title: 'Contabilidade',
-    items: [
-      {
-        label: '💶 Tesouraria',
-        children: [
-          { to: '/tesouraria?tab=contas', label: '🏦 Bancos e caixa', role: 'MANAGER' },
-          { to: '/tesouraria?tab=movimentos', label: '↔️ Movimentos', role: 'MANAGER' },
-          { to: '/tesouraria?tab=conciliacao', label: '✅ Conciliação bancária', role: 'MANAGER' },
-          { to: '/tesouraria?tab=previsao', label: '🔮 Previsão de tesouraria', role: 'MANAGER' },
-        ],
-      },
-      { to: '/relatorios?tab=saft', label: '📤 SAF-T para o contabilista', role: 'MANAGER' },
-      { to: '/relatorios?tab=iva', label: '🧮 Mapa de IVA' },
-      { to: '/relatorios?tab=recap', label: '📋 Mapa recapitulativo de vendas' },
-      { to: '/relatorios?tab=saldos', label: '⏱️ Antiguidade de saldos' },
-      { label: '📚 Plano de contas e lançamentos' },
-      { label: '🗓️ Declaração periódica de IVA' },
-    ],
-  },
+  { title: 'Financeiro', items: FINANCE_MENU },
   {
     title: 'Análise',
     items: [
@@ -95,7 +70,6 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
       { to: '/vendas/analise', label: '📊 Análise de vendas' },
       { to: '/compras/analise', label: '🛍️ Análise de compras' },
       { to: '/analise/stocks', label: '📦 Análise de stocks' },
-      { to: '/analise/tesouraria', label: '💶 Análise de tesouraria' },
       { to: '/analise/crm', label: '🤝 Análise comercial (CRM)' },
       { to: '/analise/logistica', label: '🚚 Análise de logística' },
       { to: '/analise/rh', label: '👥 Análise de recursos humanos' },
@@ -127,6 +101,7 @@ const PATH_MODULE: Array<[string, ModuleKey]> = [
   ['/compras', 'compras'],
   ['/logistica', 'logistica'],
   ['/tesouraria', 'financeiro'],
+  ['/financeiro', 'financeiro'],
   ['/rh', 'rh'],
   ['/correcoes', 'configuracao'],
   ['/configuracao', 'configuracao'],
@@ -136,7 +111,7 @@ const moduleOf = (to: string) => PATH_MODULE.find(([p]) => to === p || to.starts
 /** O endereço atual pertence a este item? (compara caminho e, se o item tiver, o separador ?tab=) */
 function isActive(to: string, path: string, search: string) {
   const [p, q] = to.split('?');
-  if (p === '/') return path === '/';
+  if (p === '/' || p === '/financeiro') return path === p;
   if (!(path === p || path.startsWith(p + '/'))) return false;
   return q ? new URLSearchParams(search).get('tab') === new URLSearchParams(q).get('tab') : true;
 }

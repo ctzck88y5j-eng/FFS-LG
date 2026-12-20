@@ -1,0 +1,195 @@
+import type { ReactNode } from 'react';
+import { Navigate, Route, useLocation } from 'react-router-dom';
+import { AccountStatement } from '../AccountStatement';
+import { TreasuryAnalytics } from '../analytics/ModuleAnalytics';
+import { Netting } from '../Netting';
+import { CustomerOpenItems, SupplierOpenItems } from '../OpenItems';
+import { SupplierPayments } from '../Purchases';
+import { Aging, Recap, Saft, Vat } from '../Reports';
+import { Accounts, Forecast, Movements, Reconciliation } from '../Treasury';
+import { BalanceSheet, ChartOfAccounts, IncomeStatement, JournalEntries, Journals, TrialBalance } from './Accounting';
+import { Evolution, Margins, Ratios } from './Analysis';
+import { Capex, FixedAssets, Leases, Vehicles } from './Assets';
+import { FinHead, usePeriod } from './common';
+import { FinanceDashboard } from './Dashboard';
+import { CashFlow, Commitments, CreditRisk, Loans, Overdue, PayablesAging, PaymentCalendar } from './Operations';
+import { BreakEven, BudgetControl, Budgets, CostCenters, CostStructure, Profitability, Scenarios } from './Planning';
+import { FiscalCalendar, Irc, TaxesPayable, VatPeriods, Withholdings } from './Tax';
+
+/** Página antiga com título do Financeiro */
+const Titled = ({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) => (
+  <>
+    <FinHead title={title} sub={sub} />
+    {children}
+  </>
+);
+/** Relatórios antigos que precisam de um intervalo de datas */
+function WithPeriod({ title, sub, render }: { title: string; sub?: string; render: (from: string, to: string) => ReactNode }) {
+  const p = usePeriod();
+  return (
+    <>
+      <FinHead title={title} sub={sub} />
+      {p.bar}
+      {render(p.from, p.to)}
+    </>
+  );
+}
+
+type Item = { path: string; label: string; element: ReactNode; role?: 'MANAGER' | 'ADMIN' };
+type Group = { label: string; items: Item[] };
+
+const M = 'MANAGER' as const;
+export const FINANCE: Group[] = [
+  {
+    label: '🗂️ Contabilidade',
+    items: [
+      { path: 'contabilidade/plano', label: '📚 Plano de contas e parâmetros', element: <ChartOfAccounts />, role: M },
+      { path: 'contabilidade/lancamentos', label: '✍️ Lançamentos', element: <JournalEntries />, role: M },
+      { path: 'contabilidade/diarios', label: '📒 Diários', element: <Journals />, role: M },
+      { path: 'contabilidade/balancete', label: '⚖️ Balancetes', element: <TrialBalance />, role: M },
+      { path: 'contabilidade/balanco', label: '🏛️ Balanço', element: <BalanceSheet />, role: M },
+      { path: 'contabilidade/resultados', label: '📈 Demonstração de resultados', element: <IncomeStatement />, role: M },
+      {
+        path: 'contabilidade/saft',
+        label: '📤 SAF-T para o contabilista',
+        element: <WithPeriod title="📤 SAF-T (PT)" sub="Ficheiro para o contabilista ou para a AT" render={(f, t) => <Saft from={f} to={t} />} />,
+        role: M,
+      },
+    ],
+  },
+  {
+    label: '📥 Contas a receber',
+    items: [
+      { path: 'receber/conta-corrente', label: '📒 Contas correntes de clientes', element: <AccountStatement kind="customer" key="c" /> },
+      { path: 'receber/pendentes', label: '⏳ Faturas por liquidar', element: <CustomerOpenItems /> },
+      { path: 'receber/vencidas', label: '⏰ Dívidas vencidas', element: <Overdue /> },
+      { path: 'receber/antiguidade', label: '⏱️ Antiguidade de saldos (aging)', element: <Titled title="⏱️ Antiguidade de saldos de clientes">{<Aging />}</Titled> },
+      { path: 'receber/risco', label: '🛡️ Limites de crédito e risco', element: <CreditRisk /> },
+      { path: 'receber/encontro-contas', label: '🔄 Encontro de contas', element: <Netting key="r" /> },
+    ],
+  },
+  {
+    label: '📤 Contas a pagar',
+    items: [
+      { path: 'pagar/conta-corrente', label: '📒 Contas correntes de fornecedores', element: <AccountStatement kind="supplier" key="s" /> },
+      { path: 'pagar/pendentes', label: '⏳ Faturas por pagar', element: <SupplierOpenItems /> },
+      { path: 'pagar/pagamentos', label: '💸 Pagamentos', element: <SupplierPayments /> },
+      { path: 'pagar/calendario', label: '🗓️ Calendário de pagamentos', element: <PaymentCalendar /> },
+      { path: 'pagar/antiguidade', label: '⏱️ Antiguidade de saldos', element: <PayablesAging /> },
+      { path: 'pagar/compromissos', label: '📌 Compromissos', element: <Commitments /> },
+      { path: 'pagar/encontro-contas', label: '🔄 Encontro de contas', element: <Netting key="p" /> },
+    ],
+  },
+  {
+    label: '💶 Tesouraria',
+    items: [
+      { path: 'tesouraria/contas', label: '🏦 Contas bancárias', element: <Titled title="🏦 Contas bancárias e caixa">{<Accounts />}</Titled>, role: M },
+      {
+        path: 'tesouraria/caixa',
+        label: '💵 Caixa',
+        element: (
+          <Titled title="💵 Caixa" sub="Movimentos das contas de caixa">
+            {<Movements cash />}
+          </Titled>
+        ),
+        role: M,
+      },
+      { path: 'tesouraria/movimentos', label: '↔️ Movimentos', element: <Titled title="↔️ Movimentos de tesouraria">{<Movements />}</Titled>, role: M },
+      { path: 'tesouraria/conciliacao', label: '✅ Reconciliação bancária', element: <Titled title="✅ Reconciliação bancária">{<Reconciliation />}</Titled>, role: M },
+      { path: 'tesouraria/cash-flow', label: '💧 Cash flow', element: <CashFlow />, role: M },
+      { path: 'tesouraria/previsao', label: '🔮 Previsão de tesouraria', element: <Titled title="🔮 Previsão de tesouraria">{<Forecast />}</Titled>, role: M },
+      { path: 'tesouraria/financiamentos', label: '🏦 Financiamentos', element: <Loans />, role: M },
+      { path: 'tesouraria/analise', label: '📊 Análise de tesouraria', element: <TreasuryAnalytics />, role: M },
+    ],
+  },
+  {
+    label: '🏛️ Fiscalidade',
+    items: [
+      { path: 'fiscal/iva', label: '🧾 IVA', element: <VatPeriods /> },
+      { path: 'fiscal/mapa-iva', label: '🧮 Mapa de IVA', element: <WithPeriod title="🧮 Mapa de IVA" sub="IVA das vendas por taxa" render={(f, t) => <Vat from={f} to={t} />} /> },
+      {
+        path: 'fiscal/recapitulativo',
+        label: '📋 Mapa recapitulativo',
+        element: <WithPeriod title="📋 Mapa recapitulativo de vendas" render={(f, t) => <Recap from={f} to={t} />} />,
+      },
+      { path: 'fiscal/irc', label: '🏢 IRC', element: <Irc /> },
+      { path: 'fiscal/retencoes', label: '✂️ Retenções na fonte', element: <Withholdings /> },
+      { path: 'fiscal/impostos', label: '💶 Impostos a pagar', element: <TaxesPayable /> },
+      { path: 'fiscal/calendario', label: '📅 Calendário fiscal', element: <FiscalCalendar key="c" /> },
+      { path: 'fiscal/obrigacoes', label: '📤 Obrigações declarativas', element: <FiscalCalendar declarations key="d" /> },
+    ],
+  },
+  {
+    label: '📋 Orçamentos e previsões',
+    items: [
+      { path: 'orcamentos/lista', label: '📋 Orçamento anual e mensal', element: <Budgets />, role: M },
+      { path: 'orcamentos/controlo', label: '🎯 Real vs. orçamentado e forecast', element: <BudgetControl />, role: M },
+      { path: 'orcamentos/cenarios', label: '🧪 Simulação de cenários', element: <Scenarios />, role: M },
+    ],
+  },
+  {
+    label: '🎛️ Controlo de gestão',
+    items: [
+      { path: 'gestao/centros', label: '🏷️ Centros de custo e de lucro', element: <CostCenters />, role: M },
+      { path: 'gestao/rentabilidade', label: '💹 Rentabilidade por unidade', element: <Profitability />, role: M },
+      { path: 'gestao/custos', label: '🧱 Custos fixos/variáveis e diretos/indiretos', element: <CostStructure />, role: M },
+      { path: 'gestao/equilibrio', label: '⚖️ Ponto de equilíbrio', element: <BreakEven />, role: M },
+    ],
+  },
+  {
+    label: '🏗️ Ativos e património',
+    items: [
+      { path: 'ativos/imobilizado', label: '🏗️ Imobilizado e depreciações', element: <FixedAssets />, role: M },
+      { path: 'ativos/viaturas', label: '🚚 Viaturas e equipamentos', element: <Vehicles />, role: M },
+      { path: 'ativos/leasing', label: '📃 Leasing e renting', element: <Leases />, role: M },
+      { path: 'ativos/capex', label: '📐 CAPEX', element: <Capex />, role: M },
+    ],
+  },
+  {
+    label: '🔍 Análises financeiras',
+    items: [
+      { path: 'analises/margens', label: '📊 Margens, EBITDA e EBIT', element: <Margins />, role: M },
+      { path: 'analises/racios', label: '🧮 Liquidez, solvabilidade, endividamento e rentabilidade', element: <Ratios />, role: M },
+      { path: 'analises/evolucao', label: '📉 Evolução de resultados', element: <Evolution />, role: M },
+    ],
+  },
+];
+
+/** Entradas do menu "Financeiro" */
+export const FINANCE_MENU = [
+  { to: '/financeiro', label: '📊 Dashboard financeiro', role: M },
+  ...FINANCE.map((g) => ({ label: g.label, children: g.items.map((i) => ({ to: `/financeiro/${i.path}`, label: i.label, role: i.role })) })),
+];
+
+/** Endereços antigos → novos (mantém os filtros do endereço) */
+const OLD: Record<string, string> = {
+  '/vendas/pendentes': '/financeiro/receber/pendentes',
+  '/vendas/conta-corrente': '/financeiro/receber/conta-corrente',
+  '/vendas/encontro-contas': '/financeiro/receber/encontro-contas',
+  '/compras/pendentes': '/financeiro/pagar/pendentes',
+  '/compras/conta-corrente': '/financeiro/pagar/conta-corrente',
+  '/compras/encontro-contas': '/financeiro/pagar/encontro-contas',
+  '/compras/pagamentos': '/financeiro/pagar/pagamentos',
+  '/analise/tesouraria': '/financeiro/tesouraria/analise',
+};
+const TREASURY_TAB: Record<string, string> = { contas: 'contas', movimentos: 'movimentos', conciliacao: 'conciliacao', previsao: 'previsao' };
+
+function Moved() {
+  const { pathname, search } = useLocation();
+  const sp = new URLSearchParams(search);
+  if (pathname === '/tesouraria') {
+    const tab = TREASURY_TAB[sp.get('tab') ?? 'contas'] ?? 'contas';
+    sp.delete('tab');
+    const rest = sp.toString();
+    return <Navigate to={`/financeiro/tesouraria/${tab}${rest ? `?${rest}` : ''}`} replace />;
+  }
+  return <Navigate to={`${OLD[pathname] ?? '/financeiro'}${search}`} replace />;
+}
+
+export function financeRoutes() {
+  return [
+    <Route key="fin" path="financeiro" element={<FinanceDashboard />} />,
+    ...FINANCE.flatMap((g) => g.items.map((i) => <Route key={i.path} path={`financeiro/${i.path}`} element={i.element} />)),
+    ...[...Object.keys(OLD), '/tesouraria'].map((p) => <Route key={p} path={p.slice(1)} element={<Moved />} />),
+  ];
+}
