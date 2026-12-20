@@ -7,7 +7,7 @@ import { useAuth } from '../lib/auth';
 import { eur, n2, qty, today } from '../lib/format';
 import { DataTable, Field, PageHead, Tabs, useAction } from '../components/ui';
 
-type Tab = 'vendas' | 'saldos' | 'iva' | 'saft';
+type Tab = 'vendas' | 'saldos' | 'iva' | 'recap' | 'saft';
 const DIMS: Record<string, string> = {
   salesperson: 'Vendedor',
   brand: 'Marca',
@@ -37,6 +37,7 @@ export function Reports() {
           ['vendas', 'Vendas por dimensão'],
           ['saldos', 'Antiguidade de saldos'],
           ['iva', 'Mapa de IVA'],
+          ['recap', 'Mapa recapitulativo'],
           ['saft', 'SAF-T (PT)'],
         ]}
       />
@@ -53,6 +54,7 @@ export function Reports() {
       {tab === 'vendas' && <SalesByDim from={from} to={to} />}
       {tab === 'saldos' && <Aging />}
       {tab === 'iva' && <Vat from={from} to={to} />}
+      {tab === 'recap' && <Recap from={from} to={to} />}
       {tab === 'saft' && <Saft from={from} to={to} />}
     </>
   );
@@ -176,5 +178,97 @@ function Saft({ from, to }: { from: string; to: string }) {
         Descarregar SAF-T de {from} a {to}
       </button>
     </div>
+  );
+}
+
+const SCOPES: Record<string, string> = {
+  all: 'Todos os clientes',
+  national: 'Clientes nacionais',
+  intra: 'Clientes da UE (Declaração Recapitulativa)',
+  extra: 'Clientes fora da UE (exportações)',
+};
+
+function Recap({ from, to }: { from: string; to: string }) {
+  const [scope, setScope] = useState('all');
+  const [min, setMin] = useState('0');
+  const { data } = useQuery({ queryKey: ['recap', from, to, scope, min], queryFn: () => get('/reports/recap' + qs({ from, to, scope, min })) });
+  const intra = scope === 'intra';
+  const t = data?.totals ?? {};
+  const cols: any[] = [
+    { h: 'NIF', r: (r: any) => (r.finalConsumer ? '—' : intra ? r.vatNumber : r.taxId) },
+    { h: 'Cliente', r: (r: any) => (r.finalConsumer ? <span className="muted">{r.name}</span> : r.name) },
+    { h: 'País', r: (r: any) => r.country },
+    { h: 'Docs.', num: true, r: (r: any) => (r.credits ? `${r.docs} (−${r.credits} NC)` : r.docs) },
+  ];
+  if (intra)
+    cols.push(
+      { h: 'Bens (art.º 14.º RITI)', num: true, r: (r: any) => eur(r.intraGoods) },
+      { h: 'Serviços (art.º 6.º CIVA)', num: true, r: (r: any) => eur(r.intraServices) },
+      { h: 'Outras isentas', num: true, r: (r: any) => eur(r.baseIse - r.intraGoods - r.intraServices) },
+    );
+  else
+    cols.push(
+      { h: 'Base taxa normal', num: true, r: (r: any) => eur(r.baseNor) },
+      { h: 'Base taxa intermédia', num: true, r: (r: any) => eur(r.baseInt) },
+      { h: 'Base taxa reduzida', num: true, r: (r: any) => eur(r.baseRed) },
+      { h: 'Isento / 0%', num: true, r: (r: any) => eur(r.baseIse) },
+    );
+  cols.push(
+    { h: 'Total sem IVA', num: true, r: (r: any) => <strong>{eur(r.base)}</strong> },
+    { h: 'IVA', num: true, r: (r: any) => eur(r.tax) },
+    { h: 'Total com IVA', num: true, r: (r: any) => eur(r.total) },
+  );
+  const footKeys = intra ? ['intraGoods', 'intraServices', 'other', 'base', 'tax', 'total'] : ['baseNor', 'baseInt', 'baseRed', 'baseIse', 'base', 'tax', 'total'];
+  return (
+    <>
+      <div className="card row" style={{ marginBottom: 16, alignItems: 'flex-end' }}>
+        <Field label="Clientes">
+          <select className="an-sel" value={scope} onChange={(e) => setScope(e.target.value)}>
+            {Object.entries(SCOPES).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Só clientes com vendas a partir de (€, sem IVA)">
+          <select className="an-sel" value={min} onChange={(e) => setMin(e.target.value)}>
+            <option value="0">Todos</option>
+            <option value="1000">1 000 €</option>
+            <option value="5000">5 000 €</option>
+            <option value="25000">25 000 €</option>
+          </select>
+        </Field>
+        {data && (
+          <p className="muted small" style={{ margin: 0 }}>
+            {data.listedCustomers} de {data.customers} clientes · total do período {eur(data.grand.base)} sem IVA
+            {data.listedCustomers < data.customers && ` (listados ${eur(t.base)})`}
+          </p>
+        )}
+      </div>
+      <div className="card flush">
+        <DataTable
+          rows={data?.rows}
+          columns={cols}
+          footer={
+            data?.rows?.length ? (
+              <tr className="total">
+                <td colSpan={4}>Total ({data.listedCustomers} clientes)</td>
+                {footKeys.map((k) => (
+                  <td key={k} className="num">
+                    {eur(k === 'other' ? t.baseIse - t.intraGoods - t.intraServices : t[k])}
+                  </td>
+                ))}
+              </tr>
+            ) : undefined
+          }
+        />
+        <p className="muted small" style={{ padding: '0 12px 12px' }}>
+          {intra
+            ? 'Base para a Declaração Recapitulativa (Portal das Finanças → IVA → Declaração Recapitulativa): vendas isentas a sujeitos passivos de outros Estados-membros, identificados pelo número de IVA intracomunitário (confirme-o no VIES). Entrega até ao dia 20 do mês seguinte ao período.'
+            : 'Vendas líquidas por cliente (faturas, faturas simplificadas, faturas-recibo e notas de débito, menos notas de crédito; documentos anulados excluídos). Os consumidores finais sem NIF aparecem agrupados. Serve para conferir com o e-Fatura e para o contabilista.'}
+        </p>
+      </div>
+    </>
   );
 }

@@ -72,6 +72,7 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
     items: [
       { to: '/relatorios?tab=saft', label: 'SAF-T para o contabilista', role: 'MANAGER' },
       { to: '/relatorios?tab=iva', label: 'Mapa de IVA' },
+      { to: '/relatorios?tab=recap', label: 'Mapa recapitulativo de vendas' },
       { to: '/relatorios?tab=saldos', label: 'Antiguidade de saldos' },
       { label: 'Plano de contas e lançamentos' },
       { label: 'Declaração periódica de IVA' },
