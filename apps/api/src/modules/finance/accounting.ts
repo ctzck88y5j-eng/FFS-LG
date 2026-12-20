@@ -293,18 +293,16 @@ export class AccountingService {
         .insert(journalEntries)
         .values({ companyId: ctx.companyId, journal, number: m + 1, date: dto.date, description: dto.description.trim(), createdBy: user.id })
         .returning();
-      await tx
-        .insert(journalLines)
-        .values(
-          dto.lines.map((l) => ({
-            entryId: e.id,
-            account: l.account,
-            debit: new Decimal(l.debit || 0).toFixed(2),
-            credit: new Decimal(l.credit || 0).toFixed(2),
-            description: l.description ?? '',
-            costCenterId: l.costCenterId || null,
-          })),
-        );
+      await tx.insert(journalLines).values(
+        dto.lines.map((l) => ({
+          entryId: e.id,
+          account: l.account,
+          debit: new Decimal(l.debit || 0).toFixed(2),
+          credit: new Decimal(l.credit || 0).toFixed(2),
+          description: l.description ?? '',
+          costCenterId: l.costCenterId || null,
+        })),
+      );
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'journal_entry', entityId: e.id }, tx);
       return e;
     });
@@ -320,18 +318,16 @@ export class AccountingService {
     await this.db.transaction(async (tx) => {
       await tx.update(journalEntries).set({ date: dto.date, description: dto.description.trim() }).where(eq(journalEntries.id, id));
       await tx.delete(journalLines).where(eq(journalLines.entryId, id));
-      await tx
-        .insert(journalLines)
-        .values(
-          dto.lines.map((l) => ({
-            entryId: id,
-            account: l.account,
-            debit: new Decimal(l.debit || 0).toFixed(2),
-            credit: new Decimal(l.credit || 0).toFixed(2),
-            description: l.description ?? '',
-            costCenterId: l.costCenterId || null,
-          })),
-        );
+      await tx.insert(journalLines).values(
+        dto.lines.map((l) => ({
+          entryId: id,
+          account: l.account,
+          debit: new Decimal(l.debit || 0).toFixed(2),
+          credit: new Decimal(l.credit || 0).toFixed(2),
+          description: l.description ?? '',
+          costCenterId: l.costCenterId || null,
+        })),
+      );
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'journal_entry', entityId: id }, tx);
     });
     return { ok: true };

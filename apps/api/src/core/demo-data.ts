@@ -1,8 +1,14 @@
+import { addMonths } from '../modules/finance/calc';
+import { AnalysisService } from '../modules/finance/analysis';
+import { AssetsService } from '../modules/finance/assets';
+import { OperationsService } from '../modules/finance/operations';
+import { PlanningService } from '../modules/finance/planning';
 import { ensureSalesEmployees } from '../modules/hr/sales-staff';
+import { TreasuryService } from '../modules/treasury/treasury.service';
 import { randomUUID } from 'node:crypto';
 import { Controller, Injectable, Post } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
-import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../common/auth.decorators';
+import { type AuthUser, Company, type CompanyContext, type Role, CurrentUser, Roles } from '../common/auth.decorators';
 import { bad } from '../common/errors';
 import { addDays, todayIso } from '../common/util';
 import { type Database, InjectDb, type Tx } from '../database/database.module';
@@ -239,7 +245,113 @@ const MIX: Record<string, Record<string, number>> = {
 
 @Injectable()
 export class DemoDataService {
-  constructor(@InjectDb() private readonly db: Database) {}
+  constructor(
+    @InjectDb() private readonly db: Database,
+    private readonly ops: OperationsService,
+    private readonly assets: AssetsService,
+    private readonly planning: PlanningService,
+    private readonly analysis: AnalysisService,
+    private readonly treasury: TreasuryService,
+  ) {}
+
+  /** Exemplos do Financeiro: imobilizado pago, empréstimo com prestações, renting, centros, orçamento e acerto do inventário */
+  private async seedFinance(companyId: string, user: AuthUser, historyStart: string, end: string) {
+    const ctx = { companyId, role: 'ADMIN' as Role, salespersonId: null } as CompanyContext;
+    const [acc] = await this.db
+      .select()
+      .from(treasuryAccounts)
+      .where(and(eq(treasuryAccounts.companyId, companyId), eq(treasuryAccounts.isDefault, true)));
+    const account = acc ?? (await this.db.select().from(treasuryAccounts).where(eq(treasuryAccounts.companyId, companyId)))[0];
+    const veh = await this.db.select().from(vehicles).where(eq(vehicles.companyId, companyId));
+    const buy = addDays(historyStart, 10);
+    const items: Array<[string, string, string, string, string, string | null]> = [
+      ['EQ-001', 'Empilhador elétrico', '433', '18500', '8', null],
+      ['EQ-002', 'Estantes e racks do armazém', '433', '12400', '8', null],
+      ['INF-001', 'Computadores e impressoras', '435', '4800', '4', null],
+      ['SW-001', 'Licenças de software', '442', '2600', '3', null],
+      ...veh
+        .slice(0, 2)
+        .map((v, i): [string, string, string, string, string, string | null] => [`VIA-00${i + 1}`, `${v.description} ${v.plate}`, '434', i ? '24500' : '31800', '4', v.id]),
+    ];
+    for (const [code, description, account_, value, life, vehicleId] of items) {
+      await this.assets.save(ctx, user, {
+        code,
+        description,
+        account: account_,
+        acquisitionDate: buy,
+        value,
+        residual: '0',
+        lifeYears: life,
+        vehicleId,
+        supplierName: 'Fornecedor de investimento',
+      });
+      if (account)
+        await this.db.transaction((tx) =>
+          this.treasury.record(tx, {
+            companyId,
+            accountId: account.id,
+            date: buy,
+            amount: String(-Number(value)),
+            description: `Pagamento de investimento: ${description}`,
+            category: 'Investimentos',
+            originType: 'MANUAL',
+            userId: user.id,
+          }),
+        );
+    }
+    if (account) {
+      const loan = await this.ops.saveLoan(ctx, user, {
+        name: 'Financiamento de investimento',
+        lender: 'Banco de demonstração',
+        accountId: account.id,
+        principal: '60000',
+        annualRate: '4.5',
+        startDate: historyStart,
+        firstPaymentDate: addDays(historyStart, 30),
+        termMonths: 60,
+        method: 'FRENCH',
+        recordDisbursement: true,
+      });
+      const full = await this.ops.loan(companyId, loan.id);
+      for (const i of full.schedule.filter((x: any) => x.date <= end)) await this.ops.payInstallment(ctx, user, loan.id, { n: i.n });
+      const rentStart = addDays(end, -200);
+      await this.assets.saveLease(ctx, user, {
+        kind: 'RENTING',
+        description: 'Viatura comercial',
+        lessor: 'Renting de demonstração',
+        startDate: rentStart,
+        months: 48,
+        monthly: '465',
+        residual: '0',
+      });
+      for (let k = 0, d = rentStart; d <= end; k++, d = addMonths(rentStart, k))
+        await this.db.transaction((tx) =>
+          this.treasury.record(tx, {
+            companyId,
+            accountId: account.id,
+            date: d,
+            amount: '-571.95',
+            description: 'Renting viatura comercial',
+            category: 'Rendas',
+            originType: 'MANUAL',
+            userId: user.id,
+          }),
+        );
+    }
+    const fams = await this.db.select().from(productFamilies).where(eq(productFamilies.companyId, companyId));
+    const tops = fams.filter((f) => !f.parentId).slice(0, 4);
+    for (const [i, f] of tops.entries()) await this.planning.saveCenter(ctx, { code: `CL${i + 1}`, name: f.name, type: 'PROFIT', familyIds: [f.id] });
+    await this.planning.saveCenter(ctx, { code: 'LOG', name: 'Logística e armazém', type: 'COST', departments: ['Logística e armazém'] });
+    await this.planning.saveCenter(ctx, {
+      code: 'ADM',
+      name: 'Administrativo e financeiro',
+      type: 'COST',
+      departments: ['Financeiro e contabilidade', 'Administrativo', 'Direção'],
+    });
+    await this.analysis.inventoryAdjust(ctx, user, { date: historyStart }).catch(() => null);
+    const y = Number(end.slice(0, 4));
+    await this.planning.budgetFromActual(ctx, user, { year: y, name: `Orçamento ${y}`, revenueGrowth: '60', costGrowth: '50' }).catch(() => null);
+  }
 
   private async insert(tx: Tx, table: any, rows: any[]) {
     for (let i = 0; i < rows.length; i += 400) await tx.insert(table).values(rows.slice(i, i + 400));
@@ -269,7 +381,7 @@ export class DemoDataService {
     }
     const historyStart = monthStart(startY, startM);
 
-    return this.db.transaction(async (tx) => {
+    const res = await this.db.transaction(async (tx) => {
       const [wh] = await tx
         .select()
         .from(warehouses)
@@ -1325,6 +1437,8 @@ export class DemoDataService {
         payrollRuns: runs.length,
       };
     });
+    await this.seedFinance(companyId, user, historyStart, end);
+    return res;
   }
 }
 

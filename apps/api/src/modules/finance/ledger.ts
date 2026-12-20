@@ -113,6 +113,7 @@ export const DEFAULT_CATEGORY_ACCOUNTS: Record<string, string> = {
   'Prestação de financiamento': '251',
   Juros: '691',
   Capital: '51',
+  Investimentos: '2711',
 };
 
 export type Period = { from?: string | null; to: string };

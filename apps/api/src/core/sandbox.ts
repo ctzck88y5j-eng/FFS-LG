@@ -1,3 +1,4 @@
+import { FinanceModule } from '../modules/finance/finance.module';
 import { DemoDataController, DemoDataService } from './demo-data';
 import { Controller, Delete, Get, Injectable, Module, Post } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
@@ -27,6 +28,9 @@ export const CHILD_TABLES: Record<string, { fk: string; parent: string }> = {
   supplier_payment_lines: { fk: 'payment_id', parent: 'supplier_payments' },
   payslips: { fk: 'run_id', parent: 'payroll_runs' },
   stock_count_lines: { fk: 'count_id', parent: 'stock_counts' },
+  journal_lines: { fk: 'entry_id', parent: 'journal_entries' },
+  budget_lines: { fk: 'budget_id', parent: 'budgets' },
+  loan_payments: { fk: 'loan_id', parent: 'loans' },
 };
 /** Tabelas globais ou que não se copiam */
 export const SKIP = new Set(['companies', 'users', 'exemption_reasons', 'audit_logs', '__drizzle_migrations', 'at_settings', 'at_submissions']);
@@ -204,7 +208,7 @@ export class SandboxController {
   }
 }
 
-@Module({ providers: [SandboxService, DemoDataService], controllers: [SandboxController, DemoDataController] })
+@Module({ imports: [FinanceModule], providers: [SandboxService, DemoDataService], controllers: [SandboxController, DemoDataController] })
 export class SandboxModule {}
 
 /** Indica se a empresa é de testes (para PDF e SAF-T). */

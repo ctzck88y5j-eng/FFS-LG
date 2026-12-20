@@ -10,6 +10,6 @@ import { TaxController, TaxService } from './tax';
 @Module({
   controllers: [AccountingController, OperationsController, AssetsController, TaxController, PlanningController, AnalysisController],
   providers: [LedgerService, AccountingService, OperationsService, AssetsService, TaxService, PlanningService, AnalysisService],
-  exports: [LedgerService, AccountingService],
+  exports: [LedgerService, AccountingService, OperationsService, AssetsService, PlanningService, AnalysisService],
 })
 export class FinanceModule {}
