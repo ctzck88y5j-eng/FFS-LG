@@ -378,6 +378,159 @@ export class SalesAnalyticsService {
     return { net: t.map((x) => x.net), margin: t.map((x) => x.margin), qty: t.map((x) => x.qty) };
   }
 
+  /**
+   * Evolução mensal por dimensão (cliente, parceiro, marca, família, vendedor, estabelecimento, artigo, localidade):
+   * os últimos N meses até à data final, com o mesmo período do ano anterior, tendência e variação.
+   */
+  async evolution(companyId: string, f: SalesFilter & { dim?: string; months?: string; metric?: string }) {
+    const P = parsePeriod(f);
+    const nMonths = Math.min(Math.max(Number(f.months) || 12, 3), 36);
+    const end = P.to.slice(0, 7);
+    const [ey, em] = end.split('-').map(Number);
+    const months: string[] = [];
+    for (let i = nMonths - 1; i >= 0; i--) {
+      const d = new Date(Date.UTC(ey, em - 1 - i, 1));
+      months.push(d.toISOString().slice(0, 7));
+    }
+    const from = `${months[0]}-01`;
+    const to = P.to;
+    const pfrom = `${Number(months[0].slice(0, 4)) - 1}${months[0].slice(4)}-01`;
+    const [ty, tm, td] = to.split('-').map(Number);
+    const pto = new Date(Date.UTC(ty - 1, tm - 1, Math.min(td, new Date(Date.UTC(ty - 1, tm, 0)).getUTCDate()))).toISOString().slice(0, 10);
+    const fams = await this.db.select().from(productFamilies).where(eq(productFamilies.companyId, companyId));
+    const tree = buildTree(fams);
+    const W = await this.dims(companyId, f, tree);
+    const dim = f.dim ?? 'customer';
+    const KEY: Record<string, string> = {
+      customer: `coalesce(d.customer_id::text, 'none')`,
+      partner: `coalesce(p.partner_id::text, 'none')`,
+      brand: `coalesce(p.brand_id::text, 'none')`,
+      family: `coalesce(p.family_id::text, 'none')`,
+      salesperson: `coalesce(d.salesperson_id::text, 'none')`,
+      site: `coalesce(d.site_id::text, 'none')`,
+      product: `coalesce(l.product_id::text, 'none')`,
+      city: `coalesce(nullif(s.city, ''), nullif(c.city, ''), nullif(d.customer_city, ''), '(sem localidade)')`,
+      siteType: `coalesce(nullif(s.type, ''), nullif(c.segment, ''), '(sem tipo)')`,
+    };
+    if (!KEY[dim]) throw new Error('Dimensão inválida');
+    const metric = f.metric === 'margin' ? 'margin' : f.metric === 'qty' ? 'qty' : 'net';
+    const data = await rows<{ k: string; label: string | null; m: string; net: string; cost: string; qty: string }>(
+      this.db,
+      sql`select ${sql.raw(KEY[dim])} as k, max(case ${sql.raw(`'${dim}'`)} when 'customer' then d.customer_name when 'site' then d.site_name || ' — ' || d.customer_name when 'product' then l.product_code || ' · ' || l.description else null end) as label,
+            to_char(d.date, 'YYYY-MM') as m, sum(${SIGN} * l.net_amount) as net, sum(${SIGN} * l.quantity * l.unit_cost) as cost, sum(${SIGN} * l.quantity) as qty
+          from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id left join customers c on c.id = d.customer_id left join customer_sites s on s.id = d.site_id
+          where ${W} and ((d.date between ${from} and ${to}) or (d.date between ${pfrom} and ${pto}))
+          group by 1, 3`,
+    );
+    // nomes
+    const [brandList, partnerList, spList] = await Promise.all([
+      this.db.select({ id: brands.id, name: brands.name }).from(brands).where(eq(brands.companyId, companyId)),
+      this.db.select({ id: partners.id, name: partners.name }).from(partners).where(eq(partners.companyId, companyId)),
+      this.db.select({ id: salespeople.id, name: salespeople.name }).from(salespeople).where(eq(salespeople.companyId, companyId)),
+    ]);
+    const famById = new Map(tree.map((t) => [t.id, t]));
+    const level = f.familyId && famById.has(f.familyId) ? famById.get(f.familyId)!.level + 1 : 0;
+    const famRoot = (id: string) => {
+      let node = famById.get(id);
+      if (!node) return { id: 'none', label: '(sem família)' };
+      while (node.level > level && node.parentId && famById.has(node.parentId)) node = famById.get(node.parentId)!;
+      return { id: node.id, label: node.name };
+    };
+    const names = new Map<string, string>([...brandList, ...partnerList, ...spList].map((x) => [x.id, x.name]));
+    const NONE: Record<string, string> = {
+      customer: '(sem cliente)',
+      partner: '(sem parceiro)',
+      brand: '(sem marca)',
+      family: '(sem família)',
+      salesperson: '(sem vendedor)',
+      site: '(sem estabelecimento)',
+      product: '(sem artigo)',
+    };
+    const val = (r: { net: string; cost: string; qty: string }) => (metric === 'margin' ? n(r.net) - n(r.cost) : metric === 'qty' ? n(r.qty) : n(r.net));
+    const byKey = new Map<string, { id: string; label: string; cur: Map<string, number>; prev: Map<string, number> }>();
+    for (const r of data) {
+      let id = r.k;
+      let label = r.label ?? '';
+      if (dim === 'family') ({ id, label } = famRoot(r.k));
+      else if (['partner', 'brand', 'salesperson'].includes(dim)) label = names.get(r.k) ?? '';
+      else if (['city', 'siteType'].includes(dim)) label = r.k;
+      if (id === 'none') label = NONE[dim] ?? id;
+      const e = byKey.get(id) ?? { id, label, cur: new Map(), prev: new Map() };
+      if (!e.label && label) e.label = label;
+      const isCur = r.m >= months[0];
+      const mm = isCur ? r.m : `${Number(r.m.slice(0, 4)) + 1}${r.m.slice(4)}`;
+      const target = isCur ? e.cur : e.prev;
+      target.set(mm, (target.get(mm) ?? 0) + val(r));
+      byKey.set(id, e);
+    }
+    const half = Math.floor(nMonths / 2);
+    const out = [...byKey.values()].map((e) => {
+      const values = months.map((m) => round2(e.cur.get(m) ?? 0));
+      const prevValues = months.map((m) => round2(e.prev.get(m) ?? 0));
+      const total = values.reduce((a, b) => a + b, 0);
+      const prevTotal = prevValues.reduce((a, b) => a + b, 0);
+      // tendência: declive da reta (mínimos quadrados) em % da média mensal
+      const mean = total / nMonths;
+      const xm = (nMonths - 1) / 2;
+      let num = 0;
+      let den = 0;
+      values.forEach((y, x) => {
+        num += (x - xm) * (y - mean);
+        den += (x - xm) ** 2;
+      });
+      const slope = den ? num / den : 0;
+      const recent = values.slice(-3).reduce((a, b) => a + b, 0);
+      const before = values.slice(-6, -3).reduce((a, b) => a + b, 0);
+      const firstHalf = values.slice(0, half).reduce((a, b) => a + b, 0);
+      const secondHalf = values.slice(half).reduce((a, b) => a + b, 0);
+      const activeMonths = values.filter((v) => v !== 0).length;
+      const lastActive =
+        months[
+          values
+            .map((v, i) => (v !== 0 ? i : -1))
+            .filter((i) => i >= 0)
+            .pop() ?? -1
+        ] ?? null;
+      return {
+        id: e.id,
+        label: e.label || e.id,
+        values,
+        prevValues,
+        total: round2(total),
+        prevTotal: round2(prevTotal),
+        growth: growth(total, prevTotal),
+        trendPct: mean ? round2((slope / mean) * 100) : null,
+        last3vsPrev3: growth(recent, before),
+        halfGrowth: growth(secondHalf, firstHalf),
+        activeMonths,
+        lastActive,
+      };
+    });
+    out.sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
+    const grand = months.map((_, i) => round2(out.reduce((s2, r) => s2 + r.values[i], 0)));
+    const grandPrev = months.map((_, i) => round2(out.reduce((s2, r) => s2 + r.prevValues[i], 0)));
+    const total = grand.reduce((a, b) => a + b, 0);
+    const prevTotal = grandPrev.reduce((a, b) => a + b, 0);
+    // em destaque: os que mais crescem e os que mais caem (em valor), com base relevante
+    const movers = out.filter((r) => r.prevTotal !== 0 || r.total !== 0).map((r) => ({ id: r.id, label: r.label, delta: round2(r.total - r.prevTotal), growth: r.growth }));
+    return {
+      dim,
+      metric,
+      months,
+      rows: out.slice(0, 200),
+      count: out.length,
+      total: { values: grand, prevValues: grandPrev, total: round2(total), prevTotal: round2(prevTotal), growth: growth(total, prevTotal) },
+      risers: [...movers]
+        .sort((a, b) => b.delta - a.delta)
+        .slice(0, 8)
+        .filter((r) => r.delta > 0),
+      fallers: [...movers]
+        .sort((a, b) => a.delta - b.delta)
+        .slice(0, 8)
+        .filter((r) => r.delta < 0),
+    };
+  }
+
   /** Segmentação RFM (recência, frequência, valor) dos clientes nos 12 meses até à data final. */
   async rfm(companyId: string, f: SalesFilter) {
     const P = parsePeriod(f);

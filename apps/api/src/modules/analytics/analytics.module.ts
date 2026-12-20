@@ -12,6 +12,9 @@ export class AnalyticsController {
   @Get('sales') salesAnalysis(@Company() c: CompanyContext, @Query() f: SalesFilter) {
     return this.sales.analyse(c.companyId, f);
   }
+  @Get('sales/evolution') evolution(@Company() c: CompanyContext, @Query() f: SalesFilter & { dim?: string; months?: string; metric?: string }) {
+    return this.sales.evolution(c.companyId, f);
+  }
   @Get('sales/rfm') rfm(@Company() c: CompanyContext, @Query() f: SalesFilter) {
     return this.sales.rfm(c.companyId, f);
   }

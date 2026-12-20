@@ -454,3 +454,16 @@ table.cohort td.hm-cell { display: table-cell; border-radius: 0; text-align: cen
 .at-opt.on { border-color: #6a7d1e; background: #f4f6ec; }
 .at-opt input[type=radio] { width: 18px !important; max-width: 18px; flex: 0 0 18px !important; margin-top: 3px; min-height: 0; }
 .at-opt > div { flex: 1; text-align: left; }
+.an-cust { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--text-2); width: 220px; }
+.evo-movers { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.evo-h { font-weight: 600; font-size: 12.5px; margin-bottom: 6px; }
+.evo-h.up { color: #1b6b2a; } .evo-h.down { color: #b3261e; }
+.evo-mv { display: flex; justify-content: space-between; gap: 8px; width: 100%; background: none; border: 0; border-bottom: 1px solid var(--line, #e6e6e6); padding: 5px 2px; cursor: pointer; font: inherit; text-align: left; color: inherit; }
+.evo-mv span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evo-mv:hover { background: var(--hover, rgba(0,0,0,.03)); }
+.evo-wrap td { padding-top: 3px; padding-bottom: 3px; }
+.evo-cell { display: inline-block; min-width: 48px; padding: 3px 6px; border-radius: 4px; font-variant-numeric: tabular-nums; font-size: 12px; }
+.evo-name { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+@media (max-width: 760px) { .evo-movers { grid-template-columns: 1fr; } }
+select.an-sel { width: auto !important; min-width: 0; flex: 0 0 auto; }
+.evo-wrap .table-wrap { overflow-x: auto; }
