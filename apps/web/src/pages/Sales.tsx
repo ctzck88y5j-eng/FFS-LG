@@ -564,7 +564,7 @@ export function DocumentForm() {
               )}
               {!vehicle && (
                 <Field label="Matrícula">
-                  <input value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="AA-00-BB" />
+                  <input value={plate} autoCapitalize="characters" onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="AA-00-BB" />
                 </Field>
               )}
               {carriersList.length > 0 && (

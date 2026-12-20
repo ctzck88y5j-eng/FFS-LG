@@ -31,6 +31,7 @@ export function Settings() {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'empresa';
+  if ((tab as string) === 'vendedores') return <Navigate to="/rh?tab=colaboradores" replace />;
   if ((tab as string) === 'transportadores') return <Navigate to="/logistica/operador?tab=transportadores" replace />;
   const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
   return (
@@ -44,7 +45,6 @@ export function Settings() {
           ['aparencia', 'Aparência'],
           ['series', 'Séries e ATCUD'],
           ['iva', 'Taxas de IVA'],
-          ['vendedores', 'Vendedores'],
           ['familias', 'Famílias'],
           ['marcas', 'Marcas'],
           ['parceiros', 'Parceiros'],
@@ -64,20 +64,6 @@ export function Settings() {
       {tab === 'testes' && <SandboxTab />}
       {tab === 'series' && <SeriesTab />}
       {tab === 'iva' && <TaxesTab />}
-      {tab === 'vendedores' && (
-        <SimpleCrud
-          endpoint="/salespeople"
-          title="vendedor"
-          fields={[
-            ['code', 'Código'],
-            ['name', 'Nome'],
-            ['email', 'Email'],
-            ['phone', 'Telefone'],
-            ['commissionPct', 'Comissão %'],
-          ]}
-          blank={{ code: '', name: '', email: '', phone: '', commissionPct: '0', active: true }}
-        />
-      )}
       {tab === 'marcas' && (
         <SimpleCrud
           endpoint="/brands"
@@ -123,6 +109,7 @@ export function Settings() {
       {tab === 'viaturas' && (
         <SimpleCrud
           endpoint="/vehicles"
+          upper={['plate']}
           title="viatura"
           hint="Frota para as entregas. Tara = peso da viatura em vazio; peso bruto = máximo legal (livrete). A carga útil disponível é peso bruto − tara (ou a indicada). No fim do picking atribui-se a viatura e o programa avisa se a carga exceder a carga útil."
           fields={[
@@ -365,6 +352,7 @@ export function SimpleCrud({
   selects = [],
   blank,
   hint,
+  upper = [],
 }: {
   endpoint: string;
   title: string;
@@ -374,6 +362,8 @@ export function SimpleCrud({
   selects?: Array<[string, string, string]>;
   blank: Record<string, any>;
   hint?: ReactNode;
+  /** campos escritos sempre em maiúsculas (ex.: matrícula) */
+  upper?: string[];
 }) {
   const qc = useQueryClient();
   const { can } = useAuth();
@@ -434,7 +424,12 @@ export function SimpleCrud({
           <div className="form-grid">
             {fields.map(([k, l]) => (
               <Field key={k} label={l}>
-                <input value={edit[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
+                <input
+                  value={edit[k] ?? ''}
+                  autoCapitalize={upper.includes(k) ? 'characters' : undefined}
+                  style={upper.includes(k) ? { textTransform: 'uppercase' } : undefined}
+                  onChange={(e) => setEdit({ ...edit, [k]: upper.includes(k) ? e.target.value.toUpperCase() : e.target.value })}
+                />
               </Field>
             ))}
             {selects.map(([k, l]) => (

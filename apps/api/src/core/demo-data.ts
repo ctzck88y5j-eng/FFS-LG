@@ -1,3 +1,4 @@
+import { ensureSalesEmployees } from '../modules/hr/sales-staff';
 import { randomUUID } from 'node:crypto';
 import { Controller, Injectable, Post } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
@@ -14,6 +15,7 @@ import {
   customerSites,
   documentSeries,
   employees,
+  commissionPlans,
   leads,
   partners,
   payrollRuns,
@@ -285,6 +287,38 @@ export class DemoDataService {
         .filter((s) => !sps.some((x) => x.code === s.code))
         .map((s) => ({ id: randomUUID(), companyId, code: s.code, name: s.name, commissionPct: '3' }));
       await this.insert(tx, salespeople, newSps);
+      await ensureSalesEmployees(tx, companyId);
+      // plano de comissões de demonstração (pago depois do recebimento), atribuído aos vendedores sem plano
+      const [plan] = await tx
+        .insert(commissionPlans)
+        .values({
+          companyId,
+          name: 'Comercial — padrão (demo)',
+          basis: 'NET',
+          rate: '3',
+          rules: {
+            categoryRates: [],
+            tiers: [
+              { fromPct: 0, multiplier: 100 },
+              { fromPct: 100, multiplier: 125 },
+              { fromPct: 120, multiplier: 150 },
+            ],
+            late: [
+              { afterDays: 30, factorPct: 75 },
+              { afterDays: 90, factorPct: 50 },
+              { afterDays: 180, factorPct: 0 },
+            ],
+            newCustomerBonusPct: '1',
+            newCustomerMonths: 12,
+            minMarginPct: '10',
+          },
+          notes: 'Plano de demonstração: 3% sobre as vendas recebidas, acelerador acima do objetivo e redução por recebimento tardio.',
+        })
+        .returning();
+      await tx
+        .update(employees)
+        .set({ commissionPlanId: plan.id, monthlySalesTarget: '18000.00' })
+        .where(and(eq(employees.companyId, companyId), eq(employees.isSalesperson, true), sql`${employees.commissionPlanId} is null`));
       const allSps = [...sps, ...newSps];
 
       // ── famílias ──

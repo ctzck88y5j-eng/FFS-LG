@@ -61,6 +61,7 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
       { to: '/rh?tab=processamento', label: '💰 Processamento salarial', role: 'MANAGER' },
       { to: '/rh?tab=colaboradores', label: '👥 Colaboradores', role: 'MANAGER' },
       { to: '/rh?tab=ausencias', label: '🏖️ Férias e ausências', role: 'MANAGER' },
+      { to: '/rh?tab=comissoes', label: '💶 Comissões', role: 'MANAGER' },
       { to: '/rh?tab=parametros', label: '⚙️ Parâmetros e tabelas IRS', role: 'MANAGER' },
       { to: '/rh?tab=simulador', label: '🧮 Simulador salarial', role: 'MANAGER' },
     ],

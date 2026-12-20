@@ -170,11 +170,14 @@ export const salespeople = pgTable(
     name: varchar('name', { length: 200 }).notNull(),
     email: varchar('email', { length: 200 }).notNull().default(''),
     phone: varchar('phone', { length: 50 }).notNull().default(''),
+    /** (obsoleto: as comissões vêm do plano de comissões do colaborador) */
     commissionPct: numeric('commission_pct', { precision: 5, scale: 2 }).notNull().default('0'),
     active: boolean('active').notNull().default(true),
+    /** Colaborador (Recursos humanos) de onde vem o vendedor: os vendedores criam-se na ficha do colaborador */
+    employeeId: uuid('employee_id'),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('salespeople_uq').on(t.companyId, t.code)],
+  (t) => [uniqueIndex('salespeople_uq').on(t.companyId, t.code), uniqueIndex('salespeople_employee_uq').on(t.employeeId)],
 );
 
 /** Marcas dos artigos */
@@ -1341,6 +1344,13 @@ export const employees = pgTable(
     /** FULL: subsídios pagos por inteiro; TWELFTHS: em duodécimos */
     subsidyMode: varchar('subsidy_mode', { length: 10 }).notNull().default('FULL'),
     vacationDays: integer('vacation_days').notNull().default(22),
+    /** Vendedor: fica disponível em clientes, documentos, CRM, análises… */
+    isSalesperson: boolean('is_salesperson').notNull().default(false),
+    /** Código de vendedor (por omissão V + n.º do colaborador) */
+    salesCode: varchar('sales_code', { length: 20 }).notNull().default(''),
+    commissionPlanId: uuid('commission_plan_id'),
+    /** Objetivo mensal de vendas recebidas (s/ IVA), para os aceleradores das comissões */
+    monthlySalesTarget: money('monthly_sales_target'),
     notes: text('notes').notNull().default(''),
     active: boolean('active').notNull().default(true),
     createdAt: createdAt(),
@@ -1601,4 +1611,96 @@ export const deliveryRouteStops = pgTable(
     notes: text('notes').notNull().default(''),
   },
   (t) => [uniqueIndex('delivery_route_stops_uq').on(t.routeId, t.documentId)],
+);
+
+/**
+ * Planos de comissões de vendas. A comissão só é devida depois do recebimento: cada recibo (ou venda
+ * a pronto) gera comissão na proporção do valor recebido de cada fatura.
+ * basis: NET (valor de venda s/ IVA) ou MARGIN (margem bruta). rate: taxa base (%).
+ * rules: { categoryRates: [{kind:'family'|'brand'|'product', id, label, rate}],
+ *          tiers: [{fromPct, multiplier}] (aceleradores pelo cumprimento do objetivo mensal),
+ *          late: [{afterDays, factorPct}] (redução por recebimento depois do vencimento),
+ *          newCustomerBonusPct, newCustomerMonths, minMarginPct }
+ */
+export const commissionPlans = pgTable('commission_plans', {
+  id: id(),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 100 }).notNull(),
+  basis: varchar('basis', { length: 6 }).notNull().default('NET'),
+  rate: numeric('rate', { precision: 6, scale: 3 }).notNull().default('0'),
+  rules: jsonb('rules')
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  notes: text('notes').notNull().default(''),
+  active: boolean('active').notNull().default(true),
+  createdAt: createdAt(),
+});
+
+/**
+ * Fecho mensal das comissões de um vendedor (mapa de comissões). status: CLOSED (fechado, a pagar) ou PAID.
+ * payrollRunId: processamento salarial em que foi pago.
+ */
+export const commissionStatements = pgTable(
+  'commission_statements',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    year: integer('year').notNull(),
+    month: integer('month').notNull(),
+    salespersonId: uuid('salesperson_id')
+      .notNull()
+      .references(() => salespeople.id),
+    employeeId: uuid('employee_id').references(() => employees.id),
+    planName: varchar('plan_name', { length: 100 }).notNull().default(''),
+    status: varchar('status', { length: 6 }).notNull().default('CLOSED'),
+    received: money('received'),
+    base: money('base'),
+    commission: money('commission'),
+    target: money('target'),
+    attainmentPct: numeric('attainment_pct', { precision: 8, scale: 2 }).notNull().default('0'),
+    multiplier: numeric('multiplier', { precision: 6, scale: 2 }).notNull().default('100'),
+    clawback: money('clawback'),
+    total: money('total'),
+    payrollRunId: uuid('payroll_run_id').references(() => payrollRuns.id, { onDelete: 'set null' }),
+    closedBy: uuid('closed_by'),
+    closedAt: timestamp('closed_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('commission_statements_uq').on(t.companyId, t.year, t.month, t.salespersonId)],
+);
+
+/**
+ * Linhas do fecho: cada recebimento (linha de recibo ou venda a pronto) que deu comissão.
+ * sourceKey: RL:<linha do recibo> ou DOC:<venda a pronto>. kind: NORMAL ou CLAWBACK (estorno de um recebimento anulado).
+ */
+export const commissionLines = pgTable(
+  'commission_lines',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    statementId: uuid('statement_id')
+      .notNull()
+      .references(() => commissionStatements.id, { onDelete: 'cascade' }),
+    sourceKey: varchar('source_key', { length: 60 }).notNull(),
+    kind: varchar('kind', { length: 8 }).notNull().default('NORMAL'),
+    documentId: uuid('document_id').references(() => documents.id),
+    receiptId: uuid('receipt_id').references(() => receipts.id),
+    date: date('date').notNull(),
+    customerName: varchar('customer_name', { length: 200 }).notNull().default(''),
+    documentNumber: varchar('document_number', { length: 60 }).notNull().default(''),
+    receiptNumber: varchar('receipt_number', { length: 60 }).notNull().default(''),
+    received: money('received'),
+    base: money('base'),
+    rate: numeric('rate', { precision: 8, scale: 3 }).notNull().default('0'),
+    daysLate: integer('days_late').notNull().default(0),
+    factorPct: numeric('factor_pct', { precision: 6, scale: 2 }).notNull().default('100'),
+    commission: money('commission'),
+    notes: varchar('notes', { length: 200 }).notNull().default(''),
+  },
+  (t) => [index('commission_lines_stmt_idx').on(t.statementId), index('commission_lines_src_idx').on(t.companyId, t.sourceKey)],
 );

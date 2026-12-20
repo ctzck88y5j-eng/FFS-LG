@@ -9,10 +9,12 @@ import { bad, notFound } from '../../common/errors';
 import { dec, likePattern, s2, todayIso } from '../../common/util';
 import { config } from '../../config';
 import { type Database, InjectDb, type Tx } from '../../database/database.module';
-import { absences, companies, employees, hrSettings, irsBrackets, payrollRuns, payslips } from '../../database/schema';
+import { absences, commissionStatements, companies, employees, hrSettings, irsBrackets, payrollRuns, payslips } from '../../database/schema';
 import { parseCsv, parseNumber } from '../master-data/import';
 import { isValidTaxId } from '../sales/fiscal/nif';
 import { TreasuryService } from '../treasury/treasury.service';
+import { isSalesRole, syncSalesperson } from './sales-staff';
+import { COMMISSION_LABEL, commissionAdjustments } from './commissions';
 import { ABSENCE_TYPES, type Adjustment, computePayslip, eachDay, isBusinessDay, nationalHolidays, type PayslipItem } from './payroll-calc';
 
 export type EmployeeInput = Partial<Omit<typeof employees.$inferInsert, 'id' | 'companyId' | 'createdAt' | 'updatedAt'>> & { name: string; hireDate: string };
@@ -64,11 +66,19 @@ export class HrService {
       const p = likePattern(q);
       conds.push(or(ilike(employees.name, p), ilike(employees.number, p), ilike(employees.taxId, p))!);
     }
-    return this.db.select().from(employees).where(and(...conds)).orderBy(asc(employees.number)).limit(5000);
+    return this.db
+      .select()
+      .from(employees)
+      .where(and(...conds))
+      .orderBy(asc(employees.number))
+      .limit(5000);
   }
 
   async getEmployee(companyId: string, id: string, tx: Tx = this.db) {
-    const [e] = await tx.select().from(employees).where(and(eq(employees.companyId, companyId), eq(employees.id, id)));
+    const [e] = await tx
+      .select()
+      .from(employees)
+      .where(and(eq(employees.companyId, companyId), eq(employees.id, id)));
     if (!e) throw notFound('Colaborador');
     return e;
   }
@@ -79,25 +89,47 @@ export class HrService {
     const niss = (dto.socialSecurityNumber ?? '').replace(/\s+/g, '');
     if (niss && !/^\d{11}$/.test(niss)) throw bad('NISS inválido (11 dígitos)');
     if (dto.terminationDate && dto.terminationDate < dto.hireDate) throw bad('A data de cessação é anterior à admissão');
-    return { ...dto, taxId, socialSecurityNumber: niss, iban: (dto.iban ?? '').replace(/\s+/g, '').toUpperCase(), irsFixedRate: dto.irsFixedRate || null };
+    return {
+      ...dto,
+      isSalesperson: isSalesRole(dto.jobTitle),
+      salesCode: (dto.salesCode ?? '').trim().toUpperCase(),
+      commissionPlanId: dto.commissionPlanId || null,
+      taxId,
+      socialSecurityNumber: niss,
+      iban: (dto.iban ?? '').replace(/\s+/g, '').toUpperCase(),
+      irsFixedRate: dto.irsFixedRate || null,
+    };
   }
 
   async saveEmployee(ctx: CompanyContext, user: AuthUser, id: string | null, dto: EmployeeInput) {
     const values = this.normalizeEmployee(dto);
     if (id) {
       await this.getEmployee(ctx.companyId, id);
-      const [e] = await this.db.update(employees).set({ ...values, updatedAt: new Date() }).where(eq(employees.id, id)).returning();
-      await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'employee', entityId: id });
-      return e;
+      return this.db.transaction(async (tx) => {
+        const [e] = await tx
+          .update(employees)
+          .set({ ...values, updatedAt: new Date() })
+          .where(eq(employees.id, id))
+          .returning();
+        await syncSalesperson(tx, e);
+        await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'employee', entityId: id }, tx);
+        return e;
+      });
     }
     let number = values.number;
     if (!number) {
       const rows = await this.db.select({ n: employees.number }).from(employees).where(eq(employees.companyId, ctx.companyId));
       number = String(rows.reduce((m, r) => Math.max(m, Number(r.n) || 0), 0) + 1);
     }
-    const [e] = await this.db.insert(employees).values({ ...values, number, companyId: ctx.companyId }).returning();
-    await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'employee', entityId: e.id });
-    return e;
+    return this.db.transaction(async (tx) => {
+      const [e] = await tx
+        .insert(employees)
+        .values({ ...values, number, companyId: ctx.companyId })
+        .returning();
+      await syncSalesperson(tx, e);
+      await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'employee', entityId: e.id }, tx);
+      return e;
+    });
   }
 
   // ───────────── ausências e férias ─────────────
@@ -127,12 +159,18 @@ export class HrService {
       .from(absences)
       .where(and(eq(absences.employeeId, dto.employeeId), lte(absences.startDate, dto.endDate), gte(absences.endDate, dto.startDate)));
     if (overlap.length) throw bad('Já existe uma ausência registada neste período');
-    const [a] = await this.db.insert(absences).values({ ...dto, companyId, notes: dto.notes ?? '' }).returning();
+    const [a] = await this.db
+      .insert(absences)
+      .values({ ...dto, companyId, notes: dto.notes ?? '' })
+      .returning();
     return a;
   }
 
   async deleteAbsence(companyId: string, id: string) {
-    const [a] = await this.db.select().from(absences).where(and(eq(absences.companyId, companyId), eq(absences.id, id)));
+    const [a] = await this.db
+      .select()
+      .from(absences)
+      .where(and(eq(absences.companyId, companyId), eq(absences.id, id)));
     if (!a) throw notFound('Ausência');
     await this.assertMonthsOpen(companyId, a.startDate, a.endDate);
     await this.db.delete(absences).where(eq(absences.id, id));
@@ -141,7 +179,10 @@ export class HrService {
 
   /** Não permite alterar ausências de meses já fechados. */
   private async assertMonthsOpen(companyId: string, from: string, to: string) {
-    const closed = await this.db.select().from(payrollRuns).where(and(eq(payrollRuns.companyId, companyId), inArray(payrollRuns.status, ['CLOSED', 'PAID'])));
+    const closed = await this.db
+      .select()
+      .from(payrollRuns)
+      .where(and(eq(payrollRuns.companyId, companyId), inArray(payrollRuns.status, ['CLOSED', 'PAID'])));
     for (const r of closed) {
       const key = `${r.year}-${String(r.month).padStart(2, '0')}`;
       if (from.slice(0, 7) <= key && to.slice(0, 7) >= key) throw bad(`O processamento de ${monthName(r.month)} ${r.year} está fechado`);
@@ -171,14 +212,21 @@ export class HrService {
     return s ?? { companyId, ...DEFAULT_SETTINGS, updatedAt: null };
   }
 
-  async saveSettings(companyId: string, dto: { mealExemptCash?: string; mealExemptCard?: string; holidaySubsidyMonth?: number; christmasSubsidyMonth?: number; extraHolidays?: string[] }) {
+  async saveSettings(
+    companyId: string,
+    dto: { mealExemptCash?: string; mealExemptCard?: string; holidaySubsidyMonth?: number; christmasSubsidyMonth?: number; extraHolidays?: string[] },
+  ) {
     const values = { ...DEFAULT_SETTINGS, ...(await this.getSettings(companyId)), ...dto, companyId, updatedAt: new Date() };
     const [s] = await this.db.insert(hrSettings).values(values).onConflictDoUpdate({ target: hrSettings.companyId, set: values }).returning();
     return s;
   }
 
   async irsTables(companyId: string, year: number) {
-    const rows = await this.db.select().from(irsBrackets).where(and(eq(irsBrackets.companyId, companyId), eq(irsBrackets.year, year))).orderBy(irsBrackets.table);
+    const rows = await this.db
+      .select()
+      .from(irsBrackets)
+      .where(and(eq(irsBrackets.companyId, companyId), eq(irsBrackets.year, year)))
+      .orderBy(irsBrackets.table);
     const byTable = new Map<string, typeof rows>();
     rows.forEach((r) => byTable.set(r.table, [...(byTable.get(r.table) ?? []), r]));
     return [...byTable.entries()].map(([table, brackets]) => ({
@@ -230,7 +278,10 @@ export class HrService {
   }
 
   async getRun(companyId: string, id: string, tx: Tx = this.db) {
-    const [r] = await tx.select().from(payrollRuns).where(and(eq(payrollRuns.companyId, companyId), eq(payrollRuns.id, id)));
+    const [r] = await tx
+      .select()
+      .from(payrollRuns)
+      .where(and(eq(payrollRuns.companyId, companyId), eq(payrollRuns.id, id)));
     if (!r) throw notFound('Processamento');
     const slips = await tx
       .select({ slip: payslips, number: employees.number, iban: employees.iban, taxId: employees.taxId })
@@ -243,10 +294,16 @@ export class HrService {
 
   private async calcSlip(tx: Tx, companyId: string, run: { year: number; month: number }, e: typeof employees.$inferSelect, adjustments: Adjustment[]) {
     const settings = await this.getSettings(companyId, tx);
-    const brackets = await tx.select().from(irsBrackets).where(and(eq(irsBrackets.companyId, companyId), eq(irsBrackets.year, run.year), eq(irsBrackets.table, e.irsTable)));
+    const brackets = await tx
+      .select()
+      .from(irsBrackets)
+      .where(and(eq(irsBrackets.companyId, companyId), eq(irsBrackets.year, run.year), eq(irsBrackets.table, e.irsTable)));
     const from = `${run.year}-${String(run.month).padStart(2, '0')}-01`;
     const to = `${run.year}-${String(run.month).padStart(2, '0')}-31`;
-    const abs = await tx.select().from(absences).where(and(eq(absences.employeeId, e.id), lte(absences.startDate, to), gte(absences.endDate, from)));
+    const abs = await tx
+      .select()
+      .from(absences)
+      .where(and(eq(absences.employeeId, e.id), lte(absences.startDate, to), gte(absences.endDate, from)));
     return computePayslip({
       year: run.year,
       month: run.month,
@@ -261,7 +318,10 @@ export class HrService {
   private async refreshTotals(tx: Tx, runId: string) {
     const slips = await tx.select().from(payslips).where(eq(payslips.runId, runId));
     const sum = (k: 'grossTotal' | 'irs' | 'ss' | 'net' | 'employerSs') => s2(slips.reduce((s, p) => s.plus(p[k]), new Decimal(0)));
-    await tx.update(payrollRuns).set({ grossTotal: sum('grossTotal'), irsTotal: sum('irs'), ssTotal: sum('ss'), netTotal: sum('net'), employerSsTotal: sum('employerSs') }).where(eq(payrollRuns.id, runId));
+    await tx
+      .update(payrollRuns)
+      .set({ grossTotal: sum('grossTotal'), irsTotal: sum('irs'), ssTotal: sum('ss'), netTotal: sum('net'), employerSsTotal: sum('employerSs') })
+      .where(eq(payrollRuns.id, runId));
   }
 
   private slipValues(runId: string, e: typeof employees.$inferSelect, r: NonNullable<ReturnType<typeof computePayslip>>, adjustments: Adjustment[]) {
@@ -272,7 +332,10 @@ export class HrService {
   async createRun(ctx: CompanyContext, user: AuthUser, year: number, month: number) {
     if (month < 1 || month > 12) throw bad('Mês inválido');
     return this.db.transaction(async (tx) => {
-      const [existing] = await tx.select().from(payrollRuns).where(and(eq(payrollRuns.companyId, ctx.companyId), eq(payrollRuns.year, year), eq(payrollRuns.month, month)));
+      const [existing] = await tx
+        .select()
+        .from(payrollRuns)
+        .where(and(eq(payrollRuns.companyId, ctx.companyId), eq(payrollRuns.year, year), eq(payrollRuns.month, month)));
       if (existing) throw bad(`Já existe o processamento de ${monthName(month)} ${year}`);
       const [run] = await tx.insert(payrollRuns).values({ companyId: ctx.companyId, year, month, createdBy: user.id }).returning();
       await this.fill(tx, ctx.companyId, run, new Map());
@@ -283,12 +346,18 @@ export class HrService {
 
   private async fill(tx: Tx, companyId: string, run: typeof payrollRuns.$inferSelect, keepAdjustments: Map<string, Adjustment[]>) {
     const emps = await tx.select().from(employees).where(eq(employees.companyId, companyId));
+    // comissões de vendas fechadas e ainda não pagas (até ao mês do processamento)
+    const commissions = await commissionAdjustments(tx, companyId, run.id, run.year, run.month);
     for (const e of emps) {
-      const adj = keepAdjustments.get(e.id) ?? [];
+      const com = commissions.get(e.id);
+      const adj = [...(keepAdjustments.get(e.id) ?? []).filter((a) => !String(a.description ?? '').startsWith(COMMISSION_LABEL)), ...(com?.items ?? [])];
+      // colaborador sem vencimento (ex.: vendedor só à comissão, ou só registado para vendas) e sem nada a receber
+      if (dec(e.baseSalary).isZero() && !adj.length) continue;
       const r = await this.calcSlip(tx, companyId, run, e, adj);
       if (!r) continue;
       if (!e.active && !e.terminationDate) continue;
       await tx.insert(payslips).values(this.slipValues(run.id, e, r, adj));
+      if (com) await tx.update(commissionStatements).set({ payrollRunId: run.id }).where(inArray(commissionStatements.id, com.ids));
     }
     await this.refreshTotals(tx, run.id);
   }
@@ -313,7 +382,10 @@ export class HrService {
       const e = await this.getEmployee(ctx.companyId, slip.employeeId, tx);
       const r = await this.calcSlip(tx, ctx.companyId, run, e, adjustments);
       if (!r) throw bad('Colaborador sem contrato neste mês');
-      await tx.update(payslips).set(this.slipValues(runId, e, r, adjustments)).where(eq(payslips.id, payslipId));
+      await tx
+        .update(payslips)
+        .set(this.slipValues(runId, e, r, adjustments))
+        .where(eq(payslips.id, payslipId));
       await this.refreshTotals(tx, runId);
       return this.getRun(ctx.companyId, runId, tx);
     });
@@ -333,12 +405,28 @@ export class HrService {
       } else if (action === 'pay') {
         if (run.status !== 'CLOSED') throw bad('Feche o processamento antes de o pagar');
         const date = opts.paymentDate || todayIso();
-        const m = await this.treasury.record(tx, { companyId: ctx.companyId, accountId: opts.accountId, paymentMethod: 'TB', date, amount: dec(run.netTotal).neg(), description: label, originType: 'PAYROLL', originId: id, category: 'Salários', userId: user.id });
-        await tx.update(payrollRuns).set({ status: 'PAID', paymentDate: date, accountId: m?.accountId ?? null }).where(eq(payrollRuns.id, id));
+        const m = await this.treasury.record(tx, {
+          companyId: ctx.companyId,
+          accountId: opts.accountId,
+          paymentMethod: 'TB',
+          date,
+          amount: dec(run.netTotal).neg(),
+          description: label,
+          originType: 'PAYROLL',
+          originId: id,
+          category: 'Salários',
+          userId: user.id,
+        });
+        await tx
+          .update(payrollRuns)
+          .set({ status: 'PAID', paymentDate: date, accountId: m?.accountId ?? null })
+          .where(eq(payrollRuns.id, id));
+        await tx.update(commissionStatements).set({ status: 'PAID' }).where(eq(commissionStatements.payrollRunId, id));
       } else {
         if (run.status !== 'PAID') throw bad('O processamento não está pago');
         await this.treasury.reverse(tx, ctx.companyId, 'PAYROLL', id, user.id);
         await tx.update(payrollRuns).set({ status: 'CLOSED', paymentDate: null }).where(eq(payrollRuns.id, id));
+        await tx.update(commissionStatements).set({ status: 'CLOSED' }).where(eq(commissionStatements.payrollRunId, id));
       }
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: action.toUpperCase(), entity: 'payroll', entityId: id }, tx);
       return this.getRun(ctx.companyId, id, tx);
@@ -367,7 +455,7 @@ export class HrService {
     const settings = { ...settingsRow, extraHolidays: (settingsRow.extraHolidays as string[]) ?? [] };
     const emp = dto.employeeId ? await this.getEmployee(companyId, dto.employeeId) : null;
     const o = dto.overrides ?? {};
-    const pick = <T,>(v: T | undefined | null, fallback: T) => (v === undefined || v === null || (v as unknown) === '' ? fallback : v);
+    const pick = <T>(v: T | undefined | null, fallback: T) => (v === undefined || v === null || (v as unknown) === '' ? fallback : v);
     const employee = {
       baseSalary: pick(o.baseSalary, emp?.baseSalary ?? '0'),
       mealAllowanceDaily: pick(o.mealAllowanceDaily, emp?.mealAllowanceDaily ?? '0'),
@@ -390,7 +478,12 @@ export class HrService {
     const range = { from: `${year}-${String(month).padStart(2, '0')}-01`, to: `${year}-${String(month).padStart(2, '0')}-31` };
     const absList: Array<{ type: string; startDate: string; endDate: string }> = [];
     if (emp && dto.useRecordedAbsences !== false) {
-      absList.push(...(await this.db.select().from(absences).where(and(eq(absences.employeeId, emp.id), lte(absences.startDate, range.to), gte(absences.endDate, range.from)))));
+      absList.push(
+        ...(await this.db
+          .select()
+          .from(absences)
+          .where(and(eq(absences.employeeId, emp.id), lte(absences.startDate, range.to), gte(absences.endDate, range.from)))),
+      );
     }
     const holidays = new Set([...nationalHolidays(year), ...settings.extraHolidays]);
     const used = new Set<string>();
@@ -410,7 +503,15 @@ export class HrService {
     }
     const adjustments: Adjustment[] = (dto.adjustments ?? []).map((a) => ({ description: a.description || 'Ajuste', amount: a.amount, irs: a.irs ?? true, ss: a.ss ?? true }));
     const calc = (base: Decimal.Value, m = month, abs = absList, adj = adjustments) =>
-      computePayslip({ year, month: m, employee: { ...employee, baseSalary: base, irsDependents: Number(employee.irsDependents) }, absences: abs, settings, brackets, adjustments: adj });
+      computePayslip({
+        year,
+        month: m,
+        employee: { ...employee, baseSalary: base, irsDependents: Number(employee.irsDependents) },
+        absences: abs,
+        settings,
+        brackets,
+        adjustments: adj,
+      });
 
     // procura do vencimento base para um líquido pretendido
     let base = new Decimal(employee.baseSalary);
@@ -463,7 +564,11 @@ export class HrService {
       if (dec(p.net).lte(0)) continue;
       lines.push([p.employeeName.replace(/;/g, ','), p.iban, dec(p.net).toFixed(2).replace('.', ','), `VENC ${String(run.month).padStart(2, '0')}/${run.year}`].join(';'));
     }
-    return { filename: `transferencias_${run.year}_${String(run.month).padStart(2, '0')}.csv`, content: '﻿' + lines.join('\r\n') + '\r\n', missing: missing.map((p) => p.employeeName) };
+    return {
+      filename: `transferencias_${run.year}_${String(run.month).padStart(2, '0')}.csv`,
+      content: '﻿' + lines.join('\r\n') + '\r\n',
+      missing: missing.map((p) => p.employeeName),
+    };
   }
 
   /** Resumo para as declarações mensais (Segurança Social e DMR da AT). */
@@ -493,7 +598,15 @@ export class HrService {
     const [company] = await this.db.select().from(companies).where(eq(companies.id, companyId));
     const list = payslipId ? run.payslips.filter((p) => p.id === payslipId) : run.payslips;
     if (!list.length) throw notFound('Recibo');
-    const empRows = await this.db.select().from(employees).where(inArray(employees.id, list.map((p) => p.employeeId)));
+    const empRows = await this.db
+      .select()
+      .from(employees)
+      .where(
+        inArray(
+          employees.id,
+          list.map((p) => p.employeeId),
+        ),
+      );
     const empMap = new Map(empRows.map((e) => [e.id, e]));
     const eur = (v: Decimal.Value) => new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(new Decimal(v).toNumber()) + ' €';
     const DARK = '#2f3a1a';
@@ -512,14 +625,25 @@ export class HrService {
         if (company.isSandbox) trainingMark(doc);
         const e = empMap.get(p.employeeId)!;
         doc.fillColor(DARK).font('Helvetica-Bold').fontSize(14).text(company.name, 40, 40, { width: 300 });
-        doc.font('Helvetica').fontSize(8.5).fillColor(GREY).text([company.address, [company.postalCode, company.city].filter(Boolean).join(' '), `NIF ${company.taxId}`].filter(Boolean).join('\n'), 40, doc.y + 3, { width: 300 });
+        doc
+          .font('Helvetica')
+          .fontSize(8.5)
+          .fillColor(GREY)
+          .text([company.address, [company.postalCode, company.city].filter(Boolean).join(' '), `NIF ${company.taxId}`].filter(Boolean).join('\n'), 40, doc.y + 3, { width: 300 });
         doc.fillColor(PRIMARY).font('Helvetica-Bold').fontSize(14).text('Recibo de vencimento', 330, 40, { width: 225, align: 'right' });
-        doc.fillColor(DARK).fontSize(11).text(`${monthName(run.month)} ${run.year}`, 330, doc.y + 2, { width: 225, align: 'right' });
+        doc
+          .fillColor(DARK)
+          .fontSize(11)
+          .text(`${monthName(run.month)} ${run.year}`, 330, doc.y + 2, { width: 225, align: 'right' });
 
         doc.roundedRect(40, 110, 515, 62, 4).fill(LIGHT);
         const cell = (k: string, v: string, x: number, y: number, w: number) => {
           doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text(k.toUpperCase(), x, y, { width: w });
-          doc.fillColor('#222').font('Helvetica-Bold').fontSize(9).text(v || '—', x, y + 10, { width: w });
+          doc
+            .fillColor('#222')
+            .font('Helvetica-Bold')
+            .fontSize(9)
+            .text(v || '—', x, y + 10, { width: w });
         };
         cell('Colaborador', `${e.number} · ${e.name}`, 50, 118, 250);
         cell('Categoria', e.jobTitle, 310, 118, 120);
@@ -532,11 +656,18 @@ export class HrService {
         let y = 190;
         doc.rect(40, y, 515, 18).fill(DARK);
         doc.fillColor('#fff').font('Helvetica-Bold').fontSize(8);
-        doc.text('Descrição', 46, y + 5, { width: 250 }).text('Qtd.', 300, y + 5, { width: 50, align: 'right' }).text('Abonos', 360, y + 5, { width: 90, align: 'right' }).text('Descontos', 460, y + 5, { width: 90, align: 'right' });
+        doc
+          .text('Descrição', 46, y + 5, { width: 250 })
+          .text('Qtd.', 300, y + 5, { width: 50, align: 'right' })
+          .text('Abonos', 360, y + 5, { width: 90, align: 'right' })
+          .text('Descontos', 460, y + 5, { width: 90, align: 'right' });
         y += 24;
         for (const it of p.items as PayslipItem[]) {
           if (it.kind === 'INFO' && it.code !== 'FERIAS' && it.code !== 'SREF_TRIB') continue;
-          doc.fillColor(it.kind === 'INFO' ? GREY : '#222').font('Helvetica').fontSize(9);
+          doc
+            .fillColor(it.kind === 'INFO' ? GREY : '#222')
+            .font('Helvetica')
+            .fontSize(9);
           doc.text(it.description, 46, y, { width: 250 });
           if (it.quantity) doc.text(it.quantity, 300, y, { width: 50, align: 'right' });
           if (it.kind === 'EARNING') doc.text(eur(it.amount), 360, y, { width: 90, align: 'right' });
@@ -544,17 +675,36 @@ export class HrService {
           if (it.kind === 'INFO' && it.code === 'SREF_TRIB') doc.text(`(${eur(it.amount)})`, 360, y, { width: 90, align: 'right' });
           y += 15;
         }
-        doc.moveTo(40, y + 2).lineTo(555, y + 2).strokeColor('#d8dde6').stroke();
+        doc
+          .moveTo(40, y + 2)
+          .lineTo(555, y + 2)
+          .strokeColor('#d8dde6')
+          .stroke();
         y += 10;
         const deductions = dec(p.irs).plus(p.ss).plus(p.otherDeductions);
-        doc.font('Helvetica-Bold').fillColor('#222').fontSize(9).text('Totais', 46, y).text(eur(p.grossTotal), 360, y, { width: 90, align: 'right' }).text(eur(deductions), 460, y, { width: 90, align: 'right' });
+        doc
+          .font('Helvetica-Bold')
+          .fillColor('#222')
+          .fontSize(9)
+          .text('Totais', 46, y)
+          .text(eur(p.grossTotal), 360, y, { width: 90, align: 'right' })
+          .text(eur(deductions), 460, y, { width: 90, align: 'right' });
         y += 24;
         doc.rect(355, y - 4, 200, 22).fill(PRIMARY);
-        doc.fillColor('#fff').fontSize(11).text('Líquido a receber', 362, y + 1).text(eur(p.net), 420, y + 1, { width: 128, align: 'right' });
+        doc
+          .fillColor('#fff')
+          .fontSize(11)
+          .text('Líquido a receber', 362, y + 1)
+          .text(eur(p.net), 420, y + 1, { width: 128, align: 'right' });
         y += 34;
         doc.fillColor(GREY).font('Helvetica').fontSize(8);
         doc.text(`Dias úteis trabalhados: ${p.workedDays}   ·   Base de incidência TSU: ${eur(p.ssBase)}   ·   Rendimento sujeito a IRS: ${eur(p.irsBase)}`, 40, y, { width: 515 });
-        doc.text(`Pagamento por transferência para ${e.iban || 'IBAN não indicado'}${run.paymentDate ? ` em ${run.paymentDate.split('-').reverse().join('-')}` : ''}.`, 40, doc.y + 3, { width: 515 });
+        doc.text(
+          `Pagamento por transferência para ${e.iban || 'IBAN não indicado'}${run.paymentDate ? ` em ${run.paymentDate.split('-').reverse().join('-')}` : ''}.`,
+          40,
+          doc.y + 3,
+          { width: 515 },
+        );
         doc.text('Seguro de acidentes de trabalho: consulte a apólice da empresa.', 40, doc.y + 3, { width: 515 });
         doc.text('Recebi a quantia acima indicada.  Assinatura: ______________________________', 40, 760, { width: 515 });
       });

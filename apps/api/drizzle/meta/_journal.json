@@ -141,6 +141,13 @@
       "when": 1797766528715,
       "tag": "0019_delivery_routes",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797768193191,
+      "tag": "0020_commissions",
+      "breakpoints": true
     }
   ]
 }

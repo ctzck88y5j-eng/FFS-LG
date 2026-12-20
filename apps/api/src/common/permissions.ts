@@ -231,6 +231,7 @@ export function requirement(method: string, path: string, body: any): { any: Mod
     case 'open-items':
       return R('financeiro', 'vendas', 'compras');
     case 'hr':
+    case 'commissions':
       return R('rh');
     case 'analytics':
     case 'reports':

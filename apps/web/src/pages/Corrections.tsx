@@ -12,9 +12,19 @@ type WizardKey = 'invoice' | 'receipt' | 'duplicate' | 'stock' | 'guide' | 'deli
 const WIZARDS: Array<{ key: WizardKey; title: string; text: string; area: string }> = [
   { key: 'invoice', area: 'Vendas', title: 'Fatura errada', text: 'Cliente, quantidades ou preços errados: anula ou credita e emite a fatura correta.' },
   { key: 'receipt', area: 'Vendas', title: 'Recibo errado', text: 'Recibo no cliente errado, com outro valor ou outra data: anula e emite o correto.' },
-  { key: 'duplicate', area: 'Vendas e compras', title: 'Recebimento ou pagamento em duplicado', text: 'O mesmo valor lançado duas vezes: anula o registo a mais e acerta a tesouraria.' },
+  {
+    key: 'duplicate',
+    area: 'Vendas e compras',
+    title: 'Recebimento ou pagamento em duplicado',
+    text: 'O mesmo valor lançado duas vezes: anula o registo a mais e acerta a tesouraria.',
+  },
   { key: 'stock', area: 'Stocks', title: 'Stock desacertado', text: 'Conte os artigos e acerte o saldo (inclui stock negativo).' },
-  { key: 'guide', area: 'Logística', title: 'Guia errada ou entrega falhada', text: 'Destino, artigos ou matrícula errados, ou entrega que não se fez: anula e, se quiser, emite a guia correta.' },
+  {
+    key: 'guide',
+    area: 'Logística',
+    title: 'Guia errada ou entrega falhada',
+    text: 'Destino, artigos ou matrícula errados, ou entrega que não se fez: anula e, se quiser, emite a guia correta.',
+  },
   { key: 'delivery', area: 'Logística', title: 'Estado de entrega errado', text: 'Guia marcada como entregue (ou falhada) por engano.' },
   { key: 'invoice-guides', area: 'Logística', title: 'Faturar guias', text: 'Guias já entregues que ficaram por faturar. A fatura não volta a tirar stock.' },
 ];
@@ -353,7 +363,8 @@ function InvoiceForm({ params, onBody }: FormProps) {
               {cannotCancel && <span className="muted"> — não é possível: {cannotCancel}</span>}
             </label>
             <label className="field check">
-              <input type="radio" name="mode" checked={mode === 'credit'} onChange={() => setMode('credit')} /> Emitir nota de crédito total (recomendado se o cliente já recebeu a fatura ou já pagou)
+              <input type="radio" name="mode" checked={mode === 'credit'} onChange={() => setMode('credit')} /> Emitir nota de crédito total (recomendado se o cliente já recebeu a
+              fatura ou já pagou)
             </label>
           </fieldset>
           <Reason value={reason} onChange={setReason} placeholder="Ex.: quantidade faturada a mais" />
@@ -436,7 +447,11 @@ function ReceiptForm({ onBody }: FormProps) {
                       .map((d) => (
                         <div key={d.id}>
                           <label className="field check" style={{ flex: 1 }}>
-                            <input type="checkbox" checked={chosen.includes(d.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, d.id] : chosen.filter((x) => x !== d.id))} />
+                            <input
+                              type="checkbox"
+                              checked={chosen.includes(d.id)}
+                              onChange={(e) => setChosen(e.target.checked ? [...chosen, d.id] : chosen.filter((x) => x !== d.id))}
+                            />
                             {d.fullNumber} · {dmy(d.date)}
                           </label>
                           <span className="num">{eur(d.openAmount)}</span>
@@ -546,7 +561,13 @@ function StockForm({ params, onBody }: FormProps) {
               </td>
               <td className="num">{qty(current(r.productId))}</td>
               <td>
-                <input aria-label={`Quantidade contada de ${r.code}`} className="num" inputMode="decimal" value={r.counted} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, counted: e.target.value } : x)))} />
+                <input
+                  aria-label={`Quantidade contada de ${r.code}`}
+                  className="num"
+                  inputMode="decimal"
+                  value={r.counted}
+                  onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, counted: e.target.value } : x)))}
+                />
               </td>
               <td>
                 <button className="btn icon" aria-label={`Remover ${r.code}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
@@ -572,7 +593,8 @@ function StockForm({ params, onBody }: FormProps) {
           className="btn small"
           disabled={!adding}
           onClick={() => {
-            if (adding && !rows.some((r) => r.productId === adding.id)) setRows([...rows, { productId: adding.id, code: adding.code, description: adding.description, counted: '' }]);
+            if (adding && !rows.some((r) => r.productId === adding.id))
+              setRows([...rows, { productId: adding.id, code: adding.code, description: adding.description, counted: '' }]);
             setAdding(null);
           }}
         >
@@ -607,7 +629,13 @@ function GuideForm({ params, onBody }: FormProps) {
           documentId,
           reason,
           replacement: replace
-            ? { customerId: customer?.id, shipTo: ship.address ? ship : null, vehiclePlate: plate, movementStartTime: new Date(start).toISOString(), lines: lines.map((l) => toInput(l, false)) }
+            ? {
+                customerId: customer?.id,
+                shipTo: ship.address ? ship : null,
+                vehiclePlate: plate,
+                movementStartTime: new Date(start).toISOString(),
+                lines: lines.map((l) => toInput(l, false)),
+              }
             : null,
         }
       : null;
@@ -627,7 +655,8 @@ function GuideForm({ params, onBody }: FormProps) {
               <Reason value={reason} onChange={setReason} placeholder="Ex.: morada de descarga errada" />
               {g.atDocCodeId && <p className="muted small">A guia já foi comunicada à AT: anule-a também no Portal das Finanças.</p>}
               <label className="field check">
-                <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Emitir a guia correta (sem isto, a guia é só anulada e a mercadoria volta ao armazém)
+                <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Emitir a guia correta (sem isto, a guia é só anulada e a mercadoria volta
+                ao armazém)
               </label>
               {replace && (
                 <>
@@ -638,7 +667,7 @@ function GuideForm({ params, onBody }: FormProps) {
                       </Field>
                     )}
                     <Field label="Matrícula">
-                      <input value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} />
+                      <input value={plate} autoCapitalize="characters" onChange={(e) => setPlate(e.target.value.toUpperCase())} />
                     </Field>
                     <Field label="Início do transporte">
                       <input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />

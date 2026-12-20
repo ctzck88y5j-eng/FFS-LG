@@ -35,6 +35,9 @@ class EmployeeDto {
   @IsOptional() @IsNumberString() employerSocialSecurityRate?: string;
   @IsOptional() @IsIn(['FULL', 'TWELFTHS']) subsidyMode?: string;
   @IsOptional() @IsInt() @Min(0) vacationDays?: number;
+  @IsOptional() @IsString() @MaxLength(20) salesCode?: string;
+  @IsOptional() @IsUUID() commissionPlanId?: string | null;
+  @IsOptional() @IsNumberString() monthlySalesTarget?: string;
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsBoolean() active?: boolean;
 }
@@ -179,7 +182,12 @@ export class HrController {
   @Post('payroll/:id/recalculate') recalc(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.recalcRun(c, id);
   }
-  @Put('payroll/:id/payslips/:slipId/adjustments') adjust(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Param('slipId', ParseUUIDPipe) slipId: string, @Body() dto: AdjustmentsDto) {
+  @Put('payroll/:id/payslips/:slipId/adjustments') adjust(
+    @Company() c: CompanyContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('slipId', ParseUUIDPipe) slipId: string,
+    @Body() dto: AdjustmentsDto,
+  ) {
     return this.svc.setAdjustments(c, id, slipId, dto.adjustments);
   }
   @Post('payroll/:id/close') close(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {

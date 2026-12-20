@@ -2,7 +2,7 @@ import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Put } fr
 import { IsBoolean, IsEmail, IsNumberString, IsOptional, IsString, Length, ValidateIf } from 'class-validator';
 import { and, eq } from 'drizzle-orm';
 import { Company, type CompanyContext, Roles } from '../../common/auth.decorators';
-import { notFound } from '../../common/errors';
+import { bad, notFound } from '../../common/errors';
 import { type Database, InjectDb } from '../../database/database.module';
 import { brands, partners, salespeople } from '../../database/schema';
 
@@ -37,11 +37,18 @@ export class PartnersService {
     return this.db.select().from(partners).where(eq(partners.companyId, companyId)).orderBy(partners.name);
   }
   async create(companyId: string, dto: PartnerDto) {
-    const [r] = await this.db.insert(partners).values({ ...dto, companyId }).returning();
+    const [r] = await this.db
+      .insert(partners)
+      .values({ ...dto, companyId })
+      .returning();
     return r;
   }
   async update(companyId: string, id: string, dto: PartnerDto) {
-    const [r] = await this.db.update(partners).set(dto).where(and(eq(partners.companyId, companyId), eq(partners.id, id))).returning();
+    const [r] = await this.db
+      .update(partners)
+      .set(dto)
+      .where(and(eq(partners.companyId, companyId), eq(partners.id, id)))
+      .returning();
     if (!r) throw notFound('Parceiro');
     return r;
   }
@@ -67,14 +74,12 @@ export class SalespeopleService {
   list(companyId: string) {
     return this.db.select().from(salespeople).where(eq(salespeople.companyId, companyId)).orderBy(salespeople.name);
   }
-  async create(companyId: string, dto: SalespersonDto) {
-    const [r] = await this.db.insert(salespeople).values({ ...dto, companyId }).returning();
-    return r;
+  /** Os vendedores criam-se na ficha do colaborador (Recursos humanos), marcando-o como vendedor */
+  create(_companyId: string, _dto: SalespersonDto): never {
+    throw bad('Os vendedores criam-se em Recursos humanos › Colaboradores: escreva «Vendedor» na função do colaborador');
   }
-  async update(companyId: string, id: string, dto: SalespersonDto) {
-    const [r] = await this.db.update(salespeople).set(dto).where(and(eq(salespeople.companyId, companyId), eq(salespeople.id, id))).returning();
-    if (!r) throw notFound('Vendedor');
-    return r;
+  update(_companyId: string, _id: string, _dto: SalespersonDto): never {
+    throw bad('Os vendedores alteram-se na ficha do colaborador, em Recursos humanos');
   }
 }
 
@@ -85,11 +90,18 @@ export class BrandsService {
     return this.db.select().from(brands).where(eq(brands.companyId, companyId)).orderBy(brands.name);
   }
   async create(companyId: string, dto: BrandDto) {
-    const [r] = await this.db.insert(brands).values({ ...dto, companyId }).returning();
+    const [r] = await this.db
+      .insert(brands)
+      .values({ ...dto, companyId })
+      .returning();
     return r;
   }
   async update(companyId: string, id: string, dto: BrandDto) {
-    const [r] = await this.db.update(brands).set(dto).where(and(eq(brands.companyId, companyId), eq(brands.id, id))).returning();
+    const [r] = await this.db
+      .update(brands)
+      .set(dto)
+      .where(and(eq(brands.companyId, companyId), eq(brands.id, id)))
+      .returning();
     if (!r) throw notFound('Marca');
     return r;
   }

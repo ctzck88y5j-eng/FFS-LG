@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { DEPARTMENTS, departmentOf, isSalesRole } from './hr-roles';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, openFile, post, put, qs } from '../lib/api';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { dmy, eur, today } from '../lib/format';
+import { Commissions } from './HrCommissions';
 import { Badge, DataTable, Exportable, Field, Loading, Modal, PageHead, PrintPdf, Tabs, useAction, useForm } from '../components/ui';
 
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -11,7 +13,7 @@ const RUN_STATUS: Record<string, string> = { DRAFT: 'Rascunho', CLOSED: 'Fechado
 const CONTRACTS: Record<string, string> = { SEM_TERMO: 'Sem termo', TERMO_CERTO: 'Termo certo', TERMO_INCERTO: 'Termo incerto', ESTAGIO: 'Estágio', OUTRO: 'Outro' };
 
 export function Hr() {
-  type Tab = 'colaboradores' | 'ausencias' | 'processamento' | 'parametros' | 'simulador';
+  type Tab = 'colaboradores' | 'ausencias' | 'processamento' | 'comissoes' | 'parametros' | 'simulador';
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'processamento';
   const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
@@ -23,6 +25,7 @@ export function Hr() {
           ['processamento', 'Processamento salarial'],
           ['colaboradores', 'Colaboradores'],
           ['ausencias', 'Férias e ausências'],
+          ['comissoes', 'Comissões'],
           ['parametros', 'Parâmetros e tabelas IRS'],
           ['simulador', 'Simulador salarial'],
         ]}
@@ -32,11 +35,15 @@ export function Hr() {
       {tab === 'colaboradores' && <Employees />}
       {tab === 'ausencias' && <Absences />}
       {tab === 'processamento' && <Payroll />}
+      {tab === 'comissoes' && <Commissions />}
       {tab === 'parametros' && <HrSettings />}
       {tab === 'simulador' && <PayrollSimulator />}
     </>
   );
 }
+
+/** A função decide se é vendedor (igual ao servidor) */
+export { isSalesRole };
 
 // ───────────── Colaboradores ─────────────
 
@@ -63,7 +70,15 @@ function Employees() {
           columns={[
             { h: 'N.º', r: (e: any) => e.number },
             { h: 'Nome', r: (e: any) => <strong>{e.name}</strong> },
-            { h: 'Função', r: (e: any) => `${e.jobTitle}${e.department ? ` · ${e.department}` : ''}` },
+            {
+              h: 'Função',
+              r: (e: any) => (
+                <>
+                  {e.jobTitle}
+                  {e.department ? ` · ${e.department}` : ''} {e.isSalesperson && <Badge color="blue" label="Vendedor" />}
+                </>
+              ),
+            },
             { h: 'Contrato', r: (e: any) => CONTRACTS[e.contractType] },
             { h: 'Admissão', r: (e: any) => dmy(e.hireDate) },
             { h: 'Vencimento', num: true, r: (e: any) => eur(e.baseSalary) },
@@ -110,10 +125,14 @@ function EmployeeForm({ initial, onClose }: { initial: any; onClose: () => void 
     employerSocialSecurityRate: '23.75',
     subsidyMode: 'FULL',
     vacationDays: '22',
+    salesCode: '',
+    commissionPlanId: '',
+    monthlySalesTarget: '0',
     notes: '',
     active: true,
     ...Object.fromEntries(Object.entries(initial).map(([k, v]) => [k, v ?? ''])),
   });
+  const { data: plans = [] } = useQuery({ queryKey: ['commission-plans'], queryFn: () => get<any[]>('/commissions/plans') });
   const save = () =>
     run(async () => {
       const v: any = { ...f.values };
@@ -124,6 +143,9 @@ function EmployeeForm({ initial, onClose }: { initial: any; onClose: () => void 
       v.vacationDays = Number(v.vacationDays);
       for (const k of ['baseSalary', 'weeklyHours', 'mealAllowanceDaily', 'socialSecurityRate', 'employerSocialSecurityRate']) v[k] = String(v[k]);
       if (!v.number) delete v.number;
+      delete v.isSalesperson;
+      v.commissionPlanId = v.commissionPlanId || null;
+      v.monthlySalesTarget = String(v.monthlySalesTarget || '0');
       if (initial.id) await put(`/hr/employees/${initial.id}`, v);
       else await post('/hr/employees', v);
       qc.invalidateQueries();
@@ -178,11 +200,30 @@ function EmployeeForm({ initial, onClose }: { initial: any; onClose: () => void 
       </div>
       <h3 className="mt">Contrato</h3>
       <div className="form-grid">
-        <Field label="Função">
-          <input {...f.bind('jobTitle')} />
-        </Field>
         <Field label="Departamento">
-          <input {...f.bind('department')} />
+          <input list="hr-departments" {...f.bind('department')} placeholder="ex.: Comercial" />
+          <datalist id="hr-departments">
+            {Object.keys(DEPARTMENTS).map((d) => (
+              <option key={d} value={d} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label="Função">
+          <input
+            list="job-titles"
+            value={f.values.jobTitle ?? ''}
+            placeholder="ex.: Vendedor"
+            onChange={(e) => {
+              const jobTitle = e.target.value;
+              const dept = departmentOf(jobTitle);
+              f.setValues((v: any) => ({ ...v, jobTitle, department: dept ?? v.department }));
+            }}
+          />
+          <datalist id="job-titles">
+            {(DEPARTMENTS[f.values.department ?? ''] ?? Object.values(DEPARTMENTS).flat()).map((j) => (
+              <option key={j} value={j} />
+            ))}
+          </datalist>
         </Field>
         <Field label="Tipo de contrato">
           <select {...f.bind('contractType')}>
@@ -209,6 +250,37 @@ function EmployeeForm({ initial, onClose }: { initial: any; onClose: () => void 
           <input type="number" {...f.bind('vacationDays')} />
         </Field>
       </div>
+      {isSalesRole(f.values.jobTitle) ? (
+        <>
+          <h3 className="mt">Vendedor</h3>
+          <div className="alert info">
+            Com a função «{f.values.jobTitle}», este colaborador fica disponível como vendedor em clientes, documentos de venda, CRM, carteiras e análises. Se mudar a função ou
+            cessar o contrato, deixa de aparecer para novos registos (os antigos mantêm-no).
+          </div>
+          <div className="form-grid mt">
+            <Field label="Código de vendedor">
+              <input {...f.bind('salesCode')} placeholder={`V${f.values.number || 'n.º'}`} style={{ textTransform: 'uppercase' }} />
+            </Field>
+            <Field label="Plano de comissões">
+              <select {...f.bind('commissionPlanId')}>
+                <option value="">— sem comissões —</option>
+                {plans.map((p: any) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Objetivo mensal (vendas recebidas s/ IVA)">
+              <input inputMode="decimal" {...f.bind('monthlySalesTarget')} />
+            </Field>
+          </div>
+        </>
+      ) : (
+        <div className="muted small mt">
+          Para este colaborador aparecer como vendedor, escolha uma função comercial (Vendedor, Chefe de vendas, Gestor de mercado, Key account manager, Diretor comercial…).
+        </div>
+      )}
       <h3 className="mt">Remuneração e descontos</h3>
       <div className="form-grid">
         <Field label="Vencimento base mensal">
