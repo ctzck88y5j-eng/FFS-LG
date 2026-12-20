@@ -15,6 +15,7 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
       { to: '/vendas/conta-corrente', label: '📒 Conta corrente' },
       { to: '/vendas/encontro-contas', label: '🔄 Encontro de contas' },
       { to: '/vendas/recibos', label: '💳 Recibos' },
+      { to: '/vendas/objetivos', label: '🎯 Objetivos de vendas' },
       { to: '/clientes', label: '🧑‍💼 Clientes' },
     ],
   },
@@ -43,6 +44,7 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
       { to: '/compras/pagamentos', label: '💸 Pagamentos' },
       { to: '/compras/fornecedores', label: '🏭 Fornecedores' },
       { to: '/compras/sugestao', label: '💡 Sugestão de encomenda' },
+      { to: '/compras/objetivos', label: '🎯 Objetivos de compra' },
     ],
   },
   {

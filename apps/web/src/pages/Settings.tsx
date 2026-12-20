@@ -68,13 +68,14 @@ export function Settings() {
         <SimpleCrud
           endpoint="/brands"
           title="marca"
-          hint="Marcas dos artigos. O prefixo do código de artigo associa automaticamente os artigos importados à marca."
+          hint="Marcas dos artigos (uma marca pode ser sub-marca de outra, ex.: Mateus › Mateus Rosé). O prefixo do código de artigo associa automaticamente os artigos importados à marca."
           fields={[
             ['code', 'Código'],
             ['name', 'Nome'],
             ['productCodePrefix', 'Prefixo do código de artigo'],
           ]}
-          blank={{ code: '', name: '', productCodePrefix: '', active: true }}
+          selects={[['parentId', 'Sub-marca de', '/brands']]}
+          blank={{ code: '', name: '', productCodePrefix: '', parentId: '', active: true }}
         />
       )}
       {tab === 'parceiros' && (

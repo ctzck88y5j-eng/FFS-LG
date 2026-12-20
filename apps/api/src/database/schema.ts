@@ -192,6 +192,8 @@ export const brands = pgTable(
     name: varchar('name', { length: 200 }).notNull(),
     /** Prefixo do código de artigo que identifica a marca (ex.: U81) */
     productCodePrefix: varchar('product_code_prefix', { length: 20 }).notNull().default(''),
+    /** Sub-marca: marca-mãe (ex.: Marca X > Linha Premium) */
+    parentId: uuid('parent_id'),
     active: boolean('active').notNull().default(true),
   },
   (t) => [uniqueIndex('brands_uq').on(t.companyId, t.code)],
@@ -1716,4 +1718,43 @@ export const commissionLines = pgTable(
     notes: varchar('notes', { length: 200 }).notNull().default(''),
   },
   (t) => [index('commission_lines_stmt_idx').on(t.statementId), index('commission_lines_src_idx').on(t.companyId, t.sourceKey)],
+);
+
+/**
+ * Objetivos de compra e de vendas (por ano, repartidos por mês).
+ * Âmbito: fornecedores, famílias (com subfamílias), marcas (com sub-marcas) e artigos — vazio = todos;
+ * dimensões diferentes combinam-se (E), vários valores na mesma dimensão somam-se (OU).
+ * Um objetivo de vendas pode nascer de um de compra (sourceTargetId) com incremento.
+ */
+export const targets = pgTable(
+  'targets',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    /** PURCHASE ou SALES */
+    kind: varchar('kind', { length: 10 }).notNull(),
+    name: varchar('name', { length: 200 }).notNull(),
+    year: integer('year').notNull(),
+    /** VALUE (€ s/ IVA) ou QTY (unidades base) */
+    measure: varchar('measure', { length: 5 }).notNull().default('VALUE'),
+    amount: money('amount'),
+    /** Repartição mensal (12 valores) */
+    monthly: jsonb('monthly').$type<string[]>().notNull().default([]),
+    /** EQUAL, LAST_YEAR (sazonalidade do ano anterior) ou MANUAL */
+    split: varchar('split', { length: 10 }).notNull().default('EQUAL'),
+    supplierIds: jsonb('supplier_ids').$type<string[]>().notNull().default([]),
+    familyIds: jsonb('family_ids').$type<string[]>().notNull().default([]),
+    brandIds: jsonb('brand_ids').$type<string[]>().notNull().default([]),
+    productIds: jsonb('product_ids').$type<string[]>().notNull().default([]),
+    sourceTargetId: uuid('source_target_id'),
+    incrementPct: numeric('increment_pct', { precision: 7, scale: 2 }),
+    notes: text('notes').notNull().default(''),
+    active: boolean('active').notNull().default(true),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('targets_company_idx').on(t.companyId, t.kind, t.year)],
 );

@@ -24,6 +24,7 @@ import { PurchaseForm, PurchaseList, PurchaseView, Reorder, SupplierList, Suppli
 import { Reports } from './pages/Reports';
 import { DocumentForm, DocumentList, DocumentView, Receipts } from './pages/Sales';
 import { Settings } from './pages/Settings';
+import { Targets } from './pages/Targets';
 import { Treasury } from './pages/Treasury';
 
 export function App() {
@@ -41,6 +42,8 @@ export function App() {
         <Route path="vendas/recibos" element={<Receipts />} />
         <Route path="vendas/analise" element={<SalesAnalytics />} />
         <Route path="compras/analise" element={<PurchasesAnalytics />} />
+        <Route path="compras/objetivos" element={<Targets key="p" kind="PURCHASE" />} />
+        <Route path="vendas/objetivos" element={<Targets key="s" kind="SALES" />} />
         <Route path="analise/reposicoes" element={<Rebates />} />
         <Route path="analise/painel" element={<ExecutiveAnalytics />} />
         <Route path="analise/stocks" element={<StockAnalytics />} />

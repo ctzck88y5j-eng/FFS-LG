@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
-import { IsBoolean, IsEmail, IsNumberString, IsOptional, IsString, Length, ValidateIf } from 'class-validator';
+import { IsBoolean, IsEmail, IsUUID, IsNumberString, IsOptional, IsString, Length, ValidateIf } from 'class-validator';
 import { and, eq } from 'drizzle-orm';
 import { Company, type CompanyContext, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
@@ -19,6 +19,8 @@ class BrandDto {
   @IsString() @Length(1, 20) code: string;
   @IsString() @Length(1, 200) name: string;
   @IsOptional() @IsString() productCodePrefix?: string;
+  /** Sub-marca de (marca-mãe) */
+  @IsOptional() @IsUUID() parentId?: string | null;
   @IsOptional() @IsBoolean() active?: boolean;
 }
 
@@ -97,6 +99,12 @@ export class BrandsService {
     return r;
   }
   async update(companyId: string, id: string, dto: BrandDto) {
+    if (dto.parentId) {
+      // não pode ser sub-marca de si própria nem de uma das suas sub-marcas
+      const all = await this.list(companyId);
+      for (let p: string | null | undefined = dto.parentId; p; p = all.find((b) => b.id === p)?.parentId)
+        if (p === id) throw bad('Uma marca não pode ser sub-marca de si própria nem das suas sub-marcas');
+    }
     const [r] = await this.db
       .update(brands)
       .set(dto)
