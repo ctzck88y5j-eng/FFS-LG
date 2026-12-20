@@ -41,6 +41,7 @@ export const PAYMENT: Record<string, string> = {
   MB: 'Referência MB / MB Way',
   TB: 'Transferência bancária',
   CH: 'Cheque',
+  CS: 'Compensação de saldos',
   OU: 'Outro',
 };
 export const STATUS: Record<string, string> = { N: 'Normal', A: 'Anulado', F: 'Faturado' };

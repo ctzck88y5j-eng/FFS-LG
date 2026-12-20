@@ -54,6 +54,7 @@ export const PAYMENT_METHODS: Record<string, string> = {
   MB: 'Referência MB / MB Way',
   TB: 'Transferência bancária',
   CH: 'Cheque',
+  CS: 'Compensação de saldos (encontro de contas)',
   OU: 'Outro',
 };
 

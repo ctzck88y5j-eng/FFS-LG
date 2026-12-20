@@ -692,7 +692,35 @@ export class PurchasesService {
 
   // ───────────── conta corrente e sugestão de encomenda ─────────────
 
-  async statement(companyId: string, supplierId: string) {
+  /** Saldos de conta corrente de todos os fornecedores num período (o que devemos: faturas − notas de crédito − pagamentos). */
+  async balances(companyId: string, from: string, to: string, q?: string) {
+    const today = todayIso();
+    const r = await this.db.execute<Record<string, string>>(sql`
+      with mv as (
+        select supplier_id as sid, date, case when document_type = 'VFT' then gross_total else -gross_total end as v
+          from purchase_documents where company_id = ${companyId} and status = 'N' and document_type in ('VFT','VNC')
+        union all
+        select supplier_id, date, -amount from supplier_payments where company_id = ${companyId} and status = 'N'
+      ), agg as (
+        select sid,
+          coalesce(sum(v) filter (where date < ${from}), 0) as opening,
+          coalesce(-sum(v) filter (where date between ${from} and ${to} and v < 0), 0) as debit,
+          coalesce(sum(v) filter (where date between ${from} and ${to} and v > 0), 0) as credit,
+          coalesce(sum(v) filter (where date <= ${to}), 0) as balance,
+          count(*) filter (where date between ${from} and ${to}) as movs,
+          max(date) filter (where date <= ${to}) as last_date
+        from mv group by sid
+      )
+      select s.id, s.code, s.name, s.tax_id as "taxId", a.opening, a.debit, a.credit, a.balance, a.movs, a.last_date as "lastDate",
+        coalesce((select sum(open_amount) from purchase_documents d where d.supplier_id = s.id and d.company_id = ${companyId} and d.status = 'N' and d.document_type = 'VFT' and d.open_amount > 0 and d.due_date < ${today}), 0) as overdue
+      from agg a join suppliers s on s.id = a.sid
+      where (a.balance <> 0 or a.movs > 0)
+        ${q ? sql`and (s.name ilike ${'%' + q + '%'} or s.code ilike ${'%' + q + '%'} or s.tax_id ilike ${'%' + q + '%'})` : sql``}
+      order by a.balance desc`);
+    return r.rows;
+  }
+
+  async statement(companyId: string, supplierId: string, from?: string, to?: string) {
     const docs = await this.db
       .select()
       .from(purchaseDocuments)
@@ -737,14 +765,18 @@ export class PurchasesService {
     let balance = new Decimal(0);
     const today = todayIso();
     const overdue = docs.filter((d) => d.documentType === 'VFT' && d.dueDate && d.dueDate < today).reduce((s, d) => s.plus(d.openAmount), new Decimal(0));
-    return {
-      balance: s2(docs.reduce((s, d) => s.plus(d.openAmount), new Decimal(0))),
-      overdue: s2(overdue),
-      movements: movs.map(({ at: _a, ...m }) => {
-        balance = balance.plus(m.credit).minus(m.debit);
-        return { ...m, balance: s2(balance) };
-      }),
-    };
+    let opening = new Decimal(0);
+    const out: Array<Omit<Mov, 'at'> & { balance: string }> = [];
+    for (const { at: _a, ...m } of movs) {
+      balance = balance.plus(m.credit).minus(m.debit);
+      if (from && m.date < from) {
+        opening = balance;
+        continue;
+      }
+      if (to && m.date > to) continue;
+      out.push({ ...m, balance: s2(balance) });
+    }
+    return { openingBalance: s2(opening), balance: s2(balance), overdue: s2(overdue), movements: out };
   }
 
   /**

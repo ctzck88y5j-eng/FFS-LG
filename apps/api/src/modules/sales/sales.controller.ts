@@ -132,6 +132,16 @@ export class DocumentsController {
     return this.svc.list(c.companyId, { type, customerId, status, from, to, q, open: open === '1', salespersonId: portfolioOf(c) ?? salespersonId, deliveryStatus });
   }
 
+  @Get('balances') balances(
+    @Company() c: CompanyContext,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('salespersonId') salespersonId?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.svc.customerBalances(c.companyId, from, to, portfolioOf(c) ?? (salespersonId || undefined), q || undefined);
+  }
+
   @Get('statement/:customerId') statement(
     @Company() c: CompanyContext,
     @Param('customerId', ParseUUIDPipe) customerId: string,

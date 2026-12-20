@@ -11,6 +11,8 @@ import { Hr } from './pages/Hr';
 import { Products, Stock } from './pages/Inventory';
 import { StockCountView } from './pages/StockCounts';
 import { Rebates } from './pages/analytics/Rebates';
+import { AccountStatement } from './pages/AccountStatement';
+import { Netting } from './pages/Netting';
 import { CrmAnalytics, ExecutiveAnalytics, HrAnalytics, LogisticsAnalytics, StockAnalytics, TreasuryAnalytics } from './pages/analytics/ModuleAnalytics';
 import { PurchasesAnalytics } from './pages/analytics/PurchasesAnalytics';
 import { SalesAnalytics } from './pages/analytics/SalesAnalytics';
@@ -46,6 +48,10 @@ export function App() {
         <Route path="analise/logistica" element={<LogisticsAnalytics />} />
         <Route path="analise/rh" element={<HrAnalytics />} />
         <Route path="vendas/pendentes" element={<CustomerOpenItems />} />
+        <Route path="vendas/conta-corrente" element={<AccountStatement kind="customer" key="c" />} />
+        <Route path="vendas/encontro-contas" element={<Netting />} />
+        <Route path="compras/conta-corrente" element={<AccountStatement kind="supplier" key="s" />} />
+        <Route path="compras/encontro-contas" element={<Netting />} />
         <Route path="clientes" element={<CustomerList />} />
         <Route path="clientes/:id" element={<CustomerView />} />
         <Route path="artigos" element={<Products />} />

@@ -877,6 +877,35 @@ export class DocumentsService {
     return this.get(ctx.companyId, id);
   }
 
+  /** Saldos de conta corrente de todos os clientes num período (saldo inicial, débitos, créditos, saldo final e vencido). */
+  async customerBalances(companyId: string, from: string, to: string, salespersonId?: string, q?: string) {
+    const today = todayIso();
+    const r = await this.db.execute<Record<string, string>>(sql`
+      with mv as (
+        select customer_id as cid, date, case when document_type in ('FT','ND') then gross_total when document_type = 'NC' then -gross_total else 0 end as v
+          from documents where company_id = ${companyId} and status = 'N' and document_type in ('FT','ND','NC','FR','FS') and customer_id is not null
+        union all
+        select customer_id, date, -amount from receipts where company_id = ${companyId} and status = 'N'
+      ), agg as (
+        select cid,
+          coalesce(sum(v) filter (where date < ${from}), 0) as opening,
+          coalesce(sum(v) filter (where date between ${from} and ${to} and v > 0), 0) as debit,
+          coalesce(-sum(v) filter (where date between ${from} and ${to} and v < 0), 0) as credit,
+          coalesce(sum(v) filter (where date <= ${to}), 0) as balance,
+          count(*) filter (where date between ${from} and ${to}) as movs,
+          max(date) filter (where date <= ${to}) as last_date
+        from mv group by cid
+      )
+      select c.id, c.code, c.name, c.tax_id as "taxId", a.opening, a.debit, a.credit, a.balance, a.movs, a.last_date as "lastDate",
+        coalesce((select sum(open_amount) from documents d where d.customer_id = c.id and d.company_id = ${companyId} and d.status = 'N' and d.open_amount > 0 and d.due_date < ${today}), 0) as overdue
+      from agg a join customers c on c.id = a.cid
+      where (a.balance <> 0 or a.movs > 0)
+        ${salespersonId ? sql`and c.salesperson_id = ${salespersonId}` : sql``}
+        ${q ? sql`and (c.name ilike ${'%' + q + '%'} or c.code ilike ${'%' + q + '%'} or c.tax_id ilike ${'%' + q + '%'})` : sql``}
+      order by a.balance desc`);
+    return r.rows;
+  }
+
   /** Conta corrente do cliente (documentos e recibos por ordem cronológica, com saldo). */
   async customerStatement(companyId: string, customerId: string, from?: string, to?: string) {
     const docConds: SQL[] = [

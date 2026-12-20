@@ -23,6 +23,10 @@ import {
   proposals,
   purchaseDocuments,
   purchaseLines,
+  receiptLines,
+  receipts,
+  supplierPaymentLines,
+  supplierPayments,
   salespeople,
   stockMovements,
   suppliers,
@@ -470,9 +474,11 @@ export class DemoDataService {
       // ── séries HIST ──
       const ftSeries = randomUUID();
       const ncSeries = randomUUID();
+      const rcSeries = randomUUID();
       await tx.insert(documentSeries).values([
         { id: ftSeries, companyId, documentType: 'FT', code: 'HIST', description: 'Histórico de demonstração', isDefault: false },
         { id: ncSeries, companyId, documentType: 'NC', code: 'HIST', description: 'Histórico de demonstração', isDefault: false },
+        { id: rcSeries, companyId, documentType: 'RC', code: 'HIST', description: 'Histórico de demonstração', isDefault: false },
       ]);
 
       // ── vendas ──
@@ -952,31 +958,106 @@ export class DemoDataService {
 
       // ── tesouraria ──
       if (account) {
+        // recibos e pagamentos do histórico: cada fatura paga tem o seu recibo/pagamento (as NC abatem no recibo da fatura de origem)
+        const ncByOrigin = new Map<string, any[]>();
+        for (const d of docs) if (d.documentType === 'NC' && d.originDocumentId) ncByOrigin.set(d.originDocumentId, [...(ncByOrigin.get(d.originDocumentId) ?? []), d]);
+        const rcRows: any[] = [];
+        const rcLines: any[] = [];
+        let rcN = 0;
         for (const d of docs) {
-          if (d.documentType !== 'FT' || Number(d.openAmount) > 0) continue;
+          if (d.documentType !== 'FT') continue;
+          const ncs = ncByOrigin.get(d.id) ?? [];
+          if (Number(d.openAmount) > 0) {
+            // fatura em aberto: o crédito da NC fica por utilizar
+            for (const nc of ncs) nc.openAmount = f2(-Number(nc.grossTotal));
+            continue;
+          }
           const pay = addDays(d.dueDate, R.int(-5, 25));
           const date = pay > end ? end : pay < d.date ? d.date : pay;
+          const credit = ncs.filter((nc) => nc.date <= date).reduce((t, nc) => t + Number(nc.grossTotal), 0);
+          for (const nc of ncs) if (nc.date > date) nc.openAmount = f2(-Number(nc.grossTotal));
+          const amount = r2(Number(d.grossTotal) - credit);
+          const method = R.pick(['TB', 'TB', 'MB', 'CH']);
+          const rcId = randomUUID();
+          rcN++;
+          rcRows.push({
+            id: rcId,
+            companyId,
+            seriesId: rcSeries,
+            number: rcN,
+            fullNumber: `RC HIST/${rcN}`,
+            atcud: `0-${rcN}`,
+            status: 'N',
+            date,
+            systemEntryDate: new Date(`${date}T16:00:00Z`),
+            customerId: d.customerId,
+            customerName: d.customerName,
+            customerTaxId: d.customerTaxId,
+            paymentMethod: method,
+            amount: f2(amount),
+            notes: 'Histórico de demonstração',
+            createdBy: user.id,
+          });
+          rcLines.push({ receiptId: rcId, documentId: d.id, amount: d.grossTotal });
+          for (const nc of ncs) if (nc.date <= date) rcLines.push({ receiptId: rcId, documentId: nc.id, amount: f2(-Number(nc.grossTotal)) });
           tmov.push({
             date,
-            description: `Recebimento ${d.fullNumber} · ${d.customerName}`,
-            amount: Number(d.grossTotal),
+            description: `RC HIST/${rcN} · ${d.customerName}`,
+            amount,
             category: 'Recebimento de clientes',
-            paymentMethod: R.pick(['TB', 'TB', 'MB', 'CH']),
-            originType: 'MANUAL',
+            paymentMethod: method,
+            originType: 'RECEIPT',
+            originId: rcId,
           });
         }
-        for (const d of pDocs) {
+        for (const nc of docs)
+          if (nc.documentType === 'NC' && Number(nc.openAmount) < 0) await tx.update(documents).set({ openAmount: nc.openAmount }).where(eq(documents.id, nc.id));
+        await this.insert(tx, receipts, rcRows);
+        await this.insert(tx, receiptLines, rcLines);
+        const payRows: any[] = [];
+        const payLines: any[] = [];
+        const payN = new Map<number, number>(
+          (await tx.execute<{ year: number; n: number }>(sql`select year, max(number)::int as n from supplier_payments where company_id = ${companyId} group by year`)).rows.map(
+            (x) => [Number(x.year), Number(x.n)],
+          ),
+        );
+        for (const d of [...pDocs].sort((a, b) => a.date.localeCompare(b.date))) {
           if (Number(d.openAmount) > 0) continue;
           const pay = addDays(d.dueDate, R.int(-3, 10));
+          const date = pay > end ? end : pay;
+          const year = Number(date.slice(0, 4));
+          const number = (payN.get(year) ?? 0) + 1;
+          payN.set(year, number);
+          const pId = randomUUID();
+          payRows.push({
+            id: pId,
+            companyId,
+            year,
+            number,
+            fullNumber: `PAG ${year}/${number}`,
+            status: 'N',
+            date,
+            supplierId: d.supplierId,
+            supplierName: d.supplierName,
+            paymentMethod: 'TB',
+            accountId: account.id,
+            amount: d.grossTotal,
+            notes: 'Histórico de demonstração',
+            createdBy: user.id,
+          });
+          payLines.push({ paymentId: pId, documentId: d.id, amount: d.grossTotal });
           tmov.push({
-            date: pay > end ? end : pay,
-            description: `Pagamento ${d.fullNumber} · ${d.supplierName}`,
+            date,
+            description: `PAG ${year}/${number} · ${d.supplierName}`,
             amount: -Number(d.grossTotal),
             category: 'Pagamento a fornecedores',
             paymentMethod: 'TB',
-            originType: 'MANUAL',
+            originType: 'SUPPLIER_PAYMENT',
+            originId: pId,
           });
         }
+        await this.insert(tx, supplierPayments, payRows);
+        await this.insert(tx, supplierPaymentLines, payLines);
         for (const mo of months) {
           const d = (day: number) => `${mo.y}-${String(mo.m + 1).padStart(2, '0')}-${String(Math.min(day, daysIn(mo.y, mo.m))).padStart(2, '0')}`;
           const fixed: Array<[number, string, number, string]> = [

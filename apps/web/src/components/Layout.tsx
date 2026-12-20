@@ -11,7 +11,9 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
     items: [
       { to: '/vendas/documentos', label: '🧾 Documentos' },
       { to: '/vendas/novo', label: '➕ Novo documento' },
-      { to: '/vendas/pendentes', label: '⏳ Documentos pendentes' },
+      { to: '/vendas/pendentes', label: '⏳ Contas a receber' },
+      { to: '/vendas/conta-corrente', label: '📒 Conta corrente' },
+      { to: '/vendas/encontro-contas', label: '🔄 Encontro de contas' },
       { to: '/vendas/recibos', label: '💳 Recibos' },
       { to: '/clientes', label: '🧑‍💼 Clientes' },
     ],
@@ -35,7 +37,9 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
     title: 'Compras',
     items: [
       { to: '/compras/documentos', label: '🧾 Documentos de compra' },
-      { to: '/compras/pendentes', label: '⏳ Documentos pendentes' },
+      { to: '/compras/pendentes', label: '⏳ Contas a pagar' },
+      { to: '/compras/conta-corrente', label: '📒 Conta corrente' },
+      { to: '/compras/encontro-contas', label: '🔄 Encontro de contas' },
       { to: '/compras/pagamentos', label: '💸 Pagamentos' },
       { to: '/compras/fornecedores', label: '🏭 Fornecedores' },
       { to: '/compras/sugestao', label: '💡 Sugestão de encomenda' },

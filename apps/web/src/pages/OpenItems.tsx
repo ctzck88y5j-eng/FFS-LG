@@ -77,9 +77,15 @@ function OpenItems({ kind }: { kind: Kind }) {
   return (
     <>
       <PageHead
-        title={isC ? 'Documentos pendentes de clientes' : 'Documentos pendentes de fornecedores'}
+        title={isC ? 'Contas a receber' : 'Contas a pagar'}
         sub={isC ? 'Faturas e notas de débito por receber; notas de crédito por utilizar' : 'Faturas por pagar e notas de crédito por descontar'}
       >
+        <Link className="btn no-print" to={isC ? '/vendas/conta-corrente' : '/compras/conta-corrente'}>
+          📒 Conta corrente
+        </Link>
+        <Link className="btn no-print" to={isC ? '/vendas/encontro-contas' : '/compras/encontro-contas'}>
+          🔄 Encontro de contas
+        </Link>
         <PrintPage />
       </PageHead>
 
@@ -172,7 +178,7 @@ function OpenItems({ kind }: { kind: Kind }) {
         {!data ? (
           <Loading />
         ) : !groups.length ? (
-          <Empty>Sem documentos pendentes.</Empty>
+          <Empty>Sem documentos em aberto.</Empty>
         ) : view === 'entidade' ? (
           <Exportable>
             <div className="table-wrap">

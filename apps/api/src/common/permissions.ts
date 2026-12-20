@@ -218,6 +218,8 @@ export function requirement(method: string, path: string, body: any): { any: Mod
     case 'partners':
     case 'inventory':
       return R('stocks');
+    case 'netting':
+      return R('financeiro', 'vendas', 'compras');
     case 'purchases':
     case 'suppliers':
       return R('compras', ...(root === 'purchases' && isRead ? (['logistica', 'financeiro'] as ModuleKey[]) : []));

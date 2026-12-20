@@ -99,8 +99,16 @@ export class PurchasesController {
   @Get('reorder') reorder(@Company() c: CompanyContext, @Query('supplierId') supplierId?: string) {
     return this.svc.reorderSuggestions(c.companyId, supplierId || undefined);
   }
-  @Get('statement/:supplierId') statement(@Company() c: CompanyContext, @Param('supplierId', ParseUUIDPipe) supplierId: string) {
-    return this.svc.statement(c.companyId, supplierId);
+  @Get('balances') balances(@Company() c: CompanyContext, @Query('from') from: string, @Query('to') to: string, @Query('q') q?: string) {
+    return this.svc.balances(c.companyId, from, to, q || undefined);
+  }
+  @Get('statement/:supplierId') statement(
+    @Company() c: CompanyContext,
+    @Param('supplierId', ParseUUIDPipe) supplierId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.svc.statement(c.companyId, supplierId, from || undefined, to || undefined);
   }
   @Get('open/:supplierId') open(@Company() c: CompanyContext, @Param('supplierId', ParseUUIDPipe) supplierId: string) {
     return this.svc.openDocuments(c.companyId, supplierId);

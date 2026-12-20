@@ -87,7 +87,10 @@ export class TreasuryService {
   }
 
   async getAccount(companyId: string, id: string, tx: Tx = this.db) {
-    const [a] = await tx.select().from(treasuryAccounts).where(and(eq(treasuryAccounts.companyId, companyId), eq(treasuryAccounts.id, id)));
+    const [a] = await tx
+      .select()
+      .from(treasuryAccounts)
+      .where(and(eq(treasuryAccounts.companyId, companyId), eq(treasuryAccounts.id, id)));
     if (!a) throw notFound('Conta');
     return a;
   }
@@ -101,7 +104,10 @@ export class TreasuryService {
         const [a] = await tx.update(treasuryAccounts).set(values).where(eq(treasuryAccounts.id, id)).returning();
         return a;
       }
-      const [a] = await tx.insert(treasuryAccounts).values({ ...values, companyId }).returning();
+      const [a] = await tx
+        .insert(treasuryAccounts)
+        .values({ ...values, companyId })
+        .returning();
       return a;
     });
   }
@@ -125,6 +131,8 @@ export class TreasuryService {
   async record(tx: Tx, m: RecordInput) {
     const amount = dec(m.amount);
     if (amount.isZero()) return null;
+    // compensação de saldos (encontro de contas): não movimenta dinheiro
+    if (m.paymentMethod === 'CS') return null;
     const account = m.accountId ? await this.getAccount(m.companyId, m.accountId, tx) : await this.accountFor(tx, m.companyId, m.paymentMethod);
     const [row] = await tx
       .insert(treasuryMovements)
@@ -209,7 +217,10 @@ export class TreasuryService {
 
   async deleteManual(companyId: string, id: string) {
     return this.db.transaction(async (tx) => {
-      const [m] = await tx.select().from(treasuryMovements).where(and(eq(treasuryMovements.companyId, companyId), eq(treasuryMovements.id, id)));
+      const [m] = await tx
+        .select()
+        .from(treasuryMovements)
+        .where(and(eq(treasuryMovements.companyId, companyId), eq(treasuryMovements.id, id)));
       if (!m) throw notFound('Movimento');
       if (!['MANUAL', 'STATEMENT', 'TRANSFER'].includes(m.originType)) throw bad('Este movimento resulta de um documento: anule o documento de origem');
       if (m.reconciled) throw bad('Movimento conciliado: desfaça primeiro a conciliação');
@@ -217,7 +228,10 @@ export class TreasuryService {
         ? (await tx.select({ id: treasuryMovements.id }).from(treasuryMovements).where(eq(treasuryMovements.transferId, m.transferId))).map((r) => r.id)
         : [m.id];
       if (m.transferId) {
-        const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(treasuryMovements).where(and(inArray(treasuryMovements.id, ids), eq(treasuryMovements.reconciled, true)));
+        const [{ n }] = await tx
+          .select({ n: sql<number>`count(*)::int` })
+          .from(treasuryMovements)
+          .where(and(inArray(treasuryMovements.id, ids), eq(treasuryMovements.reconciled, true)));
         if (n > 0) throw bad('A outra parte da transferência está conciliada');
       }
       await tx.update(bankStatementLines).set({ matchedMovementId: null }).where(inArray(bankStatementLines.matchedMovementId, ids));
@@ -239,7 +253,10 @@ export class TreasuryService {
       const base = { companyId, date, originType: 'TRANSFER' as const, userId, category: 'Transferência' };
       const a = await this.record(tx, { ...base, accountId: from.id, amount: amount.neg(), description: desc });
       const b = await this.record(tx, { ...base, accountId: to.id, amount, description: desc });
-      await tx.update(treasuryMovements).set({ transferId }).where(inArray(treasuryMovements.id, [a!.id, b!.id]));
+      await tx
+        .update(treasuryMovements)
+        .set({ transferId })
+        .where(inArray(treasuryMovements.id, [a!.id, b!.id]));
       return { transferId };
     });
   }
@@ -332,12 +349,22 @@ export class TreasuryService {
 
   /** Sugestões de movimentos para uma linha de extrato (mesmo valor primeiro, depois por proximidade de data). */
   async suggestions(companyId: string, lineId: string) {
-    const [l] = await this.db.select().from(bankStatementLines).where(and(eq(bankStatementLines.companyId, companyId), eq(bankStatementLines.id, lineId)));
+    const [l] = await this.db
+      .select()
+      .from(bankStatementLines)
+      .where(and(eq(bankStatementLines.companyId, companyId), eq(bankStatementLines.id, lineId)));
     if (!l) throw notFound('Linha de extrato');
     const moves = await this.db
       .select()
       .from(treasuryMovements)
-      .where(and(eq(treasuryMovements.accountId, l.accountId), eq(treasuryMovements.reconciled, false), gte(treasuryMovements.date, addDays(l.date, -60)), lte(treasuryMovements.date, addDays(l.date, 60))));
+      .where(
+        and(
+          eq(treasuryMovements.accountId, l.accountId),
+          eq(treasuryMovements.reconciled, false),
+          gte(treasuryMovements.date, addDays(l.date, -60)),
+          lte(treasuryMovements.date, addDays(l.date, 60)),
+        ),
+      );
     return moves
       .map((m) => ({ ...m, sameAmount: dec(m.amount).eq(dec(l.amount)), days: dayDiff(m.date, l.date) }))
       .sort((a, b) => Number(b.sameAmount) - Number(a.sameAmount) || a.days - b.days)
@@ -346,10 +373,18 @@ export class TreasuryService {
 
   async match(companyId: string, lineId: string, movementId: string) {
     return this.db.transaction(async (tx) => {
-      const [l] = await tx.select().from(bankStatementLines).where(and(eq(bankStatementLines.companyId, companyId), eq(bankStatementLines.id, lineId))).for('update');
+      const [l] = await tx
+        .select()
+        .from(bankStatementLines)
+        .where(and(eq(bankStatementLines.companyId, companyId), eq(bankStatementLines.id, lineId)))
+        .for('update');
       if (!l) throw notFound('Linha de extrato');
       if (l.matchedMovementId) throw bad('Linha já conciliada');
-      const [m] = await tx.select().from(treasuryMovements).where(and(eq(treasuryMovements.companyId, companyId), eq(treasuryMovements.id, movementId))).for('update');
+      const [m] = await tx
+        .select()
+        .from(treasuryMovements)
+        .where(and(eq(treasuryMovements.companyId, companyId), eq(treasuryMovements.id, movementId)))
+        .for('update');
       if (!m) throw notFound('Movimento');
       if (m.accountId !== l.accountId) throw bad('O movimento é de outra conta');
       if (m.reconciled) throw bad('Movimento já conciliado');
@@ -362,7 +397,10 @@ export class TreasuryService {
 
   async unmatch(companyId: string, lineId: string) {
     return this.db.transaction(async (tx) => {
-      const [l] = await tx.select().from(bankStatementLines).where(and(eq(bankStatementLines.companyId, companyId), eq(bankStatementLines.id, lineId)));
+      const [l] = await tx
+        .select()
+        .from(bankStatementLines)
+        .where(and(eq(bankStatementLines.companyId, companyId), eq(bankStatementLines.id, lineId)));
       if (!l) throw notFound('Linha de extrato');
       if (l.matchedMovementId) await tx.update(treasuryMovements).set({ reconciled: false }).where(eq(treasuryMovements.id, l.matchedMovementId));
       await tx.update(bankStatementLines).set({ matchedMovementId: null }).where(eq(bankStatementLines.id, l.id));
@@ -373,10 +411,24 @@ export class TreasuryService {
   /** Cria um movimento a partir de uma linha do extrato (comissões, juros, débitos diretos...) e concilia. */
   async createFromLine(companyId: string, userId: string, lineId: string, category: string) {
     return this.db.transaction(async (tx) => {
-      const [l] = await tx.select().from(bankStatementLines).where(and(eq(bankStatementLines.companyId, companyId), eq(bankStatementLines.id, lineId))).for('update');
+      const [l] = await tx
+        .select()
+        .from(bankStatementLines)
+        .where(and(eq(bankStatementLines.companyId, companyId), eq(bankStatementLines.id, lineId)))
+        .for('update');
       if (!l) throw notFound('Linha de extrato');
       if (l.matchedMovementId) throw bad('Linha já conciliada');
-      const m = await this.record(tx, { companyId, accountId: l.accountId, date: l.date, amount: l.amount, description: l.description, category, originType: 'STATEMENT', originId: l.id, userId });
+      const m = await this.record(tx, {
+        companyId,
+        accountId: l.accountId,
+        date: l.date,
+        amount: l.amount,
+        description: l.description,
+        category,
+        originType: 'STATEMENT',
+        originId: l.id,
+        userId,
+      });
       await tx.update(treasuryMovements).set({ reconciled: true }).where(eq(treasuryMovements.id, m!.id));
       await tx.update(bankStatementLines).set({ matchedMovementId: m!.id }).where(eq(bankStatementLines.id, l.id));
       return m;
@@ -407,14 +459,49 @@ export class TreasuryService {
     const receivables = await this.db
       .select({ id: documents.id, fullNumber: documents.fullNumber, name: documents.customerName, dueDate: documents.dueDate, date: documents.date, open: documents.openAmount })
       .from(documents)
-      .where(and(eq(documents.companyId, companyId), eq(documents.status, 'N'), inArray(documents.documentType, ['FT', 'ND']), ne(documents.openAmount, '0'), lte(sql`coalesce(${documents.dueDate}, ${documents.date})`, end)));
+      .where(
+        and(
+          eq(documents.companyId, companyId),
+          eq(documents.status, 'N'),
+          inArray(documents.documentType, ['FT', 'ND']),
+          ne(documents.openAmount, '0'),
+          lte(sql`coalesce(${documents.dueDate}, ${documents.date})`, end),
+        ),
+      );
     const payables = await this.db
-      .select({ id: purchaseDocuments.id, fullNumber: purchaseDocuments.fullNumber, name: purchaseDocuments.supplierName, dueDate: purchaseDocuments.dueDate, date: purchaseDocuments.date, open: purchaseDocuments.openAmount })
+      .select({
+        id: purchaseDocuments.id,
+        fullNumber: purchaseDocuments.fullNumber,
+        name: purchaseDocuments.supplierName,
+        dueDate: purchaseDocuments.dueDate,
+        date: purchaseDocuments.date,
+        open: purchaseDocuments.openAmount,
+      })
       .from(purchaseDocuments)
-      .where(and(eq(purchaseDocuments.companyId, companyId), eq(purchaseDocuments.status, 'N'), eq(purchaseDocuments.documentType, 'VFT'), ne(purchaseDocuments.openAmount, '0'), lte(sql`coalesce(${purchaseDocuments.dueDate}, ${purchaseDocuments.date})`, end)));
-    const [lastRun] = await this.db.select().from(payrollRuns).where(and(eq(payrollRuns.companyId, companyId), ne(payrollRuns.status, 'DRAFT'))).orderBy(desc(payrollRuns.year), desc(payrollRuns.month)).limit(1);
+      .where(
+        and(
+          eq(purchaseDocuments.companyId, companyId),
+          eq(purchaseDocuments.status, 'N'),
+          eq(purchaseDocuments.documentType, 'VFT'),
+          ne(purchaseDocuments.openAmount, '0'),
+          lte(sql`coalesce(${purchaseDocuments.dueDate}, ${purchaseDocuments.date})`, end),
+        ),
+      );
+    const [lastRun] = await this.db
+      .select()
+      .from(payrollRuns)
+      .where(and(eq(payrollRuns.companyId, companyId), ne(payrollRuns.status, 'DRAFT')))
+      .orderBy(desc(payrollRuns.year), desc(payrollRuns.month))
+      .limit(1);
 
-    const buckets = Array.from({ length: weeks }, (_, i) => ({ week: i + 1, from: addDays(start, i * 7), to: addDays(start, i * 7 + 6), inflow: new Decimal(0), outflow: new Decimal(0), items: [] as Array<{ kind: string; label: string; date: string; amount: string }> }));
+    const buckets = Array.from({ length: weeks }, (_, i) => ({
+      week: i + 1,
+      from: addDays(start, i * 7),
+      to: addDays(start, i * 7 + 6),
+      inflow: new Decimal(0),
+      outflow: new Decimal(0),
+      items: [] as Array<{ kind: string; label: string; date: string; amount: string }>,
+    }));
     const bucketOf = (d: string) => buckets[Math.max(0, Math.min(weeks - 1, Math.floor(dayDiff(d < start ? start : d, start) / 7)))];
     for (const r of receivables) {
       const d = r.dueDate ?? r.date;
