@@ -6,6 +6,7 @@ import { AuditService } from '../../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { likePattern } from '../../common/util';
+import { normalizeUnits } from '../../common/units';
 import { type Database, InjectDb } from '../../database/database.module';
 import { FamiliesService } from './families';
 import { brands, customerPrices, partners, productLocations, warehouses, documentLines, products, stockLevels, taxRates } from '../../database/schema';
@@ -17,12 +18,23 @@ export class LocationDto {
   @IsOptional() @IsString() @MaxLength(20) level?: string;
 }
 
+export class ProductUnitDto {
+  @IsString() @Length(1, 10) unit: string;
+  @IsOptional() @IsString() @MaxLength(40) name?: string;
+  @IsNumberString() factor: string;
+  @IsOptional() @IsString() @MaxLength(60) barcode?: string;
+}
+
 export class ProductDto {
   @IsString() @Length(1, 60) code: string;
   @IsString() @Length(1, 200) description: string;
   @IsOptional() @IsIn(['P', 'S', 'O', 'E', 'I']) type?: string;
   @IsOptional() @IsString() @Length(1, 10) unit?: string;
   @IsOptional() @IsString() barcode?: string;
+  /** Unidades alternativas (caixa, palete…) com a correspondência à unidade base */
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ProductUnitDto) units?: ProductUnitDto[];
+  @IsOptional() @IsString() @MaxLength(10) saleUnit?: string;
+  @IsOptional() @IsString() @MaxLength(10) purchaseUnit?: string;
   @IsOptional() @IsString() family?: string;
   @IsOptional() @IsUUID() familyId?: string | null;
   @IsOptional() @IsUUID() brandId?: string | null;
@@ -73,7 +85,14 @@ export class ProductsService {
     if (!includeInactive) conds.push(eq(products.active, true));
     for (const word of searchWords(q)) {
       const p = likePattern(word);
-      conds.push(or(sql`${fold(products.code)} like ${p}`, sql`${fold(products.description)} like ${p}`, ilike(products.barcode, p))!);
+      conds.push(
+        or(
+          sql`${fold(products.code)} like ${p}`,
+          sql`${fold(products.description)} like ${p}`,
+          ilike(products.barcode, p),
+          sql`${products.units}::text ilike ${'%"barcode": "' + word + '%'}`,
+        )!,
+      );
     }
     const bought = customerId
       ? sql<number>`(select count(distinct d.id)::int from document_lines l join documents d on d.id = l.document_id
@@ -186,6 +205,16 @@ export class ProductsService {
     if (t.code !== 'ISE' && t.code !== 'OUT') dto.exemptionCode = null;
     if (dto.type && dto.type !== 'P') dto.trackStock = false;
     dto.familyId = dto.familyId || null;
+    if (dto.units !== undefined || dto.unit) {
+      const base = (dto.unit || 'UN').toUpperCase();
+      dto.units = normalizeUnits(base, dto.units);
+      const valid = new Set([base, ...dto.units.map((u) => u.unit)]);
+      for (const k of ['saleUnit', 'purchaseUnit'] as const) {
+        const v = (dto[k] ?? '').toUpperCase();
+        if (v && !valid.has(v)) throw bad(`A unidade ${v} não existe no artigo`);
+        dto[k] = v === base ? '' : v;
+      }
+    }
     dto.family = (await this.families.pathOf(companyId, dto.familyId)).slice(0, 250);
   }
 

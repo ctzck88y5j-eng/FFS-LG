@@ -22,6 +22,8 @@ import {
   type SupplierRef,
   useAction,
   PrintPdf,
+  UnitSelect,
+  factorOf,
 } from '../components/ui';
 
 const TYPES = ['FT', 'FR', 'FS', 'NC', 'ND', 'OR', 'NE', 'GT', 'GR', 'GA', 'GD'];
@@ -279,9 +281,9 @@ export function DocumentForm() {
       product: p,
       productId: p.id,
       code: p.code,
-      unit: p.unit,
+      unit: p.saleUnit || p.unit,
       description: p.description,
-      unitPrice: String(Number(price.price)),
+      unitPrice: String(+(Number(price.price) * factorOf(p, p.saleUnit || p.unit)).toFixed(4)),
       discountPct: price.discountPct != null ? String(Number(price.discountPct)) : String(Number(customer?.defaultDiscountPct ?? 0)),
       discount2Pct: '0',
       taxPercentage: p.taxPercentage,
@@ -327,7 +329,7 @@ export function DocumentForm() {
     if (!l.productId) continue;
     const w = Number(l.product?.weightKg ?? weightOf.get(l.productId) ?? 0);
     if (!w) missingWeight++;
-    loadKg += w * Number(l.quantity || 0);
+    loadKg += w * Number(l.quantity || 0) * factorOf(l.product, l.unit);
   }
   const byRate = new Map<string, number>();
   calc.forEach((l) => byRate.set(l.taxPercentage, (byRate.get(l.taxPercentage) ?? 0) + l.net));
@@ -367,6 +369,7 @@ export function DocumentForm() {
         description: l.description,
         quantity: l.quantity,
         unitPrice: l.unitPrice,
+        unit: l.unit || undefined,
         discountPct: l.discountPct || '0',
         discount2Pct: l.discount2Pct || '0',
         exemptionCode: l.exemptionCode || undefined,
@@ -636,7 +639,7 @@ export function DocumentForm() {
             <tbody>
               {lines.map((l) => {
                 const c = calc.find((x) => x.key === l.key);
-                const lowStock = l.product?.trackStock && ['FT', 'FR', 'FS'].includes(type) && Number(l.product.stock) < Number(l.quantity);
+                const lowStock = l.product?.trackStock && ['FT', 'FR', 'FS'].includes(type) && Number(l.product.stock) < Number(l.quantity) * factorOf(l.product, l.unit);
                 return (
                   <tr key={l.key}>
                     {!l.productId ? (
@@ -679,7 +682,13 @@ export function DocumentForm() {
                     <td>
                       <input className="right" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value.replace(',', '.') })} />
                     </td>
-                    <td className="muted">{l.unit}</td>
+                    <td>
+                      <UnitSelect
+                        product={l.product}
+                        value={l.unit}
+                        onChange={(unit, f, prev) => setLine(l.key, { unit, unitPrice: String(+((Number(l.unitPrice) / prev) * f).toFixed(4)) })}
+                      />
+                    </td>
                     <td>
                       <input className="right" inputMode="decimal" value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: e.target.value.replace(',', '.') })} />
                     </td>

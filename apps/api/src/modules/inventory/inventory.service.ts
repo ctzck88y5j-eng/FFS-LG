@@ -267,9 +267,12 @@ export class InventoryService {
    * (linhas de faturas e guias não anuladas que referem a linha da encomenda).
    */
   async pendingByLine(tx: Tx, documentId: string) {
-    const lines = await tx.select({ id: documentLines.id, quantity: documentLines.quantity }).from(documentLines).where(eq(documentLines.documentId, documentId));
+    const lines = await tx
+      .select({ id: documentLines.id, quantity: sql<string>`${documentLines.quantity} * ${documentLines.unitFactor}` })
+      .from(documentLines)
+      .where(eq(documentLines.documentId, documentId));
     const done = await tx
-      .select({ lineId: sql<string>`l.origin_line_id`, q: sql<string>`sum(l.quantity)` })
+      .select({ lineId: sql<string>`l.origin_line_id`, q: sql<string>`sum(l.quantity * l.unit_factor)` })
       .from(sql`document_lines l join documents c on c.id = l.document_id`)
       .where(sql`c.origin_document_id = ${documentId} and c.status <> 'A' and c.document_type in ('FT','FS','FR','GT','GR') and l.origin_line_id is not null`)
       .groupBy(sql`l.origin_line_id`);
@@ -289,7 +292,12 @@ export class InventoryService {
     if (!d || d.documentType !== 'NE' || d.status !== 'N') return;
     const warehouseId = d.warehouseId ?? (await this.defaultWarehouse(companyId, tx)).id;
     const lines = await tx
-      .select({ id: documentLines.id, productId: documentLines.productId, quantity: documentLines.quantity, track: products.trackStock })
+      .select({
+        id: documentLines.id,
+        productId: documentLines.productId,
+        quantity: sql<string>`${documentLines.quantity} * ${documentLines.unitFactor}`,
+        track: products.trackStock,
+      })
       .from(documentLines)
       .innerJoin(products, eq(products.id, documentLines.productId))
       .where(eq(documentLines.documentId, documentId))

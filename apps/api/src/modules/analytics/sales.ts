@@ -68,7 +68,7 @@ export class SalesAnalyticsService {
       sql`select ${per} as per, d.date::text as date, d.customer_id, max(d.customer_name) as customer_name, d.salesperson_id, l.product_id,
             max(l.product_code) as product_code, max(l.description) as product_desc, ${CITY} as city, ${SEGMENT} as segment,
             d.site_id, max(d.site_name) as site_name, ${SITE_TYPE} as site_type,
-            sum(${SIGN} * l.net_amount) as net, sum(${SIGN} * l.quantity * l.unit_cost) as cost, sum(${SIGN} * l.quantity) as qty,
+            sum(${SIGN} * l.net_amount) as net, sum(${SIGN} * l.quantity * l.unit_cost) as cost, sum(${SIGN} * l.quantity * l.unit_factor) as qty,
             sum(${SIGN} * l.gross_amount) as gross, count(*) as lines
           ${FROM} where ${W} and ${inPeriods}
           group by 1, 2, 3, 5, 6, 9, 10, 11, 13`,
@@ -404,7 +404,7 @@ export class SalesAnalyticsService {
     const data = await rows<{ k: string; label: string | null; m: string; net: string; cost: string; qty: string }>(
       this.db,
       sql`select ${sql.raw(KEY[dim])} as k, max(case ${sql.raw(`'${dim}'`)} when 'customer' then d.customer_name when 'site' then d.site_name || ' — ' || d.customer_name when 'product' then l.product_code || ' · ' || l.description else null end) as label,
-            to_char(d.date, 'YYYY-MM') as m, sum(${SIGN} * l.net_amount) as net, sum(${SIGN} * l.quantity * l.unit_cost) as cost, sum(${SIGN} * l.quantity) as qty
+            to_char(d.date, 'YYYY-MM') as m, sum(${SIGN} * l.net_amount) as net, sum(${SIGN} * l.quantity * l.unit_cost) as cost, sum(${SIGN} * l.quantity * l.unit_factor) as qty
           from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id left join customers c on c.id = d.customer_id left join customer_sites s on s.id = d.site_id
           where ${W} and ((d.date between ${from} and ${to}) or (d.date between ${pfrom} and ${pto}))
           group by 1, 3`,

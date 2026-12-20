@@ -5,6 +5,7 @@ import { AuditService } from '../../common/audit.service';
 import type { AuthUser, CompanyContext } from '../../common/auth.decorators';
 import { bad, forbidden, notFound } from '../../common/errors';
 import { addDays, dec, likePattern, s2, s4, s6, todayIso } from '../../common/util';
+import { lineUnit } from '../../common/units';
 import { config } from '../../config';
 import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
 import {
@@ -41,6 +42,8 @@ export interface IssueLineInput {
   productId: string;
   description?: string;
   quantity: string;
+  /** Unidade da linha (caixa, palete…); por omissão a predefinida de venda do artigo */
+  unit?: string;
   unitPrice?: string;
   discountPct?: string;
   discount2Pct?: string;
@@ -379,7 +382,8 @@ export class DocumentsService {
         if (!p) throw bad(`Linha ${i + 1}: artigo inexistente`);
         const qty = dec(l.quantity);
         if (qty.lte(0)) throw bad(`Linha ${i + 1}: quantidade tem de ser positiva`);
-        const unitPrice = dec(l.unitPrice ?? (input.documentType === 'GA' || input.documentType === 'GD' ? p.averageCost : p.price));
+        const { unit, factor } = lineUnit(p, l.unit, 'sale');
+        const unitPrice = dec(l.unitPrice ?? dec(input.documentType === 'GA' || input.documentType === 'GD' ? p.averageCost : p.price).times(factor));
         if (unitPrice.lt(0)) throw bad(`Linha ${i + 1}: preço não pode ser negativo`);
         const discountPct = l.isOffer ? dec(100) : dec(l.discountPct ?? customer?.defaultDiscountPct ?? 0);
         if (discountPct.lt(0) || discountPct.gt(100)) throw bad(`Linha ${i + 1}: desconto inválido`);
@@ -387,7 +391,15 @@ export class DocumentsService {
         if (discount2Pct.lt(0) || discount2Pct.gt(100)) throw bad(`Linha ${i + 1}: 2.º desconto inválido`);
         if (rules && rights && !l.isOffer && !l.originLineId) {
           const cp = contracted.get(p.id);
-          if (!rights.prices && l.unitPrice !== undefined && !unitPrice.eq(dec(cp?.price ?? p.price)))
+          if (
+            !rights.prices &&
+            l.unitPrice !== undefined &&
+            !unitPrice.toDecimalPlaces(4).eq(
+              dec(cp?.price ?? p.price)
+                .times(factor)
+                .toDecimalPlaces(4),
+            )
+          )
             throw forbidden(`Linha ${i + 1}: o seu perfil não permite alterar preços (${p.code})`);
           const eff = dec(1)
             .minus(
@@ -412,6 +424,10 @@ export class DocumentsService {
         return {
           product: p,
           qty,
+          unit,
+          factor,
+          /** quantidade na unidade base (stock) */
+          baseQty: qty.times(factor),
           unitPrice,
           discountPct,
           discount2Pct,
@@ -572,7 +588,7 @@ export class DocumentsService {
           carrierName: carrier?.name ?? '',
           carrierTaxId: carrier?.taxId ?? '',
           trackingNumber: (input.trackingNumber ?? '').trim().slice(0, 60),
-          weightKg: s2(prepared.reduce((t, l) => t.plus(l.qty.times(dec(l.product.weightKg))), new Decimal(0))),
+          weightKg: s2(prepared.reduce((t, l) => t.plus(l.baseQty.times(dec(l.product.weightKg))), new Decimal(0))),
           originDocumentId: origin?.id ?? null,
           reason: input.reason?.trim() ?? '',
           paymentMethod,
@@ -598,7 +614,8 @@ export class DocumentsService {
           productCode: l.product.code,
           description: l.description,
           quantity: s4(l.qty),
-          unit: l.product.unit,
+          unit: l.unit,
+          unitFactor: l.factor.toString(),
           unitPrice: s6(l.unitPrice),
           discountPct: s2(l.discountPct),
           discount2Pct: s2(l.discount2Pct),
@@ -613,7 +630,7 @@ export class DocumentsService {
           exemptionReason: l.exemptionReason,
           originLineId: l.originLineId,
           isOffer: l.isOffer,
-          unitCost: s6(dec(l.product.averageCost)),
+          unitCost: s6(dec(l.product.averageCost).times(l.factor)),
         })),
       );
       if (input.documentType === 'NE') await this.inventory.reserveDocument(tx, ctx.companyId, doc.id);
@@ -653,8 +670,8 @@ export class DocumentsService {
         for (const l of prepared) {
           if (!l.product.trackStock) continue;
           const base = { companyId: ctx.companyId, productId: l.product.id, date, type: 'TRANSFER' as const, documentId: doc.id, reference: fullNumber, userId: user.id };
-          await this.inventory.applyMovement(tx, { ...base, warehouseId, quantity: l.qty.neg() });
-          await this.inventory.applyMovement(tx, { ...base, warehouseId: toWarehouse.id, quantity: l.qty });
+          await this.inventory.applyMovement(tx, { ...base, warehouseId, quantity: l.baseQty.neg() });
+          await this.inventory.applyMovement(tx, { ...base, warehouseId: toWarehouse.id, quantity: l.baseQty });
         }
       }
       if (stockSign !== 0 && warehouseId) {
@@ -666,7 +683,7 @@ export class DocumentsService {
             warehouseId,
             date,
             type: input.documentType === 'GD' ? 'PRET' : movement ? 'SHIP' : stockSign < 0 ? 'SALE' : 'RETURN',
-            quantity: l.qty.mul(stockSign),
+            quantity: l.baseQty.mul(stockSign),
             documentId: doc.id,
             reference: fullNumber,
             userId: user.id,
@@ -771,7 +788,7 @@ export class DocumentsService {
     const creditedByLine = new Map<string, Decimal>();
     if (isCredit) {
       const rows = await this.db
-        .select({ originLineId: documentLines.originLineId, q: sql<string>`sum(${documentLines.quantity})` })
+        .select({ originLineId: documentLines.originLineId, q: sql<string>`sum(${documentLines.quantity} * ${documentLines.unitFactor})` })
         .from(documentLines)
         .innerJoin(documents, eq(documents.id, documentLines.documentId))
         .where(and(eq(documents.originDocumentId, id), eq(documents.status, 'N'), eq(documents.documentType, 'NC')))
@@ -807,26 +824,38 @@ export class DocumentsService {
       warehouseId: d.warehouseId,
       shipTo: isMovement(targetType) ? d.shipTo : undefined,
       lines: d.lines
-        .map((l) => ({
-          productId: l.productId,
-          productCode: l.productCode,
-          unit: l.unit,
-          description: l.description,
-          quantity: isCredit
-            ? dec(l.quantity)
-                .minus(creditedByLine.get(l.id) ?? 0)
-                .toString()
-            : fromOrder
-              ? // depois do picking só vai o que foi separado (as linhas de stock não separadas ficam em espera)
-                (picked.get(l.id) ?? (picked.size && trackLines.has(l.id) ? '0' : (pending.get(l.id) ?? dec(l.quantity)).toString()))
-              : l.quantity,
-          unitPrice: l.unitPrice,
-          discountPct: l.discountPct,
-          discount2Pct: l.discount2Pct,
-          exemptionCode: l.exemptionCode,
-          isOffer: l.isOffer,
-          originLineId: isCredit || fromOrder ? l.id : null,
-        }))
+        .map((l) => {
+          // reservas, picking e créditos estão na unidade base: convertem-se para a unidade da linha
+          const f = dec(l.unitFactor ?? 1);
+          const toLine = (v: Decimal | string) => dec(v).div(f).toDecimalPlaces(4).toString();
+          return {
+            productId: l.productId,
+            productCode: l.productCode,
+            unit: l.unit,
+            description: l.description,
+            quantity: isCredit
+              ? dec(l.quantity)
+                  .minus(dec(creditedByLine.get(l.id) ?? 0).div(f))
+                  .toDecimalPlaces(4)
+                  .toString()
+              : fromOrder
+                ? // depois do picking só vai o que foi separado (as linhas de stock não separadas ficam em espera)
+                  picked.has(l.id)
+                  ? toLine(picked.get(l.id)!)
+                  : picked.size && trackLines.has(l.id)
+                    ? '0'
+                    : pending.has(l.id)
+                      ? toLine(pending.get(l.id)!)
+                      : l.quantity
+                : l.quantity,
+            unitPrice: l.unitPrice,
+            discountPct: l.discountPct,
+            discount2Pct: l.discount2Pct,
+            exemptionCode: l.exemptionCode,
+            isOffer: l.isOffer,
+            originLineId: isCredit || fromOrder ? l.id : null,
+          };
+        })
         .filter((l) => dec(l.quantity).gt(0)),
     };
   }

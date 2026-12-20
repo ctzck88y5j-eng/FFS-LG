@@ -97,7 +97,7 @@ export class PurchasesAnalyticsService {
       this.db,
       sql`select ${per} as per, d.date::text as date, d.supplier_id, max(d.supplier_name) as supplier_name, l.product_id,
             max(l.product_code) as code, max(l.description) as descr, max(p.family_id::text) as family_id, max(p.brand_id::text) as brand_id, max(p.partner_id::text) as partner_id,
-            sum(${SIGN} * l.net_amount) as net, sum(${SIGN} * l.quantity) as qty, sum(${SIGN} * (l.net_amount + l.tax_amount)) as gross, count(*) as lines,
+            sum(${SIGN} * l.net_amount) as net, sum(${SIGN} * l.quantity * l.unit_factor) as qty, sum(${SIGN} * (l.net_amount + l.tax_amount)) as gross, count(*) as lines,
             sum(case when d.document_type = 'VFT' then l.quantity * l.unit_cost * l.discount_pct / 100 else 0 end) as disc,
             count(distinct d.id) as docs, sum(case when d.document_type = 'VNC' then l.net_amount else 0 end) as credit
           ${FROM} where ${W} and ${inPeriods}
@@ -170,14 +170,14 @@ export class PurchasesAnalyticsService {
     const priceRows = await rows<any>(
       this.db,
       sql`select ${per} as per, l.product_id, max(l.product_code) as code, max(l.description) as descr, to_char(d.date, 'YYYY-MM') as m,
-            sum(l.net_amount) as net, sum(l.quantity) as qty, min(l.net_amount / nullif(l.quantity, 0)) as minp, max(l.net_amount / nullif(l.quantity, 0)) as maxp,
+            sum(l.net_amount) as net, sum(l.quantity * l.unit_factor) as qty, min(l.net_amount / nullif(l.quantity * l.unit_factor, 0)) as minp, max(l.net_amount / nullif(l.quantity * l.unit_factor, 0)) as maxp,
             count(distinct d.supplier_id) as sups
           ${FROM} where ${W} and d.document_type = 'VFT' and l.product_id is not null and l.quantity > 0 and ${inPeriods}
           group by 1, 2, 5`,
     );
     const lastPrice = await rows<any>(
       this.db,
-      sql`select distinct on (l.product_id) l.product_id, (l.net_amount / nullif(l.quantity, 0)) as price, d.date::text as date, d.supplier_name
+      sql`select distinct on (l.product_id) l.product_id, (l.net_amount / nullif(l.quantity * l.unit_factor, 0)) as price, d.date::text as date, d.supplier_name
           ${FROM} where ${W} and d.document_type = 'VFT' and l.product_id is not null and l.quantity > 0 and d.date <= ${P.to}
           order by l.product_id, d.date desc`,
     );
@@ -499,7 +499,7 @@ export class PurchasesAnalyticsService {
     const data = await rows<any>(
       this.db,
       sql`select ${sql.raw(KEY[dim])} as k, max(case ${sql.raw(`'${dim}'`)} when 'supplier' then d.supplier_name when 'product' then l.product_code || ' · ' || l.description else null end) as label,
-            to_char(d.date, 'YYYY-MM') as m, sum(${SIGN} * l.net_amount) as net, sum(${SIGN} * l.quantity) as qty
+            to_char(d.date, 'YYYY-MM') as m, sum(${SIGN} * l.net_amount) as net, sum(${SIGN} * l.quantity * l.unit_factor) as qty
           ${FROM} where ${W} and ((d.date between ${from} and ${to}) or (d.date between ${pfrom} and ${pto}))
           group by 1, 3`,
     );

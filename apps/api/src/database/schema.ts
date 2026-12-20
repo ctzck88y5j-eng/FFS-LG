@@ -329,6 +329,9 @@ export const productFamilies = pgTable(
 );
 
 /** Tipo de artigo SAF-T: P produto, S serviço, O outros, E impostos especiais, I impostos/taxas */
+/** Unidade alternativa de um artigo: `factor` unidades base por cada uma desta unidade */
+export type ProductUnit = { unit: string; name?: string; factor: string; barcode?: string };
+
 export const products = pgTable(
   'products',
   {
@@ -341,6 +344,14 @@ export const products = pgTable(
     type: varchar('type', { length: 1 }).notNull().default('P'),
     unit: varchar('unit', { length: 10 }).notNull().default('UN'),
     barcode: varchar('barcode', { length: 60 }).notNull().default(''),
+    /**
+     * Unidades alternativas com a correspondência à unidade base (a de stock), ex.:
+     * [{ unit: 'CX', name: 'Caixa', factor: '6', barcode: '' }, { unit: 'PAL', name: 'Palete', factor: '600' }]
+     */
+    units: jsonb('units').$type<ProductUnit[]>().notNull().default([]),
+    /** Unidade predefinida nas vendas e nas compras (vazio = unidade base) */
+    saleUnit: varchar('sale_unit', { length: 10 }).notNull().default(''),
+    purchaseUnit: varchar('purchase_unit', { length: 10 }).notNull().default(''),
     /** Caminho completo da família (ex.: "Bebidas > Vinhos > Tintos"), mantido a partir de familyId */
     family: varchar('family', { length: 250 }).notNull().default(''),
     familyId: uuid('family_id').references(() => productFamilies.id, { onDelete: 'set null' }),
@@ -694,6 +705,8 @@ export const documentLines = pgTable(
     description: varchar('description', { length: 200 }).notNull(),
     quantity: qty('quantity'),
     unit: varchar('unit', { length: 10 }).notNull().default('UN'),
+    /** Unidades base (de stock) por cada unidade da linha (ex.: caixa de 6 → 6) */
+    unitFactor: numeric('unit_factor', { precision: 14, scale: 6 }).notNull().default('1'),
     unitPrice: price('unit_price'),
     discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
     /** 2.º desconto, aplicado em cascata sobre o valor já com o 1.º desconto */
@@ -1133,6 +1146,8 @@ export const purchaseLines = pgTable(
     /** Quantidade já recebida/faturada (linhas de encomenda) */
     receivedQty: qty('received_qty'),
     unit: varchar('unit', { length: 10 }).notNull().default('UN'),
+    /** Unidades base (de stock) por cada unidade da linha */
+    unitFactor: numeric('unit_factor', { precision: 14, scale: 6 }).notNull().default('1'),
     unitCost: price('unit_cost'),
     discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
     netAmount: money('net_amount'),

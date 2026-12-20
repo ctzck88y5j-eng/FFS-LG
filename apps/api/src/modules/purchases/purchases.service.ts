@@ -5,6 +5,7 @@ import { AuditService } from '../../common/audit.service';
 import type { AuthUser, CompanyContext } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { addDays, dec, likePattern, s2, s4, s6, todayIso } from '../../common/util';
+import { lineUnit } from '../../common/units';
 import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
 import {
   companies,
@@ -35,6 +36,8 @@ export interface PurchaseLineInput {
   productId: string;
   description?: string;
   quantity: string;
+  /** Unidade da linha; por omissão a predefinida de compra do artigo (nas linhas com origem, a da origem) */
+  unit?: string;
   unitCost?: string;
   discountPct?: string;
   taxPercentage?: string;
@@ -191,6 +194,7 @@ export class PurchasesService {
           productId: l.productId,
           description: l.description,
           quantity: fromOrder ? Decimal.max(dec(l.quantity).minus(l.receivedQty), 0).toString() : l.quantity,
+          unit: l.unit,
           unitCost: l.unitCost,
           discountPct: l.discountPct,
           taxPercentage: l.taxPercentage,
@@ -272,7 +276,10 @@ export class PurchasesService {
         const reason = differs ? (l.differenceReason ?? '').trim() : '';
         if (differs && !(DIFFERENCE_REASONS as readonly string[]).includes(reason))
           throw bad(`Linha ${i + 1}: indique o motivo da diferença entre o documento (${docQty!.toString()}) e o recebido (${qty.toString()})`);
-        const unitCost = dec(l.unitCost ?? p.lastCost);
+        const originLine0 = l.originLineId ? originLines.get(l.originLineId) : undefined;
+        // linhas com origem mantêm a unidade da origem (as quantidades pendentes estão nessa unidade)
+        const { unit, factor } = originLine0 ? { unit: originLine0.unit, factor: dec(originLine0.unitFactor) } : lineUnit(p, l.unit, 'purchase');
+        const unitCost = dec(l.unitCost ?? dec(p.lastCost).times(factor));
         if (unitCost.lt(0)) throw bad(`Linha ${i + 1}: custo não pode ser negativo`);
         const discountPct = dec(l.discountPct ?? 0);
         if (discountPct.lt(0) || discountPct.gt(100)) throw bad(`Linha ${i + 1}: desconto inválido`);
@@ -287,6 +294,8 @@ export class PurchasesService {
         return {
           product: p,
           qty,
+          unit,
+          factor,
           unitCost,
           discountPct,
           taxPercentage,
@@ -357,7 +366,8 @@ export class PurchasesService {
           productCode: l.product.code,
           description: l.description,
           quantity: s4(l.qty),
-          unit: l.product.unit,
+          unit: l.unit,
+          unitFactor: l.factor.toString(),
           unitCost: s6(l.unitCost),
           discountPct: s2(l.discountPct),
           netAmount: s2(totals.lines[i].netAmount),
@@ -407,7 +417,8 @@ export class PurchasesService {
       // Stock (custo = líquido da linha / quantidade) e último preço por fornecedor
       for (const [i, l] of prepared.entries()) {
         if (l.qty.isZero()) continue; // nada recebido nesta linha
-        const netCost = totals.lines[i].netAmount.div(l.qty);
+        // custo por unidade base (a de stock)
+        const netCost = totals.lines[i].netAmount.div(l.qty.times(l.factor));
         if (stockSign !== 0 && warehouseId && l.product.trackStock) {
           await this.inventory.applyMovement(tx, {
             companyId: ctx.companyId,
@@ -415,7 +426,7 @@ export class PurchasesService {
             warehouseId,
             date,
             type: stockSign > 0 ? 'PURCHASE' : 'PRET',
-            quantity: l.qty.mul(stockSign),
+            quantity: l.qty.times(l.factor).mul(stockSign),
             unitCost: stockSign > 0 ? netCost : null,
             updateCost: stockSign > 0,
             documentId: doc.id,
@@ -431,8 +442,8 @@ export class PurchasesService {
         if (input.documentType === 'VGR' || input.documentType === 'VFT' || input.documentType === 'ECF') {
           await tx
             .insert(supplierProducts)
-            .values({ companyId: ctx.companyId, supplierId: supplier.id, productId: l.product.id, lastPrice: s6(l.unitCost), lastDate: date })
-            .onConflictDoUpdate({ target: [supplierProducts.supplierId, supplierProducts.productId], set: { lastPrice: s6(l.unitCost), lastDate: date } });
+            .values({ companyId: ctx.companyId, supplierId: supplier.id, productId: l.product.id, lastPrice: s6(l.unitCost.div(l.factor)), lastDate: date })
+            .onConflictDoUpdate({ target: [supplierProducts.supplierId, supplierProducts.productId], set: { lastPrice: s6(l.unitCost.div(l.factor)), lastDate: date } });
         }
       }
       void company;
@@ -787,7 +798,7 @@ export class PurchasesService {
   async reorderSuggestions(companyId: string, supplierId?: string) {
     const analysis = await this.inventory.analysis(companyId, {}, 90);
     const onOrderRows = await this.db.execute<{ product_id: string; qty: string }>(sql`
-      select pl.product_id, sum(pl.quantity - pl.received_qty) as qty
+      select pl.product_id, sum((pl.quantity - pl.received_qty) * pl.unit_factor) as qty
       from purchase_lines pl join purchase_documents pd on pd.id = pl.document_id
       where pd.company_id = ${companyId} and pd.document_type = 'ECF' and pd.status = 'N'
       group by pl.product_id`);
@@ -802,10 +813,12 @@ export class PurchasesService {
       .where(eq(supplierProducts.companyId, companyId))
       .orderBy(desc(supplierProducts.lastDate));
     const prodBrand = new Map(
-      (await this.db.select({ id: products.id, brandId: products.brandId, lastCost: products.lastCost }).from(products).where(eq(products.companyId, companyId))).map((p) => [
-        p.id,
-        p,
-      ]),
+      (
+        await this.db
+          .select({ id: products.id, brandId: products.brandId, lastCost: products.lastCost, unit: products.unit })
+          .from(products)
+          .where(eq(products.companyId, companyId))
+      ).map((p) => [p.id, p]),
     );
     const out = [];
     for (const a of analysis) {
@@ -832,6 +845,7 @@ export class PurchasesService {
         suggestedQty: qty.toString(),
         supplierId: sup?.id ?? null,
         supplierName: sup?.name ?? null,
+        unit: p?.unit ?? 'UN',
         unitCost: s6(pref?.lastPrice ?? p?.lastCost ?? 0),
       });
     }

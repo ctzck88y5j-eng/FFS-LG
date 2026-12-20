@@ -16,6 +16,7 @@ class LineDto {
   @IsUUID() productId: string;
   @IsOptional() @IsString() @MaxLength(200) description?: string;
   @IsNumberString() quantity: string;
+  @IsOptional() @IsString() @MaxLength(10) unit?: string;
   @IsOptional() @IsNumberString() unitPrice?: string;
   @IsOptional() @IsNumberString() discountPct?: string;
   @IsOptional() @IsNumberString() discount2Pct?: string;

@@ -58,7 +58,7 @@ export class ReportsService {
 
     const topProducts = await this.rows<{ code: string; description: string; qty: string; net: string }>(sql`
       select l.product_code as code, max(l.description) as description,
-        sum(case when d.document_type = 'NC' then -l.quantity else l.quantity end) as qty, sum(${NET_LINE}) as net
+        sum(case when d.document_type = 'NC' then -1 else 1 end * l.quantity * l.unit_factor) as qty, sum(${NET_LINE}) as net
       from document_lines l join documents d on d.id = l.document_id
       where d.company_id = ${companyId} and ${SALES_DOCS} and d.date >= ${ytdStart}
       group by l.product_code order by net desc limit 10`);
@@ -92,7 +92,7 @@ export class ReportsService {
     const dim = sql.raw(dims[by] ?? dims.salesperson);
     return this.rows<{ key: string; month: string; net: string; qty: string; docs: string }>(sql`
       select ${dim} as key, to_char(d.date, 'YYYY-MM') as month, sum(${NET_LINE}) as net,
-        sum(case when d.document_type = 'NC' then -l.quantity else l.quantity end) as qty,
+        sum(case when d.document_type = 'NC' then -1 else 1 end * l.quantity * l.unit_factor) as qty,
         count(distinct d.id) as docs
       from document_lines l
       join documents d on d.id = l.document_id

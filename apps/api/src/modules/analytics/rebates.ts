@@ -44,11 +44,11 @@ export class RebatesService {
       this.db,
       sql`select ${per} as per, d.id as doc_id, d.full_number, d.date::text as date, d.document_type, d.customer_id, d.customer_name, d.site_name,
             l.id as line_id, l.product_id, l.product_code, l.description, l.unit, l.is_offer,
-            ${S} * l.quantity as qty, l.unit_price, l.discount_pct, ${S} * l.gross_amount as gross,
+            ${S} * l.quantity * l.unit_factor as qty, l.unit_price, l.discount_pct, ${S} * l.gross_amount as gross,
             ${S} * (case when l.is_offer then 0 else round(l.gross_amount * l.discount_pct / 100, 2) end) as d1,
             ${S} * (case when l.is_offer then round(l.quantity * l.unit_price, 2) else 0 end) as offer_value,
             ${S} * (case when l.is_offer then round(l.quantity * l.unit_cost, 2) else 0 end) as offer_cost,
-            ${S} * (case when l.is_offer then l.quantity else 0 end) as offer_qty,
+            ${S} * (case when l.is_offer then l.quantity * l.unit_factor else 0 end) as offer_qty,
             p.partner_id, pt.name as partner_name
           from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id left join partners pt on pt.id = p.partner_id
           where ${W} and ((d.date between ${P.from} and ${P.to}) or (d.date between ${P.pfrom} and ${P.pto}))

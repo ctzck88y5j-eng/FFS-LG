@@ -319,11 +319,38 @@ export interface ProductRef {
   exemptionCode: string | null;
   /** Peso bruto por unidade (kg) */
   weightKg?: string;
+  /** Unidades alternativas (caixa, palete…) com a correspondência à unidade base */
+  units?: { unit: string; name?: string; factor: string; barcode?: string }[];
+  saleUnit?: string;
+  purchaseUnit?: string;
   /** Histórico de compras do cliente escolhido (últimos 12 meses) */
   history?: { count: number; lastDate?: string; lastQty?: string; lastPrice?: string } | null;
 }
 const ddmm = (iso?: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
 /** Artigos: a pesquisa filtra a cada letra; com cliente, os que ele compra aparecem primeiro. */
+/** Unidades em que o artigo pode ser vendido/comprado: a base (fator 1) e as alternativas */
+export function unitOptions(p?: Pick<ProductRef, 'unit' | 'units'> | null) {
+  if (!p) return [];
+  return [{ unit: p.unit, name: '', factor: 1 }, ...(p.units ?? []).map((u) => ({ unit: u.unit, name: u.name ?? '', factor: Number(u.factor) || 1 }))];
+}
+export const factorOf = (p: Pick<ProductRef, 'unit' | 'units'> | null | undefined, unit: string) => unitOptions(p).find((u) => u.unit === unit)?.factor ?? 1;
+
+/** Escolha da unidade da linha (só aparece quando o artigo tem mais do que uma) */
+export function UnitSelect({ product, value, onChange }: { product?: ProductRef | null; value: string; onChange: (unit: string, factor: number, prevFactor: number) => void }) {
+  const opts = unitOptions(product);
+  if (opts.length < 2) return <span className="muted">{value}</span>;
+  return (
+    <select aria-label="Unidade" value={value} onChange={(e) => onChange(e.target.value, factorOf(product, e.target.value), factorOf(product, value))} style={{ minWidth: 64 }}>
+      {opts.map((u) => (
+        <option key={u.unit} value={u.unit} title={u.name}>
+          {u.unit}
+          {u.factor !== 1 ? ` (${u.factor.toLocaleString('pt-PT')} ${product!.unit})` : ''}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function ProductPicker(p: ComboProps<ProductRef> & { customerId?: string; codeOnly?: boolean }) {
   const { customerId, codeOnly, ...rest } = p;
   return (

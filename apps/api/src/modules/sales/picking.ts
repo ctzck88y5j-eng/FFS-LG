@@ -246,7 +246,7 @@ export class PickingService {
             code: documentLines.productCode,
             description: documentLines.description,
             unit: documentLines.unit,
-            lineQty: documentLines.quantity,
+            lineQty: sql<string>`${documentLines.quantity} * ${documentLines.unitFactor}`,
             reservationId: stockReservations.id,
             resOrdered: stockReservations.ordered,
             resReserved: stockReservations.quantity,

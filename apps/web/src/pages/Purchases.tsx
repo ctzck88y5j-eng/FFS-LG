@@ -6,7 +6,22 @@ import { useAuth } from '../lib/auth';
 import { scanInvoiceFile } from '../lib/invoiceScan';
 import { EffectsView, type Simulation } from '../components/Effects';
 import { DOC_NAMES, dmy, eur, n2, PAYMENT, purchaseStatus, qty, today } from '../lib/format';
-import { Badge, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, SupplierPicker, type SupplierRef, useAction, useForm } from '../components/ui';
+import {
+  Badge,
+  DataTable,
+  Field,
+  Loading,
+  Modal,
+  PageHead,
+  ProductPicker,
+  type ProductRef,
+  SupplierPicker,
+  type SupplierRef,
+  useAction,
+  useForm,
+  UnitSelect,
+  factorOf,
+} from '../components/ui';
 
 const PTYPES = ['ECF', 'VGR', 'VFT', 'VNC'];
 
@@ -287,6 +302,8 @@ type PLine = {
   unitCost: string;
   discountPct: string;
   taxPercentage: string;
+  /** Unidade da linha (base ou alternativa: caixa, palete…) */
+  unit?: string;
   originLineId?: string | null;
   scanned?: boolean;
   /** Receção: quantidade que vinha na guia (a recebida é `quantity`) */
@@ -375,6 +392,7 @@ export function PurchaseForm() {
             unitCost: String(Number(l.unitCost)),
             discountPct: String(Number(l.discountPct)),
             taxPercentage: String(Number(l.taxPercentage)),
+            unit: l.unit ?? '',
             originLineId: l.originLineId,
             docQty: type === 'VGR' ? String(Number(l.quantity)) : undefined,
           })),
@@ -440,8 +458,15 @@ export function PurchaseForm() {
       setLine(
         key,
         scanned
-          ? { product: p, productId: p.id, description: p.description }
-          : { product: p, productId: p.id, description: p.description, unitCost: String(Number(full.lastCost ?? 0)), taxPercentage: String(Number(p.taxPercentage)) },
+          ? { product: { ...p, units: full.units, purchaseUnit: full.purchaseUnit }, productId: p.id, description: p.description, unit: p.unit }
+          : {
+              product: { ...p, units: full.units, purchaseUnit: full.purchaseUnit },
+              productId: p.id,
+              description: p.description,
+              unit: full.purchaseUnit || p.unit,
+              unitCost: String(+(Number(full.lastCost ?? 0) * factorOf(full, full.purchaseUnit || p.unit)).toFixed(4)),
+              taxPercentage: String(Number(p.taxPercentage)),
+            },
       );
       setLines((ls) => (ls[ls.length - 1].productId ? [...ls, emptyPLine()] : ls));
     });
@@ -473,6 +498,7 @@ export function PurchaseForm() {
         description: l.description,
         quantity: String(Number(l.quantity || 0)),
         unitCost: l.unitCost,
+        unit: l.unit || undefined,
         discountPct: l.discountPct,
         taxPercentage: l.taxPercentage,
         originLineId: l.originLineId || undefined,
@@ -624,6 +650,7 @@ export function PurchaseForm() {
                 <th className="num" style={{ width: 90 }}>
                   {isVGR ? 'Recebida' : 'Qtd.'}
                 </th>
+                <th style={{ width: 80 }}>Un.</th>
                 {isVGR && <th style={{ width: 190 }}>Diferença</th>}
                 <th className="num" style={{ width: 110 }}>
                   Custo unit.
@@ -675,6 +702,13 @@ export function PurchaseForm() {
                         onChange={(e) => setLine(l.key, { quantity: e.target.value.replace(',', '.') })}
                         aria-label={isVGR ? 'Quantidade recebida' : 'Quantidade'}
                         style={isVGR && differs(l) ? { borderColor: 'var(--orange, #c77700)', background: '#fff6e5' } : undefined}
+                      />
+                    </td>
+                    <td>
+                      <UnitSelect
+                        product={l.product}
+                        value={l.unit || l.product?.unit || ''}
+                        onChange={(unit, f, prev) => setLine(l.key, { unit, unitCost: String(+((Number(l.unitCost) / prev) * f).toFixed(4)) })}
                       />
                     </td>
                     {isVGR && (

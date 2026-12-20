@@ -40,11 +40,16 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
   }, [initial?.id]);
   const setLoc = (wh: string, k: 'aisle' | 'rack' | 'level', v: string) => setLocs((x) => ({ ...(x ?? {}), [wh]: { aisle: '', rack: '', level: '', ...(x?.[wh] ?? {}), [k]: v } }));
   const activeWh = warehouses.filter((w: any) => w.active !== false);
+  const [units, setUnits] = useState<Array<{ unit: string; name: string; factor: string; barcode: string }>>(
+    (initial?.units ?? []).map((u: any) => ({ unit: u.unit, name: u.name ?? '', factor: String(u.factor), barcode: u.barcode ?? '' })),
+  );
   const f = useForm({
     code: '',
     description: '',
     type: 'P',
     unit: 'UN',
+    saleUnit: '',
+    purchaseUnit: '',
     barcode: '',
     familyId: '',
     brandId: '',
@@ -78,6 +83,9 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
                 type: v.type,
                 unit: v.unit,
                 barcode: v.barcode,
+                units: units.filter((u) => u.unit.trim()).map((u) => ({ ...u, unit: u.unit.trim().toUpperCase(), factor: String(u.factor).replace(',', '.') || '0' })),
+                saleUnit: v.saleUnit || '',
+                purchaseUnit: v.purchaseUnit || '',
                 familyId: v.familyId || null,
                 brandId: v.brandId || null,
                 partnerId: v.partnerId || null,
@@ -121,10 +129,10 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
             ))}
           </select>
         </Field>
-        <Field label="Unidade">
-          <input {...f.bind('unit')} />
+        <Field label="Unidade base (stock)">
+          <input {...f.bind('unit')} placeholder="Ex.: GR (garrafa)" />
         </Field>
-        <Field label="Preço de venda s/ IVA">
+        <Field label={`Preço de venda s/ IVA (por ${f.values.unit || 'unidade'})`}>
           <input inputMode="decimal" {...f.bind('price')} />
         </Field>
         <Field label="Taxa de IVA">
@@ -187,6 +195,31 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
           <input inputMode="decimal" {...f.bind('averageCost')} />
         </Field>
       </div>
+      <UnitsEditor base={(f.values.unit || 'UN').toUpperCase()} units={units} setUnits={setUnits} price={f.values.price} weight={f.values.weightKg} />
+      {units.some((u) => u.unit.trim()) && (
+        <div className="form-grid">
+          {(
+            [
+              ['saleUnit', 'Unidade predefinida nas vendas'],
+              ['purchaseUnit', 'Unidade predefinida nas compras'],
+            ] as const
+          ).map(([k, label]) => (
+            <Field key={k} label={label}>
+              <select value={(f.values as any)[k] ?? ''} onChange={(e) => f.set(k, e.target.value)}>
+                <option value="">{(f.values.unit || 'UN').toUpperCase()} (base)</option>
+                {units
+                  .filter((u) => u.unit.trim())
+                  .map((u) => (
+                    <option key={u.unit} value={u.unit.trim().toUpperCase()}>
+                      {u.unit.trim().toUpperCase()}
+                      {u.name ? ` · ${u.name}` : ''} ({u.factor} {(f.values.unit || 'UN').toUpperCase()})
+                    </option>
+                  ))}
+              </select>
+            </Field>
+          ))}
+        </div>
+      )}
       {f.values.type === 'P' && activeWh.length > 0 && (
         <div className="locations mt">
           <h4>Localização no armazém</h4>
@@ -684,5 +717,81 @@ function DeadStock({ rows, costs }: { rows?: any[]; costs: boolean }) {
       </div>
       <p className="muted small">Dias parado: desde a última saída do artigo (venda, guia, consumo ou quebra); se nunca saiu, desde a última entrada.</p>
     </>
+  );
+}
+
+/** Unidades alternativas do artigo (caixa, palete…) e quantas unidades base tem cada uma */
+function UnitsEditor({
+  base,
+  units,
+  setUnits,
+  price,
+  weight,
+}: {
+  base: string;
+  units: Array<{ unit: string; name: string; factor: string; barcode: string }>;
+  setUnits: (u: Array<{ unit: string; name: string; factor: string; barcode: string }>) => void;
+  price: string;
+  weight: string;
+}) {
+  const upd = (i: number, k: 'unit' | 'name' | 'factor' | 'barcode', v: string) => setUnits(units.map((u, j) => (j === i ? { ...u, [k]: v } : u)));
+  const num = (v: string) => Number(String(v ?? '').replace(',', '.')) || 0;
+  return (
+    <div className="locations mt">
+      <h4>Unidades de medida</h4>
+      <p className="muted small" style={{ margin: '0 0 8px' }}>
+        O stock conta-se sempre na unidade base ({base}). Acrescente as embalagens em que vende ou compra e quantas {base} tem cada uma — ex.: CX = 6, PAL = 600.
+      </p>
+      {units.length > 0 && (
+        <table className="table compact">
+          <thead>
+            <tr>
+              <th>Unidade</th>
+              <th>Nome</th>
+              <th className="num">N.º de {base}</th>
+              <th>Código de barras</th>
+              <th className="num">Preço</th>
+              <th className="num">Peso</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {units.map((u, i) => (
+              <tr key={i}>
+                <td>
+                  <input value={u.unit} onChange={(e) => upd(i, 'unit', e.target.value.toUpperCase())} placeholder="CX" style={{ width: 70 }} aria-label="Unidade" />
+                </td>
+                <td>
+                  <input value={u.name} onChange={(e) => upd(i, 'name', e.target.value)} placeholder="Caixa" aria-label="Nome da unidade" />
+                </td>
+                <td className="num">
+                  <input
+                    inputMode="decimal"
+                    value={u.factor}
+                    onChange={(e) => upd(i, 'factor', e.target.value)}
+                    placeholder="6"
+                    style={{ width: 80, textAlign: 'right' }}
+                    aria-label="Fator"
+                  />
+                </td>
+                <td>
+                  <input value={u.barcode} onChange={(e) => upd(i, 'barcode', e.target.value)} placeholder="EAN da embalagem" aria-label="Código de barras" />
+                </td>
+                <td className="num muted">{n2(num(price) * num(u.factor))} €</td>
+                <td className="num muted">{num(weight) ? `${n2(num(weight) * num(u.factor))} kg` : ''}</td>
+                <td>
+                  <button className="btn small" onClick={() => setUnits(units.filter((_, j) => j !== i))} aria-label="Remover unidade">
+                    ✕
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <button className="btn small" onClick={() => setUnits([...units, { unit: '', name: '', factor: '', barcode: '' }])}>
+        + Unidade
+      </button>
+    </div>
   );
 }
