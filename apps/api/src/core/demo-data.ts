@@ -912,11 +912,57 @@ export class DemoDataService {
       // ── recursos humanos ──
       const exEmp = await tx.select().from(employees).where(eq(employees.companyId, companyId));
       const newEmp = [
-        { name: 'Diana Lopes (demo)', dept: 'Comercial', job: 'Vendedora', salary: 1150, hire: addDays(historyStart, -400), end: null },
-        { name: 'Eduardo Pinto (demo)', dept: 'Logística', job: 'Fiel de armazém', salary: 950, hire: addDays(historyStart, 120), end: null },
-        { name: 'Filipa Santos (demo)', dept: 'Administrativo', job: 'Técnica administrativa', salary: 1050, hire: addDays(historyStart, -800), end: null },
-        { name: 'Gonçalo Ferreira (demo)', dept: 'Logística', job: 'Motorista', salary: 980, hire: addDays(historyStart, 30), end: addDays(historyStart, 420) },
-        { name: 'Helena Costa (demo)', dept: 'Comercial', job: 'Vendedora', salary: 1200, hire: addDays(historyStart, 450), end: null },
+        {
+          name: 'Diana Lopes (demo)',
+          dept: 'Comercial',
+          job: 'Vendedora',
+          salary: 1150,
+          hire: addDays(historyStart, -400),
+          end: null,
+          allowances: [{ code: 'FALHAS', amount: '35.00' }],
+        },
+        {
+          name: 'Eduardo Pinto (demo)',
+          dept: 'Logística e armazém',
+          job: 'Fiel de armazém',
+          salary: 950,
+          hire: addDays(historyStart, 120),
+          end: null,
+          allowances: [
+            { code: 'FRIO', amount: '25.00' },
+            { code: 'ASSID', amount: '30.00', lostOnUnjustified: true },
+          ],
+        },
+        {
+          name: 'Filipa Santos (demo)',
+          dept: 'Financeiro e contabilidade',
+          job: 'Técnico de cobranças',
+          salary: 1050,
+          hire: addDays(historyStart, -800),
+          end: null,
+          allowances: [
+            { code: 'FALHAS', amount: '50.00' },
+            { code: 'DIUT', amount: '15.00', quantity: 2 },
+          ],
+        },
+        {
+          name: 'Gonçalo Ferreira (demo)',
+          dept: 'Logística e armazém',
+          job: 'Motorista',
+          salary: 980,
+          hire: addDays(historyStart, 30),
+          end: addDays(historyStart, 420),
+          allowances: [],
+        },
+        {
+          name: 'Helena Costa (demo)',
+          dept: 'Comercial',
+          job: 'Vendedora',
+          salary: 1200,
+          hire: addDays(historyStart, 450),
+          end: null,
+          allowances: [{ code: 'FALHAS', amount: '35.00' }],
+        },
       ].map((e, i) => ({
         id: randomUUID(),
         companyId,
@@ -928,6 +974,7 @@ export class DemoDataService {
         hireDate: e.hire,
         terminationDate: e.end,
         baseSalary: f2(e.salary),
+        allowances: e.allowances,
       }));
       await this.insert(tx, employees, newEmp);
       const staff = [...exEmp, ...newEmp];

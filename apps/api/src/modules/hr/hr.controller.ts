@@ -4,7 +4,18 @@ import { IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumberString, IsOption
 import type { Response } from 'express';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { HrService } from './hr.service';
-import { ABSENCE_TYPES } from './payroll-calc';
+import { ABSENCE_TYPES, ALLOWANCE_TYPES } from './payroll-calc';
+
+class AllowanceDto {
+  @IsIn(ALLOWANCE_TYPES.map((t) => t.code)) code: string;
+  @IsNumberString() amount: string;
+  @IsOptional() @IsInt() @Min(0) @Max(50) quantity?: number;
+  @IsOptional() @IsIn(['SEM_LIMITES', 'ALARGAMENTO', 'ACORDADO']) modality?: string;
+  @IsOptional() @IsString() @MaxLength(100) description?: string;
+  @IsOptional() @IsBoolean() irs?: boolean;
+  @IsOptional() @IsBoolean() ss?: boolean;
+  @IsOptional() @IsBoolean() lostOnUnjustified?: boolean;
+}
 
 class EmployeeDto {
   @IsOptional() @IsString() @Length(1, 20) number?: string;
@@ -35,6 +46,7 @@ class EmployeeDto {
   @IsOptional() @IsNumberString() employerSocialSecurityRate?: string;
   @IsOptional() @IsIn(['FULL', 'TWELFTHS']) subsidyMode?: string;
   @IsOptional() @IsInt() @Min(0) vacationDays?: number;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => AllowanceDto) allowances?: AllowanceDto[];
   @IsOptional() @IsString() @MaxLength(20) salesCode?: string;
   @IsOptional() @IsUUID() commissionPlanId?: string | null;
   @IsOptional() @IsNumberString() monthlySalesTarget?: string;
@@ -119,6 +131,10 @@ export class HrController {
 
   @Get('absence-types') absenceTypes() {
     return ABSENCE_TYPES;
+  }
+  /** Catálogo de subsídios e abonos (CCT) com o tratamento em IRS/SS e a base legal. */
+  @Get('allowance-types') allowanceTypes() {
+    return ALLOWANCE_TYPES;
   }
 
   @Get('employees') employees(@Company() c: CompanyContext, @Query('q') q?: string, @Query('all') all?: string) {

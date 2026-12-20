@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { DEPARTMENTS, departmentOf, isSalesRole } from './hr-roles';
+import { AllowancesEditor } from './HrAllowances';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, openFile, post, put, qs } from '../lib/api';
 import { useSearchParams } from 'react-router-dom';
@@ -128,6 +129,7 @@ function EmployeeForm({ initial, onClose }: { initial: any; onClose: () => void 
     salesCode: '',
     commissionPlanId: '',
     monthlySalesTarget: '0',
+    allowances: [] as any[],
     notes: '',
     active: true,
     ...Object.fromEntries(Object.entries(initial).map(([k, v]) => [k, v ?? ''])),
@@ -146,6 +148,9 @@ function EmployeeForm({ initial, onClose }: { initial: any; onClose: () => void 
       delete v.isSalesperson;
       v.commissionPlanId = v.commissionPlanId || null;
       v.monthlySalesTarget = String(v.monthlySalesTarget || '0');
+      v.allowances = (v.allowances || [])
+        .filter((a: any) => Number(String(a.amount).replace(',', '.')) > 0)
+        .map((a: any) => ({ ...a, amount: String(a.amount).replace(',', '.') }));
       if (initial.id) await put(`/hr/employees/${initial.id}`, v);
       else await post('/hr/employees', v);
       qc.invalidateQueries();
@@ -319,6 +324,19 @@ function EmployeeForm({ initial, onClose }: { initial: any; onClose: () => void 
         <label className="field check">
           <input type="checkbox" {...f.check('active')} /> Ativo
         </label>
+      </div>
+      <h3 className="mt">Subsídios e abonos (contrato coletivo)</h3>
+      <div className="muted small" style={{ marginBottom: 8 }}>
+        Ative só os que se aplicam a este colaborador. Entram automaticamente no processamento salarial, com o IRS e a Segurança Social de cada um; os valores dependem do contrato
+        coletivo aplicável.
+      </div>
+      <AllowancesEditor
+        value={f.values.allowances as any[]}
+        onChange={(v) => f.set('allowances', v)}
+        baseSalary={String(f.values.baseSalary)}
+        weeklyHours={String(f.values.weeklyHours)}
+      />
+      <div className="form-grid mt">
         <Field label="Notas" className="span-2">
           <textarea {...f.bind('notes')} />
         </Field>

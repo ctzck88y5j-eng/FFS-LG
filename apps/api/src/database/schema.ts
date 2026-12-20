@@ -15,6 +15,7 @@
  * Todas as tabelas de negócio têm company_id (multiempresa).
  */
 import { sql } from 'drizzle-orm';
+import type { EmployeeAllowance } from '../modules/hr/payroll-calc';
 import {
   type AnyPgColumn,
   customType,
@@ -1344,6 +1345,8 @@ export const employees = pgTable(
     /** FULL: subsídios pagos por inteiro; TWELFTHS: em duodécimos */
     subsidyMode: varchar('subsidy_mode', { length: 10 }).notNull().default('FULL'),
     vacationDays: integer('vacation_days').notNull().default(22),
+    /** Subsídios e abonos fixos (abono para falhas, isenção de horário, diuturnidades, turno…) — ver ALLOWANCE_TYPES */
+    allowances: jsonb('allowances').$type<EmployeeAllowance[]>().notNull().default([]),
     /** Vendedor: fica disponível em clientes, documentos, CRM, análises… */
     isSalesperson: boolean('is_salesperson').notNull().default(false),
     /** Código de vendedor (por omissão V + n.º do colaborador) */

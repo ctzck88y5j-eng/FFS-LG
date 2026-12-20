@@ -98,6 +98,20 @@ export class HrService {
       socialSecurityNumber: niss,
       iban: (dto.iban ?? '').replace(/\s+/g, '').toUpperCase(),
       irsFixedRate: dto.irsFixedRate || null,
+      ...(dto.allowances !== undefined
+        ? {
+            allowances: (dto.allowances ?? [])
+              .filter((a) => a && Number(a.amount) > 0)
+              .map((a) => ({
+                code: a.code,
+                amount: new Decimal(a.amount).toFixed(2),
+                ...(a.code === 'DIUT' ? { quantity: Math.max(1, Number(a.quantity ?? 1)) } : {}),
+                ...(a.code === 'IHT' ? { modality: a.modality || 'SEM_LIMITES' } : {}),
+                ...(a.code === 'OUTRO' ? { description: (a.description ?? '').trim() || 'Outro subsídio', irs: a.irs !== false, ss: a.ss !== false } : {}),
+                ...(a.code === 'ASSID' ? { lostOnUnjustified: a.lostOnUnjustified !== false } : {}),
+              })),
+          }
+        : {}),
     };
   }
 
@@ -468,6 +482,8 @@ export class HrService {
       subsidyMode: pick(o.subsidyMode, emp?.subsidyMode ?? 'FULL'),
       hireDate: pick(o.hireDate, emp?.hireDate ?? `${year - 1}-01-01`),
       terminationDate: emp?.terminationDate ?? null,
+      weeklyHours: emp?.weeklyHours ?? '40',
+      allowances: emp?.allowances ?? [],
     };
     const brackets = await this.db
       .select()

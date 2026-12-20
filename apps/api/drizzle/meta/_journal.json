@@ -148,6 +148,13 @@
       "when": 1797768193191,
       "tag": "0020_commissions",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797770045298,
+      "tag": "0021_employee_allowances",
+      "breakpoints": true
     }
   ]
 }

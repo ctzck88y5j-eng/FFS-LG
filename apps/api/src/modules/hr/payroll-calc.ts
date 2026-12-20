@@ -46,6 +46,206 @@ export interface PayrollEmployee {
   subsidyMode: 'FULL' | 'TWELFTHS' | string;
   hireDate: string;
   terminationDate: string | null;
+  weeklyHours?: Decimal.Value;
+  /** Subsídios e abonos fixos mensais (contrato coletivo / contrato individual) */
+  allowances?: EmployeeAllowance[] | null;
+}
+
+// ─────────────── subsídios e abonos (CCT) ───────────────
+
+export type AllowanceCode = 'FALHAS' | 'IHT' | 'DIUT' | 'TURNO' | 'NOTURNO' | 'RISCO' | 'FRIO' | 'CHEFIA' | 'ASSID' | 'TRANSP' | 'OUTRO';
+
+export interface EmployeeAllowance {
+  code: AllowanceCode | string;
+  /** Valor mensal (nas diuturnidades: valor de cada diuturnidade) */
+  amount: string;
+  /** Diuturnidades: quantas */
+  quantity?: number;
+  /** IHT: SEM_LIMITES | ALARGAMENTO | ACORDADO (art. 219.º CT) */
+  modality?: string;
+  /** Outro: descrição e sujeição */
+  description?: string;
+  irs?: boolean;
+  ss?: boolean;
+  /** Prémio de assiduidade: perde-se com faltas injustificadas no mês */
+  lostOnUnjustified?: boolean;
+}
+
+export interface AllowanceType {
+  code: AllowanceCode;
+  label: string;
+  irs: boolean;
+  ss: boolean;
+  /** IRS: isento até esta % da remuneração mensal fixa */
+  irsExemptPctOfBase?: number;
+  /** Entra na base do subsídio de férias (art. 264.º, n.º 2 CT: prestações do modo específico de execução do trabalho) */
+  inHoliday: boolean;
+  /** Entra na base do subsídio de Natal (art. 262.º, n.º 1 CT: retribuição base e diuturnidades) */
+  inChristmas: boolean;
+  legal: string;
+  hint: string;
+}
+
+export const ALLOWANCE_TYPES: AllowanceType[] = [
+  {
+    code: 'FALHAS',
+    label: 'Abono para falhas (quebras de caixa)',
+    irs: true,
+    ss: true,
+    irsExemptPctOfBase: 5,
+    inHoliday: true,
+    inChristmas: false,
+    legal: 'CIRS art. 2.º, n.º 3, al. c): só é tributado em IRS na parte que exceda 5% da remuneração mensal fixa.',
+    hint: 'Para quem movimenta dinheiro (cobranças a clientes, caixa, tesouraria). O valor costuma estar fixado no contrato coletivo.',
+  },
+  {
+    code: 'IHT',
+    label: 'Isenção de horário de trabalho',
+    irs: true,
+    ss: true,
+    inHoliday: true,
+    inChristmas: false,
+    legal:
+      'CT arts. 218.º, 219.º e 265.º: exige acordo escrito; sem valor no contrato coletivo, mínimo de 1 hora suplementar por dia (2 horas por semana no período normal acordado).',
+    hint: 'O mínimo legal é calculado com o valor-hora do art. 271.º CT [(base × 12) ÷ (52 × horas semanais)] e o acréscimo de 25% da 1.ª hora suplementar.',
+  },
+  {
+    code: 'DIUT',
+    label: 'Diuturnidades',
+    irs: true,
+    ss: true,
+    inHoliday: true,
+    inChristmas: true,
+    legal: 'CT art. 262.º, n.º 2, al. b): prestação por antiguidade prevista no contrato coletivo; integra os subsídios de férias e de Natal.',
+    hint: 'Indique quantas diuturnidades já venceu e o valor de cada uma (o contrato coletivo define os anos e o valor).',
+  },
+  {
+    code: 'TURNO',
+    label: 'Subsídio de turno',
+    irs: true,
+    ss: true,
+    inHoliday: true,
+    inChristmas: false,
+    legal: 'CT arts. 220.º a 222.º: trabalho por turnos rotativos; valor fixado no contrato coletivo.',
+    hint: 'Normalmente uma percentagem do vencimento base, conforme o regime de turnos.',
+  },
+  {
+    code: 'NOTURNO',
+    label: 'Trabalho noturno (fixo mensal)',
+    irs: true,
+    ss: true,
+    inHoliday: true,
+    inChristmas: false,
+    legal: 'CT art. 266.º: acréscimo de 25% sobre o trabalho prestado em período noturno, salvo regime do contrato coletivo.',
+    hint: 'Use quando o trabalho noturno é regular; horas pontuais lançam-se no processamento como ajuste.',
+  },
+  {
+    code: 'RISCO',
+    label: 'Subsídio de risco / penosidade',
+    irs: true,
+    ss: true,
+    inHoliday: true,
+    inChristmas: false,
+    legal: 'Previsto em contratos coletivos para funções perigosas, insalubres ou penosas.',
+    hint: 'Ex.: manuseamento de produtos perigosos, trabalho em altura.',
+  },
+  {
+    code: 'FRIO',
+    label: 'Subsídio de frio (câmaras frigoríficas)',
+    irs: true,
+    ss: true,
+    inHoliday: true,
+    inChristmas: false,
+    legal: 'Previsto nos contratos coletivos do comércio e da distribuição alimentar para trabalho em câmaras frigoríficas.',
+    hint: 'Para quem trabalha regularmente em frio negativo ou refrigerado.',
+  },
+  {
+    code: 'CHEFIA',
+    label: 'Subsídio de chefia / função',
+    irs: true,
+    ss: true,
+    inHoliday: true,
+    inChristmas: false,
+    legal: 'Retribuição pelo exercício de funções de chefia ou coordenação (contrato coletivo ou individual).',
+    hint: 'Ex.: chefe de equipa, encarregado, responsável de loja.',
+  },
+  {
+    code: 'ASSID',
+    label: 'Prémio de assiduidade',
+    irs: true,
+    ss: true,
+    inHoliday: false,
+    inChristmas: false,
+    legal: 'Prémio previsto em vários contratos coletivos; em regra perde-se no mês com faltas injustificadas.',
+    hint: 'Marque «perde-se com faltas injustificadas» para o processamento o retirar automaticamente.',
+  },
+  {
+    code: 'TRANSP',
+    label: 'Subsídio de transporte',
+    irs: true,
+    ss: true,
+    inHoliday: false,
+    inChristmas: false,
+    legal: 'Valor fixo mensal pago pela deslocação casa–trabalho: é retribuição sujeita a IRS e Segurança Social.',
+    hint: 'Deslocações em serviço pagam-se como ajudas de custo ou km, não aqui.',
+  },
+  {
+    code: 'OUTRO',
+    label: 'Outro subsídio',
+    irs: true,
+    ss: true,
+    inHoliday: false,
+    inChristmas: false,
+    legal: 'Defina a descrição e se é sujeito a IRS e Segurança Social.',
+    hint: 'Ex.: subsídio de línguas, de condução, de disponibilidade.',
+  },
+];
+
+const ALLOWANCE_BY_CODE = new Map(ALLOWANCE_TYPES.map((t) => [t.code as string, t]));
+
+/** Valor-hora (art. 271.º CT): (retribuição mensal × 12) ÷ (52 × período normal de trabalho semanal). */
+export function hourlyRate(baseSalary: Decimal.Value, weeklyHours: Decimal.Value = 40) {
+  const h = D(weeklyHours);
+  return h.gt(0) ? D(baseSalary).mul(12).div(h.mul(52)) : new Decimal(0);
+}
+
+/** Mínimo legal da retribuição por isenção de horário (art. 265.º CT), por mês. */
+export function ihtMinimum(baseSalary: Decimal.Value, weeklyHours: Decimal.Value = 40, modality = 'SEM_LIMITES') {
+  const hour = hourlyRate(baseSalary, weeklyHours).mul(1.25); // 1.ª hora suplementar em dia útil: +25% (art. 268.º)
+  const hoursPerWeek = modality === 'ACORDADO' ? 2 : 5; // 1 h/dia útil (5 dias) ou 2 h/semana
+  return r2(hour.mul(hoursPerWeek).mul(52).div(12));
+}
+
+/** Valor mensal do subsídio (antes de proporcionais). */
+export function allowanceMonthly(a: EmployeeAllowance) {
+  const v = D(a.amount || 0);
+  return a.code === 'DIUT' ? v.mul(Math.max(0, Number(a.quantity ?? 1) || 0)) : v;
+}
+
+export function allowanceLabel(a: EmployeeAllowance) {
+  const t = ALLOWANCE_BY_CODE.get(a.code);
+  if (a.code === 'OUTRO') return a.description?.trim() || 'Outro subsídio';
+  if (a.code === 'DIUT') return `Diuturnidades (${a.quantity ?? 1})`;
+  return t?.label ?? a.code;
+}
+
+/** Avisos de validação da ficha (mínimos legais, limites de isenção). */
+export function allowanceWarnings(e: { baseSalary: Decimal.Value; weeklyHours?: Decimal.Value; allowances?: EmployeeAllowance[] | null }) {
+  const out: string[] = [];
+  const base = D(e.baseSalary || 0);
+  for (const a of e.allowances ?? []) {
+    const v = allowanceMonthly(a);
+    if (a.code === 'IHT') {
+      const min = ihtMinimum(base, e.weeklyHours ?? 40, a.modality);
+      if (v.lt(min))
+        out.push(`Isenção de horário: ${v.toFixed(2)} € é inferior ao mínimo legal de ${min.toFixed(2)} € (art. 265.º CT), salvo valor diferente no contrato coletivo.`);
+    }
+    if (a.code === 'FALHAS' && base.gt(0)) {
+      const lim = r2(base.mul(0.05));
+      if (v.gt(lim)) out.push(`Abono para falhas: ${v.minus(lim).toFixed(2)} € acima de 5% do vencimento (${lim.toFixed(2)} €) é tributado em IRS.`);
+    }
+  }
+  return out;
 }
 
 export interface PayrollSettings {
@@ -230,6 +430,37 @@ export function computePayslip(params: {
   if (absenceDeduction.gt(basePaid)) absenceDeduction = basePaid;
   if (vacation) add('FERIAS', 'Dias de férias gozados', new Decimal(0), 'INFO', vacation);
 
+  // Subsídios e abonos fixos (contrato coletivo)
+  const factor = base.gt(0) ? basePaid.div(base) : new Decimal(fullMonth ? 1 : Math.min(30, calendarDays) / 30);
+  let allowEarn = new Decimal(0);
+  let allowIrs = new Decimal(0);
+  let allowSs = new Decimal(0);
+  let holidayExtra = new Decimal(0); // entra no subsídio de férias
+  let christmasExtra = new Decimal(0); // entra no subsídio de Natal
+  for (const a of e.allowances ?? []) {
+    const t = ALLOWANCE_BY_CODE.get(a.code);
+    const monthly = allowanceMonthly(a);
+    if (!t || monthly.lte(0)) continue;
+    if (t.inHoliday) holidayExtra = holidayExtra.plus(monthly);
+    if (t.inChristmas) christmasExtra = christmasExtra.plus(monthly);
+    if (a.code === 'ASSID' && a.lostOnUnjustified !== false && unjustified > 0) {
+      add('SUB_' + a.code, `${allowanceLabel(a)} — perdido (faltas injustificadas)`, new Decimal(0), 'INFO');
+      continue;
+    }
+    const v = r2(monthly.mul(factor));
+    if (v.lte(0)) continue;
+    add('SUB_' + a.code, allowanceLabel(a), v);
+    allowEarn = allowEarn.plus(v);
+    const irs = a.code === 'OUTRO' ? a.irs !== false : t.irs;
+    const ss = a.code === 'OUTRO' ? a.ss !== false : t.ss;
+    if (irs) {
+      const taxable = t.irsExemptPctOfBase ? Decimal.max(v.minus(r2(base.mul(t.irsExemptPctOfBase).div(100))), 0) : v;
+      allowIrs = allowIrs.plus(taxable);
+      if (t.irsExemptPctOfBase && taxable.lt(v)) add('SUB_ISENTO', `${allowanceLabel(a)}: isento de IRS`, v.minus(taxable), 'INFO');
+    }
+    if (ss) allowSs = allowSs.plus(v);
+  }
+
   // Dias úteis trabalhados e subsídio de refeição
   const workedDays = eachDay(from, to).filter((d) => isBusinessDay(d, holidays) && !absenceDays.has(d)).length;
   const mealDaily = D(e.mealAllowanceDaily);
@@ -242,21 +473,24 @@ export function computePayslip(params: {
   // Subsídios de férias e de Natal
   let subsidyFull = new Decimal(0); // pagos por inteiro (retenção autónoma)
   let subsidyTwelfths = new Decimal(0);
+  const holidayBase = base.plus(holidayExtra);
+  const christmasBase = base.plus(christmasExtra);
   if (e.subsidyMode === 'TWELFTHS') {
-    const t = r2(base.div(12));
-    add('SFER12', 'Duodécimo do subsídio de férias', t);
-    add('SNAT12', 'Duodécimo do subsídio de Natal', t);
-    subsidyTwelfths = t.mul(2);
+    const tf = r2(holidayBase.div(12));
+    const tn = r2(christmasBase.div(12));
+    add('SFER12', 'Duodécimo do subsídio de férias', tf);
+    add('SNAT12', 'Duodécimo do subsídio de Natal', tn);
+    subsidyTwelfths = tf.plus(tn);
   } else {
     if (month === settings.holidaySubsidyMonth) {
       const m = monthsInYear(year, e.hireDate);
-      const v = r2(base.mul(Math.min(m, 12)).div(12));
+      const v = r2(holidayBase.mul(Math.min(m, 12)).div(12));
       add('SFER', m < 12 ? `Subsídio de férias (proporcional ${m}/12)` : 'Subsídio de férias', v);
       subsidyFull = subsidyFull.plus(v);
     }
     if (month === settings.christmasSubsidyMonth) {
       const m = monthsInYear(year, e.hireDate);
-      const v = r2(base.mul(Math.min(m, 12)).div(12));
+      const v = r2(christmasBase.mul(Math.min(m, 12)).div(12));
       add('SNAT', m < 12 ? `Subsídio de Natal (proporcional ${m}/12)` : 'Subsídio de Natal', v);
       subsidyFull = subsidyFull.plus(v);
     }
@@ -282,9 +516,9 @@ export function computePayslip(params: {
   }
 
   const remuneration = basePaid.minus(absenceDeduction);
-  const gross = remuneration.plus(mealTotal).plus(subsidyFull).plus(subsidyTwelfths).plus(adjEarnings);
-  const ssBase = Decimal.max(remuneration.plus(mealTaxable).plus(subsidyFull).plus(subsidyTwelfths).plus(adjSs), 0);
-  const R = Decimal.max(remuneration.plus(mealTaxable).plus(adjIrs), 0);
+  const gross = remuneration.plus(allowEarn).plus(mealTotal).plus(subsidyFull).plus(subsidyTwelfths).plus(adjEarnings);
+  const ssBase = Decimal.max(remuneration.plus(allowSs).plus(mealTaxable).plus(subsidyFull).plus(subsidyTwelfths).plus(adjSs), 0);
+  const R = Decimal.max(remuneration.plus(allowIrs).plus(mealTaxable).plus(adjIrs), 0);
   const irsBase = R.plus(subsidyFull).plus(subsidyTwelfths);
 
   // IRS

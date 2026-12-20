@@ -1,4 +1,4 @@
-import { computePayslip, easterSunday, irsWithholding, nationalHolidays, type PayrollEmployee, type PayrollSettings } from './payroll-calc';
+import { allowanceWarnings, computePayslip, easterSunday, ihtMinimum, irsWithholding, nationalHolidays, type PayrollEmployee, type PayrollSettings } from './payroll-calc';
 
 const settings: PayrollSettings = { mealExemptCash: '6.00', mealExemptCard: '10.20', holidaySubsidyMonth: 6, christmasSubsidyMonth: 11, extraHolidays: [] };
 const emp = (o: Partial<PayrollEmployee> = {}): PayrollEmployee => ({
@@ -122,5 +122,48 @@ describe('recibo de vencimento', () => {
     expect(r.ssBase).toBe('1300.00');
     expect(r.otherDeductions).toBe('50.00');
     expect(r.irs).toBe('110.00');
+  });
+});
+
+describe('subsídios e abonos (CCT)', () => {
+  it('abono para falhas: isento de IRS até 5% do vencimento, TSU sobre o total', () => {
+    const r = computePayslip({ year: 2026, month: 3, employee: emp({ allowances: [{ code: 'FALHAS', amount: '80' }] }), absences: [], settings, brackets })!;
+    expect(r.grossTotal).toBe('1500.00');
+    expect(r.ssBase).toBe('1280.00');
+    expect(r.irs).toBe('94.00'); // R = 1200 + 20 (excedente a 60)
+  });
+
+  it('mínimo legal da isenção de horário (art. 265.º CT)', () => {
+    expect(ihtMinimum('1200', '40').toFixed(2)).toBe('187.50');
+    expect(ihtMinimum('1200', '40', 'ACORDADO').toFixed(2)).toBe('75.00');
+    const w = allowanceWarnings({ baseSalary: '1200', weeklyHours: '40', allowances: [{ code: 'IHT', amount: '100' }] });
+    expect(w[0]).toContain('inferior ao mínimo legal');
+  });
+
+  it('diuturnidades e IHT entram no subsídio de férias; só as diuturnidades no de Natal', () => {
+    const allowances = [
+      { code: 'DIUT', amount: '20', quantity: 2 },
+      { code: 'IHT', amount: '200' },
+    ];
+    const jun = computePayslip({ year: 2026, month: 6, employee: emp({ allowances }), absences: [], settings, brackets })!;
+    expect(jun.items.find((i) => i.code === 'SFER')!.amount).toBe('1440.00');
+    const nov = computePayslip({ year: 2026, month: 11, employee: emp({ allowances }), absences: [], settings, brackets })!;
+    expect(nov.items.find((i) => i.code === 'SNAT')!.amount).toBe('1240.00');
+    expect(nov.items.find((i) => i.code === 'SUB_DIUT')!.amount).toBe('40.00');
+  });
+
+  it('prémio de assiduidade perde-se com faltas injustificadas', () => {
+    const e = emp({ allowances: [{ code: 'ASSID', amount: '50', lostOnUnjustified: true }] });
+    const ok = computePayslip({ year: 2026, month: 3, employee: e, absences: [], settings, brackets })!;
+    expect(ok.items.find((i) => i.code === 'SUB_ASSID')!.amount).toBe('50.00');
+    const lost = computePayslip({
+      year: 2026,
+      month: 3,
+      employee: e,
+      absences: [{ type: 'FALTA_INJUSTIFICADA', startDate: '2026-03-10', endDate: '2026-03-10' }],
+      settings,
+      brackets,
+    })!;
+    expect(lost.items.find((i) => i.code === 'SUB_ASSID')!.amount).toBe('0.00');
   });
 });
