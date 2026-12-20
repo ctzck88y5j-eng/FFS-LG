@@ -423,6 +423,7 @@ export class DocumentsService {
           exemptionCode: l.exemptionCode,
           exemptionReason: l.exemptionReason,
           originLineId: l.originLineId,
+          unitCost: s6(dec(l.product.averageCost)),
         })),
       );
       if (input.documentType === 'NE') await this.inventory.reserveDocument(tx, ctx.companyId, doc.id);

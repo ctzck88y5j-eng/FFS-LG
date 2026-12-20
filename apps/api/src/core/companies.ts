@@ -67,10 +67,17 @@ export class CompaniesService {
     const current = await this.get(ctx.companyId);
     if (!isValidPortugueseNif(dto.taxId)) throw bad('NIF inválido');
     if (dto.taxId !== current.taxId) {
-      const [{ n }] = await this.db.select({ n: sql<number>`count(*)::int` }).from(documents).where(eq(documents.companyId, ctx.companyId));
+      const [{ n }] = await this.db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(documents)
+        .where(eq(documents.companyId, ctx.companyId));
       if (n > 0) throw bad('Não é possível alterar o NIF de uma empresa com documentos emitidos');
     }
-    const [c] = await this.db.update(companies).set({ ...dto, updatedAt: new Date() }).where(eq(companies.id, ctx.companyId)).returning();
+    const [c] = await this.db
+      .update(companies)
+      .set({ ...dto, updatedAt: new Date() })
+      .where(eq(companies.id, ctx.companyId))
+      .returning();
     await this.audit.log({ companyId: ctx.companyId, userId, action: 'UPDATE', entity: 'company', entityId: c.id, data: dto });
     return c;
   }
@@ -89,7 +96,10 @@ export class CompaniesService {
     let [u] = await this.db.select().from(users).where(eq(users.email, email));
     if (!u) {
       if (!dto.password || !dto.name) throw bad('Utilizador novo: indique nome e palavra-passe (mín. 8 carateres)');
-      [u] = await this.db.insert(users).values({ email, name: dto.name, passwordHash: await bcrypt.hash(dto.password, 10) }).returning();
+      [u] = await this.db
+        .insert(users)
+        .values({ email, name: dto.name, passwordHash: await bcrypt.hash(dto.password, 10) })
+        .returning();
     }
     await this.db
       .insert(companyUsers)

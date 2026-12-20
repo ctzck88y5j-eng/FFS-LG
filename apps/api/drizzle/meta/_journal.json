@@ -85,6 +85,13 @@
       "when": 1797721149663,
       "tag": "0011_stock_counts",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797727549734,
+      "tag": "0012_line_cost",
+      "breakpoints": true
     }
   ]
 }

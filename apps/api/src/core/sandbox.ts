@@ -1,3 +1,4 @@
+import { DemoDataController, DemoDataService } from './demo-data';
 import { Controller, Delete, Get, Injectable, Module, Post } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
 import { AuditService } from '../common/audit.service';
@@ -80,7 +81,10 @@ export class SandboxService {
 
   /** Apaga a(s) empresa(s) de testes de uma empresa: dados pela ordem inversa das dependências. */
   private async removeFor(tx: Tx, realId: string) {
-    const old = await tx.select({ id: companies.id }).from(companies).where(and(eq(companies.sandboxOfId, realId), eq(companies.isSandbox, true)));
+    const old = await tx
+      .select({ id: companies.id })
+      .from(companies)
+      .where(and(eq(companies.sandboxOfId, realId), eq(companies.isSandbox, true)));
     if (!old.length) return;
     const { order } = await this.plan(tx);
     for (const o of old) {
@@ -139,9 +143,7 @@ export class SandboxService {
 
   private filter(t: string, alias: string, companyId: string) {
     const child = CHILD_TABLES[t];
-    return child
-      ? `${alias}.${ident(child.fk)} in (select id from ${ident(child.parent)} where company_id = '${companyId}')`
-      : `${alias}.company_id = '${companyId}'`;
+    return child ? `${alias}.${ident(child.fk)} in (select id from ${ident(child.parent)} where company_id = '${companyId}')` : `${alias}.company_id = '${companyId}'`;
   }
 
   private async copy(tx: Tx, srcId: string, name: string): Promise<string> {
@@ -154,7 +156,17 @@ export class SandboxService {
     // empresa
     const companyCols = byTable.get('companies')!.map((c) => c.name);
     const companyExpr = companyCols.map((c) =>
-      c === 'id' ? `'${newId}'::uuid` : c === 'name' ? `$name$${name.replace(/\$/g, '')}$name$` : c === 'is_sandbox' ? 'true' : c === 'sandbox_of_id' ? `'${srcId}'::uuid` : c === 'created_at' || c === 'updated_at' ? 'now()' : ident(c),
+      c === 'id'
+        ? `'${newId}'::uuid`
+        : c === 'name'
+          ? `$name$${name.replace(/\$/g, '')}$name$`
+          : c === 'is_sandbox'
+            ? 'true'
+            : c === 'sandbox_of_id'
+              ? `'${srcId}'::uuid`
+              : c === 'created_at' || c === 'updated_at'
+                ? 'now()'
+                : ident(c),
     );
     await q(tx, sql.raw(`insert into companies (${companyCols.map(ident).join(', ')}) select ${companyExpr.join(', ')} from companies where id = '${srcId}'`));
 
@@ -191,7 +203,7 @@ export class SandboxController {
   }
 }
 
-@Module({ providers: [SandboxService], controllers: [SandboxController] })
+@Module({ providers: [SandboxService, DemoDataService], controllers: [SandboxController, DemoDataController] })
 export class SandboxModule {}
 
 /** Indica se a empresa é de testes (para PDF e SAF-T). */

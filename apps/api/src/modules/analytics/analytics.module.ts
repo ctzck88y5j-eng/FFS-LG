@@ -1,0 +1,27 @@
+import { Controller, Get, Module, Query } from '@nestjs/common';
+import { Company, type CompanyContext } from '../../common/auth.decorators';
+import { SalesAnalyticsService, type SalesFilter } from './sales';
+
+@Controller('analytics')
+export class AnalyticsController {
+  constructor(private readonly sales: SalesAnalyticsService) {}
+
+  @Get('options') options(@Company() c: CompanyContext) {
+    return this.sales.options(c.companyId);
+  }
+  @Get('sales') salesAnalysis(@Company() c: CompanyContext, @Query() f: SalesFilter) {
+    return this.sales.analyse(c.companyId, f);
+  }
+  @Get('sales/rfm') rfm(@Company() c: CompanyContext, @Query() f: SalesFilter) {
+    return this.sales.rfm(c.companyId, f);
+  }
+  @Get('sales/cohorts') cohorts(@Company() c: CompanyContext, @Query() f: SalesFilter) {
+    return this.sales.cohorts(c.companyId, f);
+  }
+  @Get('sales/forecast') forecast(@Company() c: CompanyContext, @Query() f: SalesFilter) {
+    return this.sales.forecast(c.companyId, f);
+  }
+}
+
+@Module({ controllers: [AnalyticsController], providers: [SalesAnalyticsService] })
+export class AnalyticsModule {}

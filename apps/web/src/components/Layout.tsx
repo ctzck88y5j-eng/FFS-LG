@@ -12,6 +12,7 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
       { to: '/vendas/novo', label: 'Novo documento' },
       { to: '/vendas/pendentes', label: 'Documentos pendentes' },
       { to: '/vendas/recibos', label: 'Recibos' },
+      { to: '/vendas/analise', label: '📊 Análise de vendas' },
       { to: '/clientes', label: 'Clientes' },
     ],
   },

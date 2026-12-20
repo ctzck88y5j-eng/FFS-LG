@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AuditModule } from './common/audit.service';
 import { AuthGuard } from './common/auth.guard';
 import { AuthModule } from './core/auth';
@@ -38,6 +39,7 @@ import { TreasuryModule } from './modules/treasury/treasury.module';
     HrModule,
     OpenItemsModule,
     CorrectionsModule,
+    AnalyticsModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })

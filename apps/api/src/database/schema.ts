@@ -524,8 +524,10 @@ export const documentLines = pgTable(
     exemptionCode: varchar('exemption_code', { length: 3 }),
     exemptionReason: varchar('exemption_reason', { length: 200 }),
     originLineId: uuid('origin_line_id'),
+    /** Custo unitário (custo médio do artigo na data da venda) — base da margem */
+    unitCost: numeric('unit_cost', { precision: 14, scale: 6 }).notNull().default('0'),
   },
-  (t) => [index('doc_lines_doc_idx').on(t.documentId)],
+  (t) => [index('doc_lines_doc_idx').on(t.documentId), index('doc_lines_product_idx').on(t.productId)],
 );
 
 /**
