@@ -28,7 +28,12 @@ export const DOC_NAMES: Record<string, string> = {
   VGR: 'Receção de mercadoria',
   VFT: 'Fatura de fornecedor',
   VNC: 'Nota de crédito de fornecedor',
+  VFR: 'Fatura-recibo de fornecedor',
+  VND: 'Nota de débito de fornecedor',
+  VDF: 'Devolução a fornecedor',
 };
+/** Código visível de um documento de compra (VFR e VND são gravados como VFT com série própria) */
+export const pcode = (d: { documentType?: string; subtype?: string | null }) => d.subtype || d.documentType || '';
 export const MOVEMENT_TYPES = ['GT', 'GR', 'GA', 'GD'];
 export const DELIVERY: Record<string, string> = { PENDING: 'Por expedir', IN_TRANSIT: 'Em trânsito', DELIVERED: 'Entregue', FAILED: 'Não entregue' };
 export const dmyhm = (v?: string | null) => (v ? new Date(v).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }) : '');
@@ -47,10 +52,14 @@ export const PAYMENT: Record<string, string> = {
 export const STATUS: Record<string, string> = { N: 'Normal', A: 'Anulado', F: 'Faturado' };
 export const PURCHASE_STATUS: Record<string, string> = { N: 'Em aberto', A: 'Anulado', F: 'Concluído' };
 /** Rótulo do estado de um documento de compra, tendo em conta o tipo e o valor em aberto. */
-export function purchaseStatus(d: { type?: string; status: string; openAmount?: string | number | null }) {
+export function purchaseStatus(d: { type?: string; documentType?: string; subtype?: string | null; approvalStatus?: string; status: string; openAmount?: string | number | null }) {
+  const t = d.type ?? d.documentType;
+  if (t === 'VDF') return d.status === 'F' ? 'Creditada' : d.status === 'N' ? 'Por creditar' : PURCHASE_STATUS[d.status];
   if (d.status !== 'N') return PURCHASE_STATUS[d.status];
-  if (d.type === 'VNC') return 'Emitida';
-  if (d.type === 'VFT' && d.openAmount != null && Number(d.openAmount) === 0) return 'Paga';
+  if (t === 'ECF' && d.approvalStatus === 'P') return 'Por aprovar';
+  if (t === 'ECF' && d.approvalStatus === 'R') return 'Recusada';
+  if (t === 'VNC') return 'Emitida';
+  if (t === 'VFT' && d.openAmount != null && Number(d.openAmount) === 0) return 'Paga';
   return PURCHASE_STATUS.N;
 }
 export const WEEK_DAYS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];

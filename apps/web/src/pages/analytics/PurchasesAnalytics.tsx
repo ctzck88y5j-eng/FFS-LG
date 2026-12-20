@@ -40,15 +40,26 @@ type A = ReturnType<typeof useAnalyticsParams<Key>>;
 type P = { d: any; a: A };
 const fmtEur2 = (v: number) => eur(v);
 
-export function PurchasesAnalytics() {
+const TABS: Array<[Tab, string]> = [
+  ['geral', 'Visão geral'],
+  ['rankings', 'Fornecedores e rankings'],
+  ['precos', 'Preços de compra'],
+  ['evolucao', 'Evolução'],
+  ['pagamentos', 'Dívida e receções'],
+];
+
+/** Análise de compras; `only` limita os separadores (o primeiro é o predefinido) */
+export function PurchasesAnalytics({ only, title = 'Análise de compras', sub }: { only?: Tab[]; title?: string; sub?: string } = {}) {
   const a = useAnalyticsParams(KEYS);
-  const tab = (a.tab || 'geral') as Tab;
+  const tabs = only ? TABS.filter(([k]) => only.includes(k)) : TABS;
+  const first = tabs[0][0];
+  const tab = (tabs.some(([k]) => k === a.tab) ? a.tab : first) as Tab;
   const { data: opts } = useQuery({ queryKey: ['an-p-options'], queryFn: () => get('/analytics/purchases/options') });
   const { data, isFetching } = useQuery({ queryKey: ['an-purch', a.query], queryFn: () => get('/analytics/purchases' + qs(a.query)), placeholderData: (p) => p });
   return (
     <>
-      <PageHead title="Análise de compras" sub={`Fornecedores, preços, dívida e receções · comparação com o ${CMP_LABEL[a.compare]}${isFetching ? ' · a atualizar…' : ''}`} />
-      <PeriodBar a={a} names={NAMES} title="Análise de compras">
+      <PageHead title={title} sub={`${sub ?? 'Fornecedores, preços, dívida e receções'} · comparação com o ${CMP_LABEL[a.compare]}${isFetching ? ' · a atualizar…' : ''}`} />
+      <PeriodBar a={a} names={NAMES} title={title}>
         {opts && (
           <>
             <DimSelect label="Fornecedor" value={a.filters.supplierId} options={opts.suppliers} onChange={(id, n) => a.setFilter('supplierId', id, n)} />
@@ -69,17 +80,7 @@ export function PurchasesAnalytics() {
           </>
         )}
       </PeriodBar>
-      <Tabs<Tab>
-        value={tab}
-        onChange={(t) => a.update({ tab: t === 'geral' ? null : t })}
-        tabs={[
-          ['geral', 'Visão geral'],
-          ['rankings', 'Fornecedores e rankings'],
-          ['precos', 'Preços de compra'],
-          ['evolucao', 'Evolução'],
-          ['pagamentos', 'Dívida e receções'],
-        ]}
-      />
+      {tabs.length > 1 && <Tabs<Tab> value={tab} onChange={(t) => a.update({ tab: t === first ? null : t })} tabs={tabs} />}
       {tab === 'evolucao' ? (
         <EvolutionView
           endpoint="/analytics/purchases/evolution"

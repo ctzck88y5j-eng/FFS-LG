@@ -5,7 +5,7 @@ import { AuditModule } from './common/audit.service';
 import { AuthGuard } from './common/auth.guard';
 import { AuthModule } from './core/auth';
 import { CompaniesModule } from './core/companies';
-import { SandboxModule } from './core/sandbox';
+import { SandboxModule } from './core/sandbox.module';
 import { ProfilesModule } from './core/profiles';
 import { DatabaseModule } from './database/database.module';
 import { CorrectionsModule } from './modules/corrections/corrections.controller';

@@ -18,7 +18,8 @@ import { Deliveries, Guides, Picking, PickingView } from './pages/Logistics';
 import { DeliveryRoutes, DeliveryRouteView } from './pages/DeliveryRoutes';
 import { CarrierOperator } from './pages/CarrierOperator';
 import { Login } from './pages/Login';
-import { PurchaseForm, PurchaseList, PurchaseView, Reorder, SupplierList, SupplierView } from './pages/Purchases';
+import { PurchaseForm, PurchaseView, SupplierView } from './pages/Purchases';
+import { purchasingRoutes } from './pages/purchasing';
 import { Reports } from './pages/Reports';
 import { DocumentForm, DocumentList, DocumentView, Receipts } from './pages/Sales';
 import { Settings } from './pages/Settings';
@@ -39,7 +40,6 @@ export function App() {
         <Route path="vendas/recibos" element={<Receipts />} />
         <Route path="vendas/analise" element={<SalesAnalytics />} />
         <Route path="compras/analise" element={<PurchasesAnalytics />} />
-        <Route path="compras/objetivos" element={<Targets key="p" kind="PURCHASE" />} />
         <Route path="vendas/objetivos" element={<Targets key="s" kind="SALES" />} />
         <Route path="analise/reposicoes" element={<Rebates />} />
         <Route path="analise/painel" element={<ExecutiveAnalytics />} />
@@ -55,12 +55,9 @@ export function App() {
         <Route path="crm/agenda" element={<Agenda />} />
         <Route path="crm/prospetos" element={<Leads />} />
         <Route path="crm/pendentes" element={<Tasks />} />
-        <Route path="compras/documentos" element={<PurchaseList />} />
         <Route path="compras/documentos/:id" element={<PurchaseView />} />
         <Route path="compras/novo" element={<PurchaseForm key={location.search} />} />
-        <Route path="compras/fornecedores" element={<SupplierList />} />
         <Route path="compras/fornecedores/:id" element={<SupplierView />} />
-        <Route path="compras/sugestao" element={<Reorder />} />
         <Route path="logistica/picking" element={<Picking />} />
         <Route path="logistica/picking/:id" element={<PickingView />} />
         <Route path="logistica/mapas" element={<DeliveryRoutes />} />
@@ -70,6 +67,7 @@ export function App() {
         <Route path="logistica/operador" element={<CarrierOperator />} />
         <Route path="rh" element={<Hr />} />
         {financeRoutes()}
+        {purchasingRoutes()}
         <Route path="correcoes" element={<Corrections />} />
         <Route path="relatorios" element={<Reports />} />
         <Route path="configuracao" element={<Settings />} />

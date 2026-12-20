@@ -5,6 +5,8 @@ import { OperationsService } from '../modules/finance/operations';
 import { PlanningService } from '../modules/finance/planning';
 import { ensureSalesEmployees } from '../modules/hr/sales-staff';
 import { TreasuryService } from '../modules/treasury/treasury.service';
+import { ProcurementService } from '../modules/purchases/procurement';
+import { PurchasesService } from '../modules/purchases/purchases.service';
 import { randomUUID } from 'node:crypto';
 import { Controller, Injectable, Post } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
@@ -252,7 +254,248 @@ export class DemoDataService {
     private readonly planning: PlanningService,
     private readonly analysis: AnalysisService,
     private readonly treasury: TreasuryService,
+    private readonly purchases: PurchasesService,
+    private readonly procurement: ProcurementService,
   ) {}
+
+  /** Exemplos das Compras: condições, catálogo, contratos e rappel, avaliações, cotação, encomendas por aprovar e em trânsito, receção com diferenças, devolução, fatura-recibo e nota de débito */
+  private async seedPurchasing(companyId: string, user: AuthUser, end: string) {
+    const ctx = { companyId, role: 'ADMIN' as Role, salespersonId: null } as CompanyContext;
+    const sups = await this.db.select().from(suppliers).where(eq(suppliers.companyId, companyId));
+    const byCode = (c: string) => sups.find((s) => s.code === c);
+    const prods = await this.db
+      .select({ id: products.id, code: products.code, brand: brands.code, lastCost: products.lastCost })
+      .from(products)
+      .leftJoin(brands, eq(brands.id, products.brandId))
+      .where(and(eq(products.companyId, companyId), eq(products.active, true)));
+    const of = (code: string) =>
+      prods.filter((p) => p.brand && SUPPLIERS.find((s) => s.code === code)!.brands.includes(p.brand) && Number(p.lastCost) > 0).sort((a, b) => a.code.localeCompare(b.code));
+    const cost = (p: { lastCost: string | null }, f = 1) => (Number(p.lastCost) * f).toFixed(4);
+    const conds: Record<string, Record<string, string | number>> = {
+      F101: {
+        discountPct: '3',
+        promptPaymentPct: '2',
+        promptPaymentDays: 10,
+        minOrderValue: '500',
+        freeShippingFrom: '750',
+        shippingCost: '25',
+        deliveryDays: 'Terças e quintas',
+        incoterm: 'Entregue no armazém',
+      },
+      F102: { discountPct: '2', minOrderValue: '300', freeShippingFrom: '600', shippingCost: '18', deliveryDays: 'Segundas' },
+      F103: { promptPaymentPct: '1.5', promptPaymentDays: 15, minOrderValue: '1000', freeShippingFrom: '1000', shippingCost: '35' },
+      F104: { minOrderValue: '150', freeShippingFrom: '250', shippingCost: '12', deliveryDays: 'Diária' },
+      F105: { discountPct: '5', promptPaymentPct: '3', promptPaymentDays: 8, minOrderValue: '200', shippingCost: '10' },
+    };
+    for (const [code, c] of Object.entries(conds)) {
+      const s = byCode(code);
+      if (s) await this.procurement.saveConditions(ctx, user, s.id, { conditions: { ...c, notes: '' } as any });
+    }
+    // catálogo: tabela com desconto, mínimos e validade nos dois primeiros artigos de cada fornecedor
+    for (const s of SUPPLIERS) {
+      const sup = byCode(s.code);
+      if (!sup) continue;
+      for (const [i, p] of of(s.code).slice(0, 2).entries())
+        await this.procurement.saveCatalog(ctx, user, {
+          supplierId: sup.id,
+          productId: p.id,
+          supplierCode: `${s.code}-${p.code}`,
+          listPrice: cost(p, 1.04),
+          discountPct: i ? '0' : '4',
+          minQty: i ? '12' : '6',
+          packQty: '6',
+          leadTimeDays: s.lead,
+          validFrom: `${end.slice(0, 4)}-01-01`,
+          validTo: `${end.slice(0, 4)}-12-31`,
+          preferred: true,
+        });
+    }
+    const y = end.slice(0, 4);
+    const contract = (code: string, d: Record<string, unknown>) => {
+      const s = byCode(code);
+      return s ? this.procurement.saveContract(ctx, user, { supplierId: s.id, startDate: `${y}-01-01`, endDate: `${y}-12-31`, ...d } as any) : null;
+    };
+    await contract('F101', {
+      kind: 'RAPPEL',
+      title: 'Rappel anual de vinhos',
+      reference: `RAP-${y}-01`,
+      rappelTiers: [
+        { from: '25000', pct: '1' },
+        { from: '60000', pct: '2' },
+        { from: '120000', pct: '3' },
+      ],
+    });
+    await contract('F103', {
+      kind: 'AGREEMENT',
+      title: 'Acordo de bebidas espirituosas',
+      discountPct: '3',
+      paymentTermsDays: 60,
+      minValue: '150000',
+      rappelTiers: [{ from: '100000', pct: '1.5' }],
+    });
+    await contract('F105', {
+      kind: 'CONTRACT',
+      title: 'Fornecimento de café',
+      reference: 'CT-CAFE',
+      startDate: addDays(end, -345),
+      endDate: addDays(end, 20),
+      discountPct: '5',
+      paymentTermsDays: 30,
+      minValue: '8000',
+    });
+    for (const [code, q, sv, pr] of [
+      ['F101', 5, 4, 3],
+      ['F102', 4, 4, 4],
+      ['F103', 3, 3, 4],
+      ['F104', 4, 5, 4],
+      ['F105', 5, 3, 3],
+    ] as const) {
+      const s = byCode(code);
+      if (s) await this.procurement.addEvaluation(ctx, user, { supplierId: s.id, date: addDays(end, -20), quality: q, service: sv, price: pr, notes: '' });
+    }
+    // pedido de cotação com duas propostas recebidas e uma por responder
+    const rfqProds = of('F101').slice(0, 2);
+    const rfqSups = ['F101', 'F102', 'F103'].map(byCode).filter(Boolean) as typeof sups;
+    if (rfqProds.length === 2 && rfqSups.length === 3) {
+      const rfq = await this.procurement.createRfq(ctx, user, {
+        title: 'Vinhos para a época de festas',
+        deadline: addDays(todayIso(), 5),
+        notes: 'Entrega até ao fim do mês',
+        lines: rfqProds.map((p, i) => ({ productId: p.id, quantity: String(i ? 120 : 240) })),
+        supplierIds: rfqSups.map((s) => s.id),
+      });
+      const full = await this.procurement.rfq(companyId, rfq.id);
+      for (const [k, f, lead, terms] of [
+        [0, 1, 5, 60],
+        [1, 0.97, 9, 30],
+      ] as const)
+        await this.procurement.saveQuote(ctx, user, rfq.id, rfqSups[k].id, {
+          status: 'RECEIVED',
+          receivedDate: addDays(end, -1),
+          leadTimeDays: lead,
+          paymentTermsDays: terms,
+          shippingCost: k ? '30' : '0',
+          lines: full.lines.map((l: any, i: number) => ({ rfqLineId: l.id, unitCost: cost(rfqProds[i], f), discountPct: k ? '0' : '2', available: true })),
+        } as any);
+    }
+    // faturas antigas já conferidas (as do último mês ficam por conferir)
+    await this.db
+      .update(purchaseDocuments)
+      .set({ checkedAt: sql`${purchaseDocuments.createdAt}`, checkedBy: user.id })
+      .where(and(eq(purchaseDocuments.companyId, companyId), eq(purchaseDocuments.documentType, 'VFT'), sql`${purchaseDocuments.date} < ${addDays(end, -30)}`));
+    // encomendas: uma em trânsito, uma por aprovar e uma recebida com diferenças
+    const line = (p: (typeof prods)[number], q: number) => ({ productId: p.id, quantity: String(q), unitCost: cost(p) });
+    const f102 = byCode('F102');
+    const p102 = of('F102');
+    if (f102 && p102.length >= 2) {
+      const o = await this.purchases.issue(ctx, user, {
+        documentType: 'ECF',
+        supplierId: f102.id,
+        date: addDays(end, -6),
+        expectedDate: addDays(end, 2),
+        lines: [line(p102[0], 60), line(p102[1], 36)],
+      });
+      await this.procurement.setStage(ctx, user, o.id, { stage: 'SHIPPED', date: addDays(end, -1), tracking: 'Transportes Rápidos · TR-2041' });
+    }
+    const f101 = byCode('F101');
+    const p101 = of('F101');
+    if (f101 && p101.length >= 3) {
+      const o = await this.purchases.issue(ctx, user, {
+        documentType: 'ECF',
+        supplierId: f101.id,
+        expectedDate: addDays(end, 7),
+        lines: p101.slice(0, 3).map((p) => line(p, 300)),
+      });
+      await this.db.update(purchaseDocuments).set({ approvalStatus: 'P', stage: '', stageDate: null }).where(eq(purchaseDocuments.id, o.id));
+    }
+    const f104 = byCode('F104');
+    const p104 = of('F104');
+    if (f104 && p104.length >= 1) {
+      const o: any = await this.purchases.issue(ctx, user, {
+        documentType: 'ECF',
+        supplierId: f104.id,
+        date: addDays(end, -4),
+        expectedDate: addDays(end, -1),
+        lines: [line(p104[0], 40)],
+      });
+      const g: any = await this.purchases.issue(ctx, user, {
+        documentType: 'VGR',
+        supplierId: f104.id,
+        supplierReference: 'GR 2024/883',
+        originId: o.id,
+        date: addDays(end, -1),
+        lines: [
+          {
+            productId: p104[0].id,
+            quantity: '37',
+            documentQuantity: '40',
+            differenceReason: 'Partida',
+            differenceNote: '3 embalagens partidas no transporte',
+            originLineId: o.lines[0].id,
+          },
+        ],
+      });
+      await this.purchases.issue(ctx, user, {
+        documentType: 'VDF',
+        supplierId: f104.id,
+        originId: g.id,
+        notes: 'Devolução de embalagens com defeito',
+        lines: [{ productId: p104[0].id, quantity: '2', originLineId: g.lines[0].id }],
+      });
+    }
+    const f105 = byCode('F105');
+    const p105 = of('F105');
+    const [acc] = await this.db
+      .select()
+      .from(treasuryAccounts)
+      .where(and(eq(treasuryAccounts.companyId, companyId), eq(treasuryAccounts.isDefault, true)));
+    if (f105 && p105.length) {
+      await this.purchases.issue(ctx, user, {
+        documentType: 'VFR',
+        supplierId: f105.id,
+        supplierReference: 'FR A/1520',
+        date: addDays(end, -2),
+        paymentMethod: 'TB',
+        accountId: acc?.id ?? null,
+        lines: [line(p105[0], 10)],
+      });
+    }
+    const f103 = byCode('F103');
+    if (f103) {
+      const [last] = await this.db
+        .select()
+        .from(purchaseDocuments)
+        .where(
+          and(
+            eq(purchaseDocuments.companyId, companyId),
+            eq(purchaseDocuments.supplierId, f103.id),
+            eq(purchaseDocuments.documentType, 'VFT'),
+            eq(purchaseDocuments.subtype, ''),
+            eq(purchaseDocuments.status, 'N'),
+          ),
+        )
+        .orderBy(sql`${purchaseDocuments.date} desc`)
+        .limit(1);
+      const p103 = of('F103');
+      if (last && p103.length)
+        await this.purchases.issue(ctx, user, {
+          documentType: 'VND',
+          supplierId: f103.id,
+          supplierReference: `ND ${last.supplierReference || last.fullNumber}`,
+          originId: last.id,
+          notes: 'Acerto de preço (aumento de tabela)',
+          lines: [{ productId: p103[0].id, quantity: '1', unitCost: '42.50' }],
+        });
+      await this.procurement.addIssue(ctx, user, {
+        kind: 'CLAIM',
+        supplierId: f103.id,
+        date: addDays(end, -3),
+        reason: 'Atraso na entrega',
+        description: 'Entrega com 4 dias de atraso, sem aviso — pedido desconto na próxima encomenda.',
+        value: '60',
+      });
+    }
+  }
 
   /** Exemplos do Financeiro: imobilizado pago, empréstimo com prestações, renting, centros, orçamento e acerto do inventário */
   private async seedFinance(companyId: string, user: AuthUser, historyStart: string, end: string) {
@@ -1438,6 +1681,7 @@ export class DemoDataService {
       };
     });
     await this.seedFinance(companyId, user, historyStart, end);
+    await this.seedPurchasing(companyId, user, end);
     return res;
   }
 }

@@ -5,7 +5,7 @@ import { get, openFile, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { scanInvoiceFile } from '../lib/invoiceScan';
 import { EffectsView, type Simulation } from '../components/Effects';
-import { DOC_NAMES, dmy, eur, n2, PAYMENT, purchaseStatus, qty, today } from '../lib/format';
+import { DOC_NAMES, dmy, eur, n2, PAYMENT, pcode, purchaseStatus, qty, today } from '../lib/format';
 import {
   Badge,
   DataTable,
@@ -23,7 +23,9 @@ import {
   factorOf,
 } from '../components/ui';
 
-const PTYPES = ['ECF', 'VGR', 'VFT', 'VNC'];
+export const PTYPES = ['ECF', 'VGR', 'VFT', 'VFR', 'VND', 'VNC', 'VDF'];
+const INVOICE_TYPES = ['VFT', 'VFR', 'VND'];
+export const STAGES: Record<string, string> = { '': 'Por enviar', SENT: 'Enviada', CONFIRMED: 'Confirmada', SHIPPED: 'Em trânsito' };
 
 // ───────────────────────── Fornecedores ─────────────────────────
 
@@ -262,35 +264,72 @@ export function SupplierView() {
 
 // ───────────────────────── Documentos de compra ─────────────────────────
 
-export function PurchaseList() {
+/** Lista de documentos de compra. Com `fixedType` mostra só esse tipo (páginas do menu de compras). */
+export function PurchaseList({ fixedType, title, sub, newLabel }: { fixedType?: string; title?: string; sub?: string; newLabel?: string } = {}) {
   const nav = useNavigate();
-  const [f, setF] = useState({ type: '', q: '', from: '', to: '', open: '' });
-  const { data } = useQuery({ queryKey: ['purchases', f], queryFn: () => get('/purchases' + qs(f)) });
+  const [sp] = useSearchParams();
+  const [f, setF] = useState({ type: '', q: '', from: '', to: '', open: '', status: sp.get('status') ?? '' });
+  const query = { ...f, type: fixedType ?? f.type };
+  const { data } = useQuery({ queryKey: ['purchases', query], queryFn: () => get('/purchases' + qs(query)) });
+  const showOpen = !fixedType || ['VFT', 'VND', 'VNC'].includes(fixedType);
   return (
     <>
-      <PageHead title="Compras" sub="Encomendas, receções, faturas e notas de crédito de fornecedores">
-        <Link className="btn" to="/compras/novo?type=ECF">
-          + Encomenda
-        </Link>
-        <Link className="btn" to="/compras/novo?type=VGR">
-          + Receção
-        </Link>
-        <Link className="btn primary" to="/compras/novo?type=VFT">
-          + Fatura de fornecedor
-        </Link>
+      <PageHead title={title ?? 'Compras'} sub={sub ?? 'Encomendas, receções, faturas e notas de crédito de fornecedores'}>
+        {fixedType ? (
+          fixedType !== 'VDF' &&
+          fixedType !== 'VNC' &&
+          fixedType !== 'VND' && (
+            <Link className="btn primary" to={`/compras/novo?type=${fixedType}`}>
+              + {newLabel ?? DOC_NAMES[fixedType]}
+            </Link>
+          )
+        ) : (
+          <>
+            <Link className="btn" to="/compras/novo?type=ECF">
+              + Encomenda
+            </Link>
+            <Link className="btn" to="/compras/novo?type=VGR">
+              + Receção
+            </Link>
+            <Link className="btn primary" to="/compras/novo?type=VFT">
+              + Fatura de fornecedor
+            </Link>
+          </>
+        )}
+        {fixedType && ['VDF', 'VNC', 'VND'].includes(fixedType) && (
+          <span className="muted small" style={{ alignSelf: 'center' }}>
+            {fixedType === 'VND'
+              ? 'Crie a partir da fatura (botão «Nota de débito»)'
+              : fixedType === 'VNC'
+                ? 'Crie a partir da fatura ou da devolução'
+                : 'Crie a partir da receção ou da fatura (botão «Devolver»)'}
+          </span>
+        )}
       </PageHead>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="form-grid">
-          <Field label="Tipo">
-            <select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
-              <option value="">Todos</option>
-              {PTYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t} · {DOC_NAMES[t]}
-                </option>
-              ))}
-            </select>
-          </Field>
+          {!fixedType && (
+            <Field label="Tipo">
+              <select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
+                <option value="">Todos</option>
+                {PTYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t} · {DOC_NAMES[t]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {fixedType && ['VGR', 'VDF', 'ECF'].includes(fixedType) && (
+            <Field label="Estado">
+              <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>
+                <option value="">Todos</option>
+                <option value="N">{fixedType === 'VGR' ? 'Por faturar' : fixedType === 'VDF' ? 'Por creditar' : 'Em aberto'}</option>
+                <option value="F">{fixedType === 'VGR' ? 'Faturadas' : fixedType === 'VDF' ? 'Creditadas' : 'Concluídas'}</option>
+                <option value="A">Anulados</option>
+              </select>
+            </Field>
+          )}
           <Field label="Pesquisa">
             <input value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder="Número, fornecedor, ref." />
           </Field>
@@ -300,9 +339,12 @@ export function PurchaseList() {
           <Field label="Até">
             <input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} />
           </Field>
-          <label className="field check">
-            <input type="checkbox" checked={!!f.open} onChange={(e) => setF({ ...f, open: e.target.checked ? '1' : '' })} /> Só por pagar
-          </label>
+          {showOpen && (
+            <label className="field check">
+              <input type="checkbox" checked={!!f.open} onChange={(e) => setF({ ...f, open: e.target.checked ? '1' : '' })} />{' '}
+              {fixedType === 'VNC' ? 'Só com crédito por usar' : 'Só por pagar'}
+            </label>
+          )}
         </div>
       </div>
       <div className="card flush">
@@ -318,7 +360,15 @@ export function PurchaseList() {
             { h: 'Vencimento', r: (d: any) => dmy(d.dueDate ?? d.expectedDate) },
             { h: 'Total', num: true, r: (d: any) => eur(d.grossTotal) },
             { h: 'Em dívida', num: true, r: (d: any) => (Number(d.openAmount) ? eur(d.openAmount) : '') },
-            { h: 'Estado', r: (d: any) => <Badge value={d.status} label={purchaseStatus(d)} /> },
+            {
+              h: 'Estado',
+              r: (d: any) => (
+                <>
+                  <Badge value={d.status} label={purchaseStatus(d)} />
+                  {d.documentType === 'VFT' && d.subtype !== 'VND' && d.status !== 'A' && !d.checkedAt && <Badge color="orange" label="Por conferir" />}
+                </>
+              ),
+            },
           ]}
         />
       </div>
@@ -394,6 +444,8 @@ export function PurchaseForm() {
   const [dueDate, setDueDate] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
   const [returnStock, setReturnStock] = useState(true);
+  const [payMethod, setPayMethod] = useState('TB');
+  const [accountId, setAccountId] = useState('');
   const [notes, setNotes] = useState('');
   const [origin, setOrigin] = useState<{ id: string; fullNumber: string } | null>(null);
   const [lines, setLines] = useState<PLine[]>([emptyPLine()]);
@@ -401,8 +453,16 @@ export function PurchaseForm() {
   const [scanning, setScanning] = useState('');
   const [file, setFile] = useState<{ name: string; mimeType: string; data: string } | null>(null);
   const isVGR = type === 'VGR';
+  const isInvoice = INVOICE_TYPES.includes(type);
   const fileRef = useRef<HTMLInputElement>(null);
   const { data: warehouses = [] } = useQuery({ queryKey: ['warehouses'], queryFn: () => get('/inventory/warehouses') });
+  const { data: accounts = [] } = useQuery({ queryKey: ['treasury-accounts'], queryFn: () => get('/treasury/accounts'), enabled: type === 'VFR' });
+  /** Tabela de preços do fornecedor (preço por unidade base e desconto), proposta nas novas linhas */
+  const { data: catalog = [] } = useQuery({
+    queryKey: ['purchasing-prices', supplier?.id],
+    queryFn: () => get<any[]>(`/purchasing/prices/${supplier!.id}`),
+    enabled: !!supplier && !origin,
+  });
 
   useEffect(() => {
     const sid = params.get('supplier');
@@ -488,6 +548,9 @@ export function PurchaseForm() {
     if (!p) return;
     get(`/products/${p.id}`).then((full) => {
       const scanned = lines.find((l) => l.key === key)?.scanned;
+      const cat = catalog.find((c: any) => c.productId === p.id);
+      const unit = full.purchaseUnit || p.unit;
+      const baseCost = cat ? Number(cat.listPrice) : Number(full.lastCost ?? 0);
       setLine(
         key,
         scanned
@@ -496,8 +559,9 @@ export function PurchaseForm() {
               product: { ...p, units: full.units, purchaseUnit: full.purchaseUnit },
               productId: p.id,
               description: p.description,
-              unit: full.purchaseUnit || p.unit,
-              unitCost: String(+(Number(full.lastCost ?? 0) * factorOf(full, full.purchaseUnit || p.unit)).toFixed(4)),
+              unit,
+              unitCost: String(+(baseCost * factorOf(full, unit)).toFixed(4)),
+              ...(cat ? { discountPct: String(Number(cat.discountPct)) } : {}),
               taxPercentage: String(Number(p.taxPercentage)),
             },
       );
@@ -525,6 +589,8 @@ export function PurchaseForm() {
       warehouseId: warehouseId || undefined,
       originId: origin?.id,
       returnStock: type === 'VNC' ? returnStock : undefined,
+      paymentMethod: type === 'VFR' ? payMethod : undefined,
+      accountId: type === 'VFR' && accountId ? accountId : undefined,
       notes: notes || undefined,
       lines: calc.map((l) => ({
         productId: l.productId,
@@ -558,17 +624,23 @@ export function PurchaseForm() {
       <PageHead
         title={`Novo · ${DOC_NAMES[type]}`}
         sub={
-          type === 'VFT'
-            ? 'Registe a fatura recebida do fornecedor. Se não vier de uma receção, dá entrada do stock ao custo indicado.'
-            : isVGR
-              ? 'Fotografe ou escolha o PDF da guia de transporte: as linhas são preenchidas. Antes de registar, corrija o que foi recebido (ex.: unidades partidas na descarga).'
-              : undefined
+          type === 'VFT' || type === 'VFR'
+            ? `Registe a ${type === 'VFR' ? 'fatura-recibo (fica paga no ato)' : 'fatura'} recebida do fornecedor. Se não vier de uma receção, dá entrada do stock ao custo indicado.`
+            : type === 'VND'
+              ? 'Nota de débito do fornecedor (portes, acertos de preço…): aumenta a dívida, não mexe no stock.'
+              : type === 'VDF'
+                ? 'Devolução de mercadoria ao fornecedor: sai do stock e fica à espera da nota de crédito.'
+                : type === 'ECF'
+                  ? 'Os preços e descontos são propostos a partir da tabela de preços do fornecedor. Acima do limite de autorização, a encomenda fica por aprovar.'
+                  : isVGR
+                    ? 'Fotografe ou escolha o PDF da guia de transporte: as linhas são preenchidas. Antes de registar, corrija o que foi recebido (ex.: unidades partidas na descarga).'
+                    : undefined
         }
       >
         <button className="btn" onClick={() => nav(-1)}>
           Cancelar
         </button>
-        {(type === 'VFT' || type === 'VNC' || isVGR) && (
+        {(isInvoice || type === 'VNC' || isVGR) && (
           <>
             <input ref={fileRef} type="file" accept="image/*,application/pdf" hidden onChange={(e) => e.target.files?.[0] && readInvoice(e.target.files[0])} />
             <button className={`btn${isVGR && !file ? ' primary' : ''}`} disabled={busy} onClick={() => fileRef.current?.click()}>
@@ -634,13 +706,36 @@ export function PurchaseForm() {
           <Field label="Fornecedor" className="span-2">
             <SupplierPicker value={supplier} onChange={setSupplier} placeholder="Nome ou NIF" autoFocus={!supplier} />
           </Field>
-          <Field label={type === 'VFT' ? 'N.º da fatura do fornecedor *' : 'Referência do fornecedor'}>
-            <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder={type === 'VFT' ? 'Obrigatório' : ''} />
+          <Field label={isInvoice ? 'N.º do documento do fornecedor *' : 'Referência do fornecedor'}>
+            <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder={isInvoice ? 'Obrigatório' : ''} />
           </Field>
           <Field label="Data">
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
-          {(type === 'VFT' || type === 'ECF') && (
+          {type === 'VFR' && (
+            <>
+              <Field label="Meio de pagamento">
+                <select value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
+                  {Object.entries(PAYMENT).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Conta">
+                <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                  <option value="">Por omissão</option>
+                  {accounts.map((a: any) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </>
+          )}
+          {(type === 'VFT' || type === 'VND' || type === 'ECF') && (
             <Field label={type === 'ECF' ? 'Entrega prevista' : 'Vencimento'}>
               <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} title={type === 'ECF' ? undefined : 'Vazio = prazo de pagamento do fornecedor'} />
             </Field>
@@ -840,14 +935,14 @@ export function PurchaseView() {
   return (
     <>
       <PageHead
-        title={`${DOC_NAMES[d.documentType]} ${d.fullNumber}`}
+        title={`${DOC_NAMES[pcode(d)]} ${d.fullNumber}`}
         sub={
           <span className="row">
             <Badge value={d.status} label={purchaseStatus(d)} /> {d.supplierReference && `Ref. fornecedor ${d.supplierReference}`}
           </span>
         }
       >
-        {d.status === 'N' && d.documentType === 'ECF' && (
+        {d.status === 'N' && d.documentType === 'ECF' && !['P', 'R'].includes(d.approvalStatus) && (
           <>
             <Link className="btn" to={`/compras/novo?type=VGR&from=${d.id}`}>
               Receber mercadoria
@@ -858,13 +953,35 @@ export function PurchaseView() {
           </>
         )}
         {d.status === 'N' && d.documentType === 'VGR' && (
-          <Link className="btn primary" to={`/compras/novo?type=VFT&from=${d.id}`}>
-            Registar fatura
+          <>
+            <Link className="btn" to={`/compras/novo?type=VFR&from=${d.id}`}>
+              Fatura-recibo
+            </Link>
+            <Link className="btn primary" to={`/compras/novo?type=VFT&from=${d.id}`}>
+              Registar fatura
+            </Link>
+          </>
+        )}
+        {d.status !== 'A' && (d.documentType === 'VGR' || (d.documentType === 'VFT' && d.subtype !== 'VND')) && (
+          <Link className="btn" to={`/compras/novo?type=VDF&from=${d.id}`}>
+            Devolver
           </Link>
         )}
         {d.status === 'N' && d.documentType === 'VFT' && (
-          <Link className="btn" to={`/compras/novo?type=VNC&from=${d.id}`}>
-            Nota de crédito
+          <>
+            {d.subtype !== 'VND' && (
+              <Link className="btn" to={`/compras/novo?type=VND&from=${d.id}`}>
+                Nota de débito
+              </Link>
+            )}
+            <Link className="btn" to={`/compras/novo?type=VNC&from=${d.id}`}>
+              Nota de crédito
+            </Link>
+          </>
+        )}
+        {d.status === 'N' && d.documentType === 'VDF' && (
+          <Link className="btn primary" to={`/compras/novo?type=VNC&from=${d.id}`}>
+            Registar nota de crédito
           </Link>
         )}
         {d.status !== 'A' && can('MANAGER') && (
@@ -916,6 +1033,24 @@ export function PurchaseView() {
         </div>
       </div>
       {d.status === 'A' && <div className="alert error mt">Anulado: {d.cancelReason}</div>}
+      {d.documentType === 'ECF' && d.status !== 'A' && <OrderWorkflow d={d} />}
+      {d.documentType === 'VFT' && d.subtype !== 'VND' && d.status !== 'A' && (
+        <div className="card mt row" style={{ justifyContent: 'space-between' }}>
+          <span>
+            <strong>Conferência:</strong>{' '}
+            {d.checkedAt ? (
+              <>
+                <Badge color="green" label="Conferida" /> {new Date(d.checkedAt).toLocaleDateString('pt-PT')} {d.checkNote && `· ${d.checkNote}`}
+              </>
+            ) : (
+              <Badge color="orange" label="Por conferir" />
+            )}
+          </span>
+          <Link className="btn small" to="/compras/documentos/conferencia">
+            Conferência de faturas
+          </Link>
+        </div>
+      )}
       <div className="card flush mt">
         <DataTable
           rows={d.lines}
@@ -984,7 +1119,8 @@ export function PurchaseView() {
           <h3>Documentos relacionados</h3>
           {d.related.map((r: any) => (
             <div key={r.id}>
-              <Link to={`/compras/documentos/${r.id}`}>{r.fullNumber}</Link> · {dmy(r.date)} · {eur(r.grossTotal)} <Badge value={r.status} label={purchaseStatus(r)} />
+              <Link to={`/compras/documentos/${r.id}`}>{r.fullNumber}</Link> · {DOC_NAMES[pcode(r)]} · {dmy(r.date)} · {eur(r.grossTotal)}{' '}
+              <Badge value={r.status} label={purchaseStatus(r)} />
             </div>
           ))}
           {d.payments.map((p: any) => (
@@ -1022,6 +1158,84 @@ export function PurchaseView() {
         </Modal>
       )}
     </>
+  );
+}
+
+/** Aprovação e acompanhamento (envio, confirmação, trânsito) de uma encomenda a fornecedor */
+function OrderWorkflow({ d }: { d: any }) {
+  const qc = useQueryClient();
+  const { can } = useAuth();
+  const { run, busy } = useAction();
+  const [note, setNote] = useState('');
+  const [tracking, setTracking] = useState(d.tracking ?? '');
+  const act = (url: string, body: any, msg: string) =>
+    run(async () => {
+      await post(url, body);
+      qc.invalidateQueries();
+    }, msg);
+  const steps = ['', 'SENT', 'CONFIRMED', 'SHIPPED'];
+  return (
+    <div className="card mt">
+      <h3>Aprovação e acompanhamento</h3>
+      {d.approvalStatus === 'P' ? (
+        <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <Badge color="orange" label="Por aprovar" />
+          <span className="muted">Valor acima do limite de autorização de quem a registou.</span>
+          {can('MANAGER') && (
+            <>
+              <input placeholder="Observação (obrigatória para recusar)" value={note} onChange={(e) => setNote(e.target.value)} style={{ minWidth: 240 }} />
+              <button className="btn primary small" disabled={busy} onClick={() => act(`/purchasing/orders/${d.id}/approve`, { decision: 'A', note }, 'Encomenda aprovada')}>
+                Aprovar
+              </button>
+              <button
+                className="btn danger small"
+                disabled={busy || !note.trim()}
+                onClick={() => act(`/purchasing/orders/${d.id}/approve`, { decision: 'R', note }, 'Encomenda recusada')}
+              >
+                Recusar
+              </button>
+            </>
+          )}
+        </div>
+      ) : d.approvalStatus === 'R' ? (
+        <div>
+          <Badge color="red" label="Recusada" /> {d.approvalNote}
+        </div>
+      ) : (
+        <>
+          {d.approvalStatus === 'A' && (
+            <div className="muted small" style={{ marginBottom: 8 }}>
+              ✓ Aprovada {d.approvedAt && `em ${new Date(d.approvedAt).toLocaleDateString('pt-PT')}`} {d.approvalNote && `· ${d.approvalNote}`}
+            </div>
+          )}
+          <div className="seg" style={{ marginBottom: 8 }}>
+            {steps.map((s) => (
+              <button
+                key={s}
+                className={d.stage === s ? 'active' : ''}
+                disabled={busy || d.status !== 'N'}
+                onClick={() => act(`/purchasing/orders/${d.id}/stage`, { stage: s, tracking }, `Encomenda: ${STAGES[s].toLowerCase()}`)}
+              >
+                {STAGES[s]}
+              </button>
+            ))}
+          </div>
+          {d.status === 'N' && (
+            <div className="row" style={{ gap: 8 }}>
+              <input placeholder="Transportadora / n.º de seguimento" value={tracking} onChange={(e) => setTracking(e.target.value)} style={{ minWidth: 260 }} />
+              <button
+                className="btn small"
+                disabled={busy || tracking === (d.tracking ?? '')}
+                onClick={() => act(`/purchasing/orders/${d.id}/stage`, { stage: d.stage, tracking }, 'Seguimento guardado')}
+              >
+                Guardar
+              </button>
+              {d.stageDate && <span className="muted small">desde {dmy(d.stageDate)}</span>}
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 

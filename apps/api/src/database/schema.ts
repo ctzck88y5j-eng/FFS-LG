@@ -1068,6 +1068,8 @@ export const suppliers = pgTable(
     brandId: uuid('brand_id').references(() => brands.id),
     /** Também é parceiro: os artigos deste fornecedor entram no mapa de reposições e nos filtros por parceiro */
     isPartner: boolean('is_partner').notNull().default(false),
+    /** Condições comerciais: desconto, pronto pagamento, encomenda mínima, portes… */
+    conditions: jsonb('conditions').$type<SupplierConditions>().notNull().default({}),
     contacts: jsonb('contacts')
       .notNull()
       .default(sql`'[]'::jsonb`),
@@ -1096,13 +1098,23 @@ export const supplierProducts = pgTable(
     supplierCode: varchar('supplier_code', { length: 60 }).notNull().default(''),
     lastPrice: price('last_price'),
     lastDate: date('last_date'),
+    /** Tabela de preços do fornecedor (por unidade base) */
+    listPrice: price('list_price'),
+    discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+    minQty: qty('min_qty'),
+    packQty: qty('pack_qty'),
+    leadTimeDays: integer('lead_time_days'),
+    validFrom: date('valid_from'),
+    validTo: date('valid_to'),
+    preferred: boolean('preferred').notNull().default(false),
   },
   (t) => [uniqueIndex('supplier_products_uq').on(t.supplierId, t.productId)],
 );
 
 /**
  * Documentos de compra (numeração interna, não certificada):
- *  ECF encomenda a fornecedor · VGR receção de mercadoria · VFT fatura de fornecedor · VNC nota de crédito de fornecedor
+ *  ECF encomenda a fornecedor · VGR receção de mercadoria · VFT fatura de fornecedor (VFR fatura-recibo, VND nota de débito)
+ *  VNC nota de crédito de fornecedor · VDF devolução a fornecedor
  * status: N normal, A anulado, F concluído (encomenda totalmente recebida / receção faturada)
  */
 export const purchaseDocuments = pgTable(
@@ -1113,9 +1125,24 @@ export const purchaseDocuments = pgTable(
       .notNull()
       .references(() => companies.id, { onDelete: 'cascade' }),
     documentType: varchar('document_type', { length: 3 }).notNull(),
+    /** Série dentro do tipo: VFT pode ser VFR (fatura-recibo) ou VND (nota de débito) */
+    subtype: varchar('subtype', { length: 3 }).notNull().default(''),
     year: integer('year').notNull(),
     number: integer('number').notNull(),
     fullNumber: varchar('full_number', { length: 60 }).notNull(),
+    /** Encomendas: '' sem aprovação, P por aprovar, A aprovada, R recusada */
+    approvalStatus: varchar('approval_status', { length: 1 }).notNull().default(''),
+    approvedBy: uuid('approved_by'),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
+    approvalNote: varchar('approval_note', { length: 200 }).notNull().default(''),
+    /** Encomendas: '' por enviar, SENT enviada, CONFIRMED confirmada, SHIPPED em trânsito */
+    stage: varchar('stage', { length: 10 }).notNull().default(''),
+    stageDate: date('stage_date'),
+    tracking: varchar('tracking', { length: 100 }).notNull().default(''),
+    /** Faturas: conferência (contra encomenda/receção) */
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
+    checkedBy: uuid('checked_by'),
+    checkNote: varchar('check_note', { length: 200 }).notNull().default(''),
     /** Número do documento do fornecedor (fatura, guia) */
     supplierReference: varchar('supplier_reference', { length: 60 }).notNull().default(''),
     status: varchar('status', { length: 1 }).notNull().default('N'),
@@ -1143,7 +1170,7 @@ export const purchaseDocuments = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
-    uniqueIndex('purchase_docs_number_uq').on(t.companyId, t.documentType, t.year, t.number),
+    uniqueIndex('purchase_docs_number_uq').on(t.companyId, t.documentType, t.subtype, t.year, t.number),
     index('purchase_docs_supplier_idx').on(t.companyId, t.supplierId),
     index('purchase_docs_date_idx').on(t.companyId, t.date),
   ],
@@ -1763,6 +1790,18 @@ export const targets = pgTable(
 
 // ───────────── Financeiro ─────────────
 
+export type SupplierConditions = {
+  discountPct?: string;
+  promptPaymentPct?: string;
+  promptPaymentDays?: number;
+  minOrderValue?: string;
+  freeShippingFrom?: string;
+  shippingCost?: string;
+  deliveryDays?: string;
+  incoterm?: string;
+  notes?: string;
+};
+
 const companyRef = () =>
   uuid('company_id')
     .notNull()
@@ -1971,4 +2010,189 @@ export const fiscalObligations = pgTable(
     userId: uuid('user_id'),
   },
   (t) => [uniqueIndex('fiscal_obligations_uq').on(t.companyId, t.key, t.period)],
+);
+
+// ─────────────────────────── compras: negociação, qualidade e controlo ───────────────────────────
+
+/** Políticas, automatismos, tipos de documento e limites de autorização das compras */
+export const purchaseSettings = pgTable('purchase_settings', {
+  companyId: uuid('company_id')
+    .primaryKey()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  policies: jsonb('policies').$type<Record<string, unknown>>().notNull().default({}),
+  automations: jsonb('automations').$type<Record<string, unknown>>().notNull().default({}),
+  types: jsonb('types').$type<Record<string, { enabled?: boolean; requireFile?: boolean }>>().notNull().default({}),
+  approvalLimits: jsonb('approval_limits').$type<Array<{ userId: string; limit: string }>>().notNull().default([]),
+  updatedAt: updatedAt(),
+});
+
+/** Não conformidades (NC) e reclamações a fornecedores (CLAIM) */
+export const purchaseIssues = pgTable(
+  'purchase_issues',
+  {
+    id: id(),
+    companyId: companyRef(),
+    kind: varchar('kind', { length: 5 }).notNull().default('NC'),
+    year: integer('year').notNull(),
+    number: integer('number').notNull(),
+    date: date('date').notNull(),
+    supplierId: uuid('supplier_id')
+      .notNull()
+      .references(() => suppliers.id),
+    documentId: uuid('document_id').references(() => purchaseDocuments.id, { onDelete: 'set null' }),
+    lineId: uuid('line_id'),
+    productId: uuid('product_id').references(() => products.id, { onDelete: 'set null' }),
+    issueId: uuid('issue_id'),
+    reason: varchar('reason', { length: 40 }).notNull().default(''),
+    description: text('description').notNull().default(''),
+    quantity: qty('quantity'),
+    value: money('value'),
+    /** OPEN, PROGRESS, RESOLVED, REJECTED */
+    status: varchar('status', { length: 10 }).notNull().default('OPEN'),
+    /** CREDIT, REPLACE, RETURN, DISCOUNT, NONE */
+    resolutionType: varchar('resolution_type', { length: 10 }).notNull().default(''),
+    resolution: text('resolution').notNull().default(''),
+    creditDocumentId: uuid('credit_document_id').references(() => purchaseDocuments.id, { onDelete: 'set null' }),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('purchase_issues_uq').on(t.companyId, t.kind, t.year, t.number), index('purchase_issues_supplier_idx').on(t.companyId, t.supplierId)],
+);
+
+/** Pedidos de cotação (RFQ) */
+export const purchaseRfqs = pgTable(
+  'purchase_rfqs',
+  {
+    id: id(),
+    companyId: companyRef(),
+    year: integer('year').notNull(),
+    number: integer('number').notNull(),
+    title: varchar('title', { length: 200 }).notNull(),
+    date: date('date').notNull(),
+    deadline: date('deadline'),
+    /** OPEN, CLOSED, AWARDED, CANCELLED */
+    status: varchar('status', { length: 10 }).notNull().default('OPEN'),
+    notes: text('notes').notNull().default(''),
+    awardedSupplierId: uuid('awarded_supplier_id').references(() => suppliers.id),
+    orderId: uuid('order_id').references(() => purchaseDocuments.id, { onDelete: 'set null' }),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('purchase_rfqs_uq').on(t.companyId, t.year, t.number)],
+);
+
+export const purchaseRfqLines = pgTable(
+  'purchase_rfq_lines',
+  {
+    id: id(),
+    companyId: companyRef(),
+    rfqId: uuid('rfq_id')
+      .notNull()
+      .references(() => purchaseRfqs.id, { onDelete: 'cascade' }),
+    lineNumber: integer('line_number').notNull(),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id),
+    description: varchar('description', { length: 200 }).notNull(),
+    quantity: qty('quantity'),
+    unit: varchar('unit', { length: 10 }).notNull().default('UN'),
+  },
+  (t) => [index('purchase_rfq_lines_idx').on(t.rfqId)],
+);
+
+/** Proposta de um fornecedor a um pedido de cotação */
+export const purchaseRfqQuotes = pgTable(
+  'purchase_rfq_quotes',
+  {
+    id: id(),
+    companyId: companyRef(),
+    rfqId: uuid('rfq_id')
+      .notNull()
+      .references(() => purchaseRfqs.id, { onDelete: 'cascade' }),
+    supplierId: uuid('supplier_id')
+      .notNull()
+      .references(() => suppliers.id),
+    /** INVITED, RECEIVED, DECLINED */
+    status: varchar('status', { length: 10 }).notNull().default('INVITED'),
+    receivedDate: date('received_date'),
+    leadTimeDays: integer('lead_time_days'),
+    paymentTermsDays: integer('payment_terms_days'),
+    validUntil: date('valid_until'),
+    shippingCost: money('shipping_cost'),
+    notes: text('notes').notNull().default(''),
+  },
+  (t) => [uniqueIndex('purchase_rfq_quotes_uq').on(t.rfqId, t.supplierId)],
+);
+
+export const purchaseRfqQuoteLines = pgTable(
+  'purchase_rfq_quote_lines',
+  {
+    id: id(),
+    companyId: companyRef(),
+    quoteId: uuid('quote_id')
+      .notNull()
+      .references(() => purchaseRfqQuotes.id, { onDelete: 'cascade' }),
+    rfqLineId: uuid('rfq_line_id')
+      .notNull()
+      .references(() => purchaseRfqLines.id, { onDelete: 'cascade' }),
+    unitCost: price('unit_cost'),
+    discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+    available: boolean('available').notNull().default(true),
+  },
+  (t) => [uniqueIndex('purchase_rfq_quote_lines_uq').on(t.quoteId, t.rfqLineId)],
+);
+
+/** Contratos, acordos comerciais e rappel com fornecedores */
+export const purchaseContracts = pgTable(
+  'purchase_contracts',
+  {
+    id: id(),
+    companyId: companyRef(),
+    supplierId: uuid('supplier_id')
+      .notNull()
+      .references(() => suppliers.id),
+    reference: varchar('reference', { length: 60 }).notNull().default(''),
+    title: varchar('title', { length: 200 }).notNull(),
+    /** CONTRACT, AGREEMENT, RAPPEL */
+    kind: varchar('kind', { length: 10 }).notNull().default('AGREEMENT'),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date'),
+    paymentTermsDays: integer('payment_terms_days'),
+    discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+    /** Compromisso de compra (valor líquido no período) */
+    minValue: money('min_value'),
+    /** Escalões de rappel: [{ from: '10000', pct: '1' }, …] sobre as compras líquidas do período */
+    rappelTiers: jsonb('rappel_tiers').$type<Array<{ from: string; pct: string }>>().notNull().default([]),
+    familyId: uuid('family_id').references(() => productFamilies.id, { onDelete: 'set null' }),
+    brandId: uuid('brand_id').references(() => brands.id, { onDelete: 'set null' }),
+    rebateReceived: money('rebate_received'),
+    autoRenew: boolean('auto_renew').notNull().default(false),
+    active: boolean('active').notNull().default(true),
+    notes: text('notes').notNull().default(''),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('purchase_contracts_supplier_idx').on(t.companyId, t.supplierId)],
+);
+
+/** Avaliações periódicas de fornecedores (1 a 5) */
+export const supplierEvaluations = pgTable(
+  'supplier_evaluations',
+  {
+    id: id(),
+    companyId: companyRef(),
+    supplierId: uuid('supplier_id')
+      .notNull()
+      .references(() => suppliers.id, { onDelete: 'cascade' }),
+    date: date('date').notNull(),
+    quality: integer('quality').notNull(),
+    service: integer('service').notNull(),
+    price: integer('price').notNull(),
+    notes: text('notes').notNull().default(''),
+    userId: uuid('user_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('supplier_evaluations_idx').on(t.companyId, t.supplierId)],
 );

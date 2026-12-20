@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { type ModuleKey, useAuth } from '../lib/auth';
 import { FINANCE_MENU } from '../pages/finance';
+import { PURCHASING_MENU } from '../pages/purchasing';
 
 /** Mapa de módulos do ERP. Os que ainda não existem aparecem como "brevemente". */
 type MenuItem = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; children?: MenuItem[] };
@@ -32,15 +33,7 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
       { to: '/crm/pendentes', label: '📌 Pendentes' },
     ],
   },
-  {
-    title: 'Compras',
-    items: [
-      { to: '/compras/documentos', label: '🧾 Documentos de compra' },
-      { to: '/compras/fornecedores', label: '🏭 Fornecedores' },
-      { to: '/compras/sugestao', label: '💡 Sugestão de encomenda' },
-      { to: '/compras/objetivos', label: '🎯 Objetivos de compra' },
-    ],
-  },
+  { title: 'Compras', items: PURCHASING_MENU },
   {
     title: 'Logística',
     items: [
@@ -90,6 +83,7 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
 const PATH_MODULE: Array<[string, ModuleKey]> = [
   ['/vendas/analise', 'analises'],
   ['/compras/analise', 'analises'],
+  ['/compras/analises', 'analises'],
   ['/analise', 'analises'],
   ['/relatorios?tab=vendas', 'analises'],
   ['/relatorios', 'financeiro'],
@@ -111,7 +105,7 @@ const moduleOf = (to: string) => PATH_MODULE.find(([p]) => to === p || to.starts
 /** O endereço atual pertence a este item? (compara caminho e, se o item tiver, o separador ?tab=) */
 function isActive(to: string, path: string, search: string) {
   const [p, q] = to.split('?');
-  if (p === '/' || p === '/financeiro') return path === p;
+  if (p === '/' || p === '/financeiro' || p === '/compras') return path === p;
   if (!(path === p || path.startsWith(p + '/'))) return false;
   return q ? new URLSearchParams(search).get('tab') === new URLSearchParams(q).get('tab') : true;
 }

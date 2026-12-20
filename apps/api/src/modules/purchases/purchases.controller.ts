@@ -48,6 +48,8 @@ class PurchaseDto {
   @IsOptional() @IsUUID() warehouseId?: string | null;
   @IsOptional() @IsUUID() originId?: string | null;
   @IsOptional() @IsBoolean() returnStock?: boolean;
+  @IsOptional() @IsIn(Object.keys(PAYMENT_METHODS)) paymentMethod?: string;
+  @IsOptional() @IsUUID() accountId?: string | null;
   @IsOptional() @IsString() notes?: string;
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => PurchaseLineDto) lines: PurchaseLineDto[];
   @IsOptional() @ValidateNested() @Type(() => PurchaseFileDto) file?: PurchaseFileDto | null;

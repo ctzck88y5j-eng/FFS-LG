@@ -1,4 +1,7 @@
 import { assignAfterPurchase } from './supplier-partner';
+import { checkInvoices } from './invoice-check';
+import { createIssue } from './issues';
+import { loadPurchaseSettings, userApprovalLimit } from './purchase-settings';
 import { Injectable } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import { and, desc, eq, gte, ilike, inArray, lte, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -24,14 +27,23 @@ import { InventoryService } from '../inventory/inventory.service';
 import { PAYMENT_METHODS } from '../sales/fiscal/document-types';
 import { TreasuryService } from '../treasury/treasury.service';
 
-export type PurchaseType = 'ECF' | 'VGR' | 'VFT' | 'VNC';
+export type PurchaseType = 'ECF' | 'VGR' | 'VFT' | 'VFR' | 'VND' | 'VNC' | 'VDF';
 
-export const PURCHASE_TYPES: Record<PurchaseType, { code: PurchaseType; name: string; stockEffect: -1 | 0 | 1; payable: boolean }> = {
-  ECF: { code: 'ECF', name: 'Encomenda a fornecedor', stockEffect: 0, payable: false },
-  VGR: { code: 'VGR', name: 'Receção de mercadoria', stockEffect: 1, payable: false },
-  VFT: { code: 'VFT', name: 'Fatura de fornecedor', stockEffect: 1, payable: true },
-  VNC: { code: 'VNC', name: 'Nota de crédito de fornecedor', stockEffect: -1, payable: false },
+/** Tipos de compra. VFR e VND ficam gravados como VFT (série própria em `subtype`), para entrarem em todas as contas como faturas. */
+export const PURCHASE_TYPES: Record<
+  PurchaseType,
+  { code: PurchaseType; name: string; stockEffect: -1 | 0 | 1; payable: boolean; dbType: string; subtype: string; origins: string[] }
+> = {
+  ECF: { code: 'ECF', name: 'Encomenda a fornecedor', stockEffect: 0, payable: false, dbType: 'ECF', subtype: '', origins: [] },
+  VGR: { code: 'VGR', name: 'Receção de mercadoria', stockEffect: 1, payable: false, dbType: 'VGR', subtype: '', origins: ['ECF'] },
+  VFT: { code: 'VFT', name: 'Fatura de fornecedor', stockEffect: 1, payable: true, dbType: 'VFT', subtype: '', origins: ['ECF', 'VGR'] },
+  VFR: { code: 'VFR', name: 'Fatura-recibo de fornecedor', stockEffect: 1, payable: true, dbType: 'VFT', subtype: 'VFR', origins: ['ECF', 'VGR'] },
+  VND: { code: 'VND', name: 'Nota de débito de fornecedor', stockEffect: 0, payable: true, dbType: 'VFT', subtype: 'VND', origins: ['VFT'] },
+  VNC: { code: 'VNC', name: 'Nota de crédito de fornecedor', stockEffect: -1, payable: false, dbType: 'VNC', subtype: '', origins: ['VFT', 'VDF'] },
+  VDF: { code: 'VDF', name: 'Devolução a fornecedor', stockEffect: -1, payable: false, dbType: 'VDF', subtype: '', origins: ['VFT', 'VGR'] },
 };
+/** Código visível do documento (VFR/VND em vez de VFT) */
+export const docCode = (d: { documentType: string; subtype?: string | null }) => (d.subtype || d.documentType) as PurchaseType;
 
 export interface PurchaseLineInput {
   productId: string;
@@ -62,6 +74,9 @@ export interface PurchaseInput {
   originId?: string | null;
   /** VNC: retira a mercadoria do stock (devolução). Por omissão: sim. */
   returnStock?: boolean;
+  /** VFR: pagamento no ato */
+  paymentMethod?: string;
+  accountId?: string | null;
   notes?: string;
   lines: PurchaseLineInput[];
   /** Documento digitalizado (guia de transporte ou fatura) a guardar com o lançamento */
@@ -95,8 +110,8 @@ export class PurchasesService {
   ) {}
 
   /** Numeração interna sequencial por tipo e ano (protegida por lock transacional). */
-  private async nextNumber(tx: Tx, companyId: string, type: string, year: number, table: 'docs' | 'payments') {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${companyId}:${type}:${year}`}))`);
+  private async nextNumber(tx: Tx, companyId: string, type: string, year: number, table: 'docs' | 'payments', subtype = '') {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${companyId}:${type}${subtype}:${year}`}))`);
     if (table === 'payments') {
       const [{ n }] = await tx
         .select({ n: sql<number>`coalesce(max(${supplierPayments.number}), 0)::int` })
@@ -107,13 +122,27 @@ export class PurchasesService {
     const [{ n }] = await tx
       .select({ n: sql<number>`coalesce(max(${purchaseDocuments.number}), 0)::int` })
       .from(purchaseDocuments)
-      .where(and(eq(purchaseDocuments.companyId, companyId), eq(purchaseDocuments.documentType, type), eq(purchaseDocuments.year, year)));
+      .where(and(eq(purchaseDocuments.companyId, companyId), eq(purchaseDocuments.documentType, type), eq(purchaseDocuments.subtype, subtype), eq(purchaseDocuments.year, year)));
     return n + 1;
   }
 
   list(companyId: string, f: { type?: string; supplierId?: string; status?: string; from?: string; to?: string; q?: string; open?: boolean }) {
     const conds: SQL[] = [eq(purchaseDocuments.companyId, companyId)];
-    if (f.type) conds.push(inArray(purchaseDocuments.documentType, f.type.split(',')));
+    if (f.type) {
+      const codes = f.type.split(',').filter((c) => PURCHASE_TYPES[c as PurchaseType]);
+      // "VFT*" = todas as faturas (incluindo faturas-recibo e notas de débito)
+      const all = f.type.split(',').includes('VFT*');
+      conds.push(
+        or(
+          ...(all ? [eq(purchaseDocuments.documentType, 'VFT')] : []),
+          ...codes.map((c) => {
+            const t = PURCHASE_TYPES[c as PurchaseType];
+            return and(eq(purchaseDocuments.documentType, t.dbType), eq(purchaseDocuments.subtype, t.subtype))!;
+          }),
+          sql`false`,
+        )!,
+      );
+    }
     if (f.supplierId) conds.push(eq(purchaseDocuments.supplierId, f.supplierId));
     if (f.status) conds.push(eq(purchaseDocuments.status, f.status));
     if (f.from) conds.push(gte(purchaseDocuments.date, f.from));
@@ -148,6 +177,7 @@ export class PurchasesService {
         id: purchaseDocuments.id,
         fullNumber: purchaseDocuments.fullNumber,
         documentType: purchaseDocuments.documentType,
+        subtype: purchaseDocuments.subtype,
         date: purchaseDocuments.date,
         grossTotal: purchaseDocuments.grossTotal,
         status: purchaseDocuments.status,
@@ -183,6 +213,7 @@ export class PurchasesService {
 
   /** Dados para criar um documento a partir de outro (encomenda → receção/fatura, receção → fatura, fatura → NC). */
   async template(companyId: string, id: string, target: PurchaseType) {
+    if (!PURCHASE_TYPES[target]) throw bad('Tipo de documento inválido');
     const d = await this.get(companyId, id);
     const fromOrder = d.documentType === 'ECF';
     return {
@@ -211,9 +242,15 @@ export class PurchasesService {
     if (!input.lines?.length) throw bad('O documento tem de ter pelo menos uma linha');
     const date = input.date || todayIso();
     if (date > todayIso() && input.documentType !== 'ECF') throw bad('A data não pode ser futura');
-    if (input.documentType === 'VFT' && !input.supplierReference?.trim()) throw bad('Indique o número da fatura do fornecedor');
+    const isInvoice = info.dbType === 'VFT';
+    if (isInvoice && !input.supplierReference?.trim()) throw bad(`Indique o número do documento do fornecedor (${info.name.toLowerCase()})`);
+    if (input.documentType === 'VFR' && !input.paymentMethod) throw bad('Indique o meio de pagamento da fatura-recibo');
 
     return withTx(this.db, outer, async (tx) => {
+      const settings = await loadPurchaseSettings(tx, ctx.companyId);
+      if (settings.types[input.documentType] && !settings.types[input.documentType].enabled)
+        throw bad(`O tipo de documento «${info.name}» está desativado nas configurações de compras`);
+      if (settings.types[input.documentType]?.requireFile && !input.file?.data) throw bad(`Anexe o documento digitalizado (obrigatório para ${info.name.toLowerCase()})`);
       const [company] = await tx.select().from(companies).where(eq(companies.id, ctx.companyId));
       const [supplier] = await tx
         .select()
@@ -222,7 +259,7 @@ export class PurchasesService {
       if (!supplier) throw notFound('Fornecedor');
       if (!supplier.active) throw bad('Fornecedor inativo');
 
-      if (input.documentType === 'VFT' && input.supplierReference) {
+      if (isInvoice && input.supplierReference) {
         const [dup] = await tx
           .select({ n: purchaseDocuments.fullNumber })
           .from(purchaseDocuments)
@@ -231,11 +268,12 @@ export class PurchasesService {
               eq(purchaseDocuments.companyId, ctx.companyId),
               eq(purchaseDocuments.supplierId, supplier.id),
               eq(purchaseDocuments.documentType, 'VFT'),
+              eq(purchaseDocuments.subtype, info.subtype),
               eq(purchaseDocuments.supplierReference, input.supplierReference.trim()),
               ne(purchaseDocuments.status, 'A'),
             ),
           );
-        if (dup) throw bad(`A fatura ${input.supplierReference} deste fornecedor já foi registada (${dup.n})`);
+        if (dup) throw bad(`O documento ${input.supplierReference} deste fornecedor já foi registado (${dup.n})`);
       }
 
       // Documento de origem
@@ -248,11 +286,13 @@ export class PurchasesService {
           .where(and(eq(purchaseDocuments.companyId, ctx.companyId), eq(purchaseDocuments.id, input.originId)))
           .for('update');
         if (!origin) throw notFound('Documento de origem');
-        if (origin.status !== 'N') throw bad(`O documento de origem ${origin.fullNumber} não está em aberto`);
+        // devoluções e notas de débito podem referir documentos já concluídos (receção faturada)
+        const closedOk = (input.documentType === 'VDF' || input.documentType === 'VND') && origin.status === 'F';
+        if (origin.status !== 'N' && !closedOk) throw bad(`O documento de origem ${origin.fullNumber} não está em aberto`);
         if (origin.supplierId !== supplier.id) throw bad('O documento de origem é de outro fornecedor');
-        const allowed: Record<PurchaseType, string[]> = { ECF: [], VGR: ['ECF'], VFT: ['ECF', 'VGR'], VNC: ['VFT'] };
-        if (!allowed[input.documentType].includes(origin.documentType))
-          throw bad(`${info.name} não pode ser criada a partir de ${PURCHASE_TYPES[origin.documentType as PurchaseType]?.name ?? origin.documentType}`);
+        if (!info.origins.includes(origin.documentType)) throw bad(`${info.name} não pode ser criada a partir de ${PURCHASE_TYPES[docCode(origin)]?.name ?? origin.documentType}`);
+        if (origin.documentType === 'ECF' && origin.approvalStatus === 'P') throw bad(`A encomenda ${origin.fullNumber} ainda não foi aprovada`);
+        if (origin.documentType === 'ECF' && origin.approvalStatus === 'R') throw bad(`A encomenda ${origin.fullNumber} foi recusada`);
         originLines = new Map((await tx.select().from(purchaseLines).where(eq(purchaseLines.documentId, origin.id))).map((l) => [l.id, l]));
       }
 
@@ -280,9 +320,10 @@ export class PurchasesService {
         const originLine0 = l.originLineId ? originLines.get(l.originLineId) : undefined;
         // linhas com origem mantêm a unidade da origem (as quantidades pendentes estão nessa unidade)
         const { unit, factor } = originLine0 ? { unit: originLine0.unit, factor: dec(originLine0.unitFactor) } : lineUnit(p, l.unit, 'purchase');
-        const unitCost = dec(l.unitCost ?? dec(p.lastCost).times(factor));
+        // sem custo indicado: o da linha de origem (encomenda/receção) ou o último custo do artigo
+        const unitCost = dec(l.unitCost ?? originLine0?.unitCost ?? dec(p.lastCost).times(factor));
         if (unitCost.lt(0)) throw bad(`Linha ${i + 1}: custo não pode ser negativo`);
-        const discountPct = dec(l.discountPct ?? 0);
+        const discountPct = dec(l.discountPct ?? (l.unitCost == null ? originLine0?.discountPct : null) ?? 0);
         if (discountPct.lt(0) || discountPct.gt(100)) throw bad(`Linha ${i + 1}: desconto inválido`);
         const rate = p.taxRateId ? rates.get(p.taxRateId) : undefined;
         const taxPercentage = dec(l.taxPercentage ?? rate?.percentage ?? 0);
@@ -322,27 +363,42 @@ export class PurchasesService {
       }
 
       const year = Number(date.slice(0, 4));
-      const number = await this.nextNumber(tx, ctx.companyId, input.documentType, year, 'docs');
+      const number = await this.nextNumber(tx, ctx.companyId, info.dbType, year, 'docs', info.subtype);
       const fullNumber = `${input.documentType} ${year}/${number}`;
-      const fromReception = origin?.documentType === 'VGR';
-      const stockSign = fromReception || (input.documentType === 'VNC' && input.returnStock === false) ? 0 : info.stockEffect;
+      const fromReception = isInvoice && origin?.documentType === 'VGR';
+      const stockSign = fromReception || origin?.documentType === 'VDF' || (input.documentType === 'VNC' && input.returnStock === false) ? 0 : info.stockEffect;
       const warehouseId =
         stockSign !== 0 || input.documentType === 'ECF'
           ? (input.warehouseId ?? origin?.warehouseId ?? (await this.inventory.defaultWarehouse(ctx.companyId, tx)).id)
           : (input.warehouseId ?? null);
       const openAmount = info.payable ? totals.grossTotal : input.documentType === 'VNC' ? totals.grossTotal.minus(creditApplied).neg() : new Decimal(0);
+      // aprovação das encomendas
+      let approvalStatus = '';
+      if (input.documentType === 'ECF' && settings.policies.approvalEnabled) {
+        const needs = totals.grossTotal.gte(dec(settings.policies.approvalThreshold || 0));
+        const within = settings.automations.approveWithinUserLimit && totals.grossTotal.lte(userApprovalLimit(settings, user.id, ctx.role));
+        approvalStatus = needs && !within ? 'P' : 'A';
+      }
+      const sent = input.documentType === 'ECF' && approvalStatus !== 'P' && settings.automations.markOrdersSent;
 
       const [doc] = await tx
         .insert(purchaseDocuments)
         .values({
           companyId: ctx.companyId,
-          documentType: input.documentType,
+          documentType: info.dbType,
+          subtype: info.subtype,
           year,
           number,
           fullNumber,
+          approvalStatus,
+          approvedBy: approvalStatus === 'A' ? user.id : null,
+          approvedAt: approvalStatus === 'A' ? new Date() : null,
+          approvalNote: approvalStatus === 'A' && totals.grossTotal.gte(dec(settings.policies.approvalThreshold || 0)) ? 'Dentro do limite de autorização' : '',
+          stage: sent ? 'SENT' : '',
+          stageDate: sent ? date : null,
           supplierReference: (input.supplierReference ?? '').trim().slice(0, 60),
           date,
-          dueDate: info.payable ? input.dueDate || addDays(date, supplier.paymentTermsDays) : null,
+          dueDate: info.payable ? (input.documentType === 'VFR' ? date : input.dueDate || addDays(date, supplier.paymentTermsDays)) : null,
           expectedDate: input.documentType === 'ECF' ? input.expectedDate || addDays(date, supplier.leadTimeDays) : null,
           supplierId: supplier.id,
           supplierName: supplier.name,
@@ -408,6 +464,8 @@ export class PurchasesService {
         await this.refreshOrderStatus(tx, origin.id);
       }
       if (fromReception) await tx.update(purchaseDocuments).set({ status: 'F' }).where(eq(purchaseDocuments.id, origin!.id));
+      // devolução creditada
+      if (input.documentType === 'VNC' && origin?.documentType === 'VDF') await tx.update(purchaseDocuments).set({ status: 'F' }).where(eq(purchaseDocuments.id, origin.id));
       if (input.documentType === 'VNC' && origin && creditApplied.gt(0)) {
         await tx
           .update(purchaseDocuments)
@@ -440,14 +498,64 @@ export class PurchasesService {
             .set({ lastCost: s6(netCost) })
             .where(eq(products.id, l.product.id));
         }
-        if (input.documentType === 'VGR' || input.documentType === 'VFT' || input.documentType === 'ECF') {
+        if (['VGR', 'VFT', 'VFR', 'ECF'].includes(input.documentType)) {
+          const base = s6(l.unitCost.div(l.factor));
+          // tabela do fornecedor: preço e desconto das faturas (automatismo)
+          const cat =
+            settings.automations.updateCatalogFromInvoices && (input.documentType === 'VFT' || input.documentType === 'VFR')
+              ? { listPrice: base, discountPct: s2(l.discountPct) }
+              : {};
           await tx
             .insert(supplierProducts)
-            .values({ companyId: ctx.companyId, supplierId: supplier.id, productId: l.product.id, lastPrice: s6(l.unitCost.div(l.factor)), lastDate: date })
-            .onConflictDoUpdate({ target: [supplierProducts.supplierId, supplierProducts.productId], set: { lastPrice: s6(l.unitCost.div(l.factor)), lastDate: date } });
+            .values({ companyId: ctx.companyId, supplierId: supplier.id, productId: l.product.id, lastPrice: base, lastDate: date, ...cat })
+            .onConflictDoUpdate({ target: [supplierProducts.supplierId, supplierProducts.productId], set: { lastPrice: base, lastDate: date, ...cat } });
         }
       }
-      if (['VGR', 'VFT', 'ECF'].includes(input.documentType))
+      // não conformidades nas diferenças da receção (automatismo)
+      if (input.documentType === 'VGR' && settings.automations.ncOnReceptionDifferences) {
+        const lineRows = await tx.select({ id: purchaseLines.id, lineNumber: purchaseLines.lineNumber }).from(purchaseLines).where(eq(purchaseLines.documentId, doc.id));
+        const byNo = new Map(lineRows.map((r) => [r.lineNumber, r.id]));
+        for (const [i, l] of prepared.entries()) {
+          if (!l.reason || !l.docQty) continue;
+          const diff = l.docQty.minus(l.qty).abs();
+          await createIssue(tx, {
+            companyId: ctx.companyId,
+            kind: 'NC',
+            date,
+            supplierId: supplier.id,
+            documentId: doc.id,
+            lineId: byNo.get(i + 1) ?? null,
+            productId: l.product.id,
+            reason: l.reason,
+            description: `${l.description} — documento ${l.docQty.toString()}, recebido ${l.qty.toString()}.${l.note ? ` ${l.note}` : ''}`,
+            quantity: s4(diff),
+            value: s2(diff.mul(l.unitCost).mul(new Decimal(100).minus(l.discountPct)).div(100)),
+            createdBy: user.id,
+          });
+        }
+      }
+      // fatura-recibo: pagamento no ato
+      if (input.documentType === 'VFR') {
+        await this.pay(
+          ctx,
+          user,
+          {
+            supplierId: supplier.id,
+            date,
+            paymentMethod: input.paymentMethod!,
+            accountId: input.accountId ?? null,
+            notes: `Fatura-recibo ${input.supplierReference ?? ''}`.trim(),
+            lines: [{ documentId: doc.id, amount: s2(totals.grossTotal) }],
+          },
+          tx,
+        );
+      }
+      // conferência automática das faturas dentro da tolerância
+      if (isInvoice && input.documentType !== 'VND' && settings.automations.autoCheckInvoices) {
+        const chk = (await checkInvoices(tx, ctx.companyId, [doc.id], settings.policies)).get(doc.id);
+        if (chk?.status === 'OK') await tx.update(purchaseDocuments).set({ checkedAt: new Date(), checkNote: 'Conferida automaticamente' }).where(eq(purchaseDocuments.id, doc.id));
+      }
+      if (['VGR', 'VFT', 'VFR', 'ECF'].includes(input.documentType))
         await assignAfterPurchase(
           tx,
           supplier.id,
@@ -510,6 +618,11 @@ export class PurchasesService {
             .update(purchaseDocuments)
             .set({ status: 'N' })
             .where(and(eq(purchaseDocuments.id, o.id), eq(purchaseDocuments.status, 'F')));
+        } else if (o?.documentType === 'VDF' && d.documentType === 'VNC') {
+          await tx
+            .update(purchaseDocuments)
+            .set({ status: 'N' })
+            .where(and(eq(purchaseDocuments.id, o.id), eq(purchaseDocuments.status, 'F')));
         } else if (o && d.documentType === 'VNC') {
           const applied = dec(d.grossTotal).plus(dec(d.openAmount));
           if (applied.gt(0))
@@ -538,6 +651,7 @@ export class PurchasesService {
         fullNumber: purchaseDocuments.fullNumber,
         supplierReference: purchaseDocuments.supplierReference,
         documentType: purchaseDocuments.documentType,
+        subtype: purchaseDocuments.subtype,
         date: purchaseDocuments.date,
         dueDate: purchaseDocuments.dueDate,
         grossTotal: purchaseDocuments.grossTotal,

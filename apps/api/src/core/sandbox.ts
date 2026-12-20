@@ -1,6 +1,4 @@
-import { FinanceModule } from '../modules/finance/finance.module';
-import { DemoDataController, DemoDataService } from './demo-data';
-import { Controller, Delete, Get, Injectable, Module, Post } from '@nestjs/common';
+import { Controller, Delete, Get, Injectable, Post } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
 import { AuditService } from '../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../common/auth.decorators';
@@ -207,9 +205,6 @@ export class SandboxController {
     return this.svc.remove(c);
   }
 }
-
-@Module({ imports: [FinanceModule], providers: [SandboxService, DemoDataService], controllers: [SandboxController, DemoDataController] })
-export class SandboxModule {}
 
 /** Indica se a empresa é de testes (para PDF e SAF-T). */
 export async function isSandboxCompany(db: Tx, companyId: string) {

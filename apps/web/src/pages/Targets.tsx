@@ -52,10 +52,10 @@ export function Targets({ kind }: { kind: Kind }) {
   return (
     <>
       <PageHead
-        title={isP ? '🎯 Objetivos de compra' : '🎯 Objetivos de vendas'}
+        title={isP ? '💶 Orçamento e objetivos de compra' : '🎯 Objetivos de vendas'}
         sub={
           isP
-            ? 'Defina objetivos por um ou mais fornecedores, famílias e subfamílias, marcas e sub-marcas, até ao artigo. Depois pode transportá-los para as vendas, com ou sem incremento.'
+            ? 'Orçamento de compras do ano: um objetivo global (sem filtros) é o orçamento da empresa e aparece no dashboard de compras. Defina objetivos por um ou mais fornecedores, famílias e subfamílias, marcas e sub-marcas, até ao artigo. Depois pode transportá-los para as vendas, com ou sem incremento.'
             : 'Objetivos de vendas por fornecedor, família, marca ou artigo. Podem ser criados aqui ou transportados de um objetivo de compra.'
         }
       >
