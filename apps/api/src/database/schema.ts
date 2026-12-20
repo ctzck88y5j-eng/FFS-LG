@@ -91,8 +91,31 @@ export const companyUsers = pgTable(
     role: roleEnum('role').notNull().default('USER'),
     /** Vendedor associado ao utilizador (opcional) */
     salespersonId: uuid('salesperson_id'),
+    /** Perfil de permissões (sem perfil: permissões do papel) */
+    profileId: uuid('profile_id'),
+    /** Função na empresa (Vendedor, Armazém, Motorista, …) */
+    jobTitle: varchar('job_title', { length: 60 }).notNull().default(''),
   },
   (t) => [primaryKey({ columns: [t.companyId, t.userId] })],
+);
+
+/** Perfis de permissões: nível por módulo e direitos especiais (ver common/permissions.ts) */
+export const accessProfiles = pgTable(
+  'access_profiles',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 60 }).notNull(),
+    description: varchar('description', { length: 200 }).notNull().default(''),
+    /** Papel equivalente (ADMIN/MANAGER/USER), mantido no utilizador para compatibilidade */
+    baseRole: roleEnum('base_role').notNull().default('USER'),
+    permissions: jsonb('permissions').notNull(),
+    systemKey: varchar('system_key', { length: 30 }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('access_profiles_name_uq').on(t.companyId, t.name)],
 );
 
 export const auditLogs = pgTable(

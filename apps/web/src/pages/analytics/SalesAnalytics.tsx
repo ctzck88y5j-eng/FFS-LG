@@ -1,3 +1,4 @@
+import { useAuth } from '../../lib/auth';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { get, qs } from '../../lib/api';
@@ -171,6 +172,7 @@ function Evolution({ a }: { a: ReturnType<typeof useAnalyticsParams<Key>> }) {
 }
 
 function Overview({ d, a }: P) {
+  const { rights } = useAuth();
   const [metric, setMetric] = useState<'net' | 'margin' | 'qty'>('net');
   const [cum, setCum] = useState(false);
   const c = d.kpis.cur;
@@ -198,8 +200,12 @@ function Overview({ d, a }: P) {
     <>
       <KpiGrid>
         <Kpi label="Vendas líquidas" value={c.net} prev={p.net} spark={d.sparks.net} />
-        <Kpi label="Margem bruta" value={c.margin} prev={p.margin} spark={d.sparks.margin} sub={c.marginPct != null ? `${fmtPct(c.marginPct)} das vendas` : undefined} />
-        <Kpi label="Margem %" value={c.marginPct} prev={p.marginPct} fmt={fmtPct} deltaAbs />
+        {rights.costs && (
+          <>
+            <Kpi label="Margem bruta" value={c.margin} prev={p.margin} spark={d.sparks.margin} sub={c.marginPct != null ? `${fmtPct(c.marginPct)} das vendas` : undefined} />
+            <Kpi label="Margem %" value={c.marginPct} prev={p.marginPct} fmt={fmtPct} deltaAbs />
+          </>
+        )}
         <Kpi label="N.º de faturas" value={c.docs} prev={p.docs} fmt={fmtInt} />
         <Kpi label="Ticket médio" value={c.avgTicket} prev={p.avgTicket} fmt={(x) => eur(x)} />
         <Kpi label="Clientes ativos" value={c.customers} prev={p.customers} fmt={fmtInt} sub={`${c.newCustomers} novos`} />

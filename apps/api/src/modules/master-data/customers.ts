@@ -1,3 +1,4 @@
+import { portfolioOf } from '../../common/permissions';
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Length, Min, ValidateNested } from 'class-validator';
@@ -196,7 +197,7 @@ export class CustomersController {
   constructor(private readonly svc: CustomersService) {}
 
   @Get() list(@Company() c: CompanyContext, @Query('q') q?: string, @Query('all') all?: string, @Query('salespersonId') sp?: string) {
-    return this.svc.list(c.companyId, q, all === '1', sp || undefined);
+    return this.svc.list(c.companyId, q, all === '1', portfolioOf(c) ?? (sp || undefined));
   }
   @Get(':id') get(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.get(c.companyId, id);

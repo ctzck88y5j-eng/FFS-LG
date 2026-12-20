@@ -2,9 +2,10 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable, Unauthor
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { and, eq } from 'drizzle-orm';
-import { companyUsers, users } from '../database/schema';
+import { accessProfiles, companyUsers, users } from '../database/schema';
 import { type Database, InjectDb } from '../database/database.module';
 import { IS_PUBLIC, NO_COMPANY, ROLES, type Role } from './auth.decorators';
+import { LEVELS, MODULES, normalize, permissionsForRole, requirement } from './permissions';
 
 /**
  * Guarda global:
@@ -48,13 +49,31 @@ export class AuthGuard implements CanActivate {
       .from(companyUsers)
       .where(and(eq(companyUsers.companyId, companyId), eq(companyUsers.userId, user.id)));
     if (!m) throw new ForbiddenException('Sem acesso a esta empresa');
-    req.company = { companyId, role: m.role, salespersonId: m.salespersonId };
+    let perms = permissionsForRole(m.role);
+    let profile: typeof accessProfiles.$inferSelect | undefined;
+    if (m.profileId) {
+      [profile] = await this.db
+        .select()
+        .from(accessProfiles)
+        .where(and(eq(accessProfiles.id, m.profileId), eq(accessProfiles.companyId, companyId)));
+      if (profile) perms = normalize(profile.permissions as any);
+    }
+    req.company = { companyId, role: m.role, salespersonId: m.salespersonId, perms, profileId: profile?.id ?? null };
 
+    // 1) nível do perfil no módulo do pedido
+    const need = requirement(req.method, req.path ?? req.url, req.body);
+    if (need && !need.any.some((k) => perms.modules[k] >= need.level)) {
+      const mod = MODULES[need.any[0]];
+      throw new ForbiddenException(`Sem permissão: ${mod} — é preciso «${LEVELS[need.level]}»`);
+    }
+    // 2) papéis exigidos por @Roles(): com perfil, «Gestor» fica coberto pelo nível no módulo e «Administrador» exige Configuração total
     const required = this.reflector.getAllAndOverride<Role[]>(ROLES, targets);
     if (required?.length) {
       const rank: Record<Role, number> = { USER: 1, MANAGER: 2, ADMIN: 3 };
       const min = Math.min(...required.map((r) => rank[r]));
-      if (rank[m.role] < min) throw new ForbiddenException('Permissões insuficientes');
+      if (profile) {
+        if (min >= 3 && perms.modules.configuracao < 3) throw new ForbiddenException('Permissões insuficientes: só para administradores');
+      } else if (rank[m.role] < min) throw new ForbiddenException('Permissões insuficientes');
     }
     return true;
   }

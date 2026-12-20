@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { useAuth } from '../lib/auth';
+import { type ModuleKey, useAuth } from '../lib/auth';
 
 /** Mapa de módulos do ERP. Os que ainda não existem aparecem como "brevemente". */
 const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string; role?: 'MANAGER' | 'ADMIN' }> }> = [
@@ -12,8 +12,6 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
       { to: '/vendas/novo', label: 'Novo documento' },
       { to: '/vendas/pendentes', label: 'Documentos pendentes' },
       { to: '/vendas/recibos', label: 'Recibos' },
-      { to: '/vendas/analise', label: '📊 Análise de vendas' },
-      { to: '/analise/reposicoes', label: '🎁 Reposições de parceiros' },
       { to: '/clientes', label: 'Clientes' },
     ],
   },
@@ -40,7 +38,6 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
       { to: '/compras/pagamentos', label: 'Pagamentos' },
       { to: '/compras/fornecedores', label: 'Fornecedores' },
       { to: '/compras/sugestao', label: 'Sugestão de encomenda' },
-      { to: '/compras/analise', label: '📊 Análise de compras' },
     ],
   },
   {
@@ -52,8 +49,33 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
     ],
   },
   {
-    title: 'Financeiro',
-    items: [{ to: '/tesouraria', label: 'Tesouraria', role: 'MANAGER' }, { to: '/rh', label: 'Recursos humanos', role: 'MANAGER' }, { label: 'Contabilidade' }],
+    title: 'Tesouraria',
+    items: [
+      { to: '/tesouraria?tab=contas', label: 'Bancos e caixa', role: 'MANAGER' },
+      { to: '/tesouraria?tab=movimentos', label: 'Movimentos', role: 'MANAGER' },
+      { to: '/tesouraria?tab=conciliacao', label: 'Conciliação bancária', role: 'MANAGER' },
+      { to: '/tesouraria?tab=previsao', label: 'Previsão de tesouraria', role: 'MANAGER' },
+    ],
+  },
+  {
+    title: 'Recursos humanos',
+    items: [
+      { to: '/rh?tab=processamento', label: 'Processamento salarial', role: 'MANAGER' },
+      { to: '/rh?tab=colaboradores', label: 'Colaboradores', role: 'MANAGER' },
+      { to: '/rh?tab=ausencias', label: 'Férias e ausências', role: 'MANAGER' },
+      { to: '/rh?tab=parametros', label: 'Parâmetros e tabelas IRS', role: 'MANAGER' },
+      { to: '/rh?tab=simulador', label: 'Simulador salarial', role: 'MANAGER' },
+    ],
+  },
+  {
+    title: 'Contabilidade',
+    items: [
+      { to: '/relatorios?tab=saft', label: 'SAF-T para o contabilista', role: 'MANAGER' },
+      { to: '/relatorios?tab=iva', label: 'Mapa de IVA' },
+      { to: '/relatorios?tab=saldos', label: 'Antiguidade de saldos' },
+      { label: 'Plano de contas e lançamentos' },
+      { label: 'Declaração periódica de IVA' },
+    ],
   },
   {
     title: 'Análise',
@@ -61,18 +83,38 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
       { to: '/vendas/analise', label: '📊 Análise de vendas' },
       { to: '/compras/analise', label: '📊 Análise de compras' },
       { to: '/analise/reposicoes', label: '🎁 Reposições de parceiros' },
-      { to: '/relatorios', label: 'Relatórios e SAF-T' },
+      { to: '/relatorios?tab=vendas', label: 'Relatórios de vendas' },
     ],
   },
   {
     title: 'Ferramentas',
     items: [
       { to: '/correcoes', label: 'Verificação e correções', role: 'MANAGER' },
-      { to: '/rh?tab=simulador', label: 'Simulador salarial', role: 'MANAGER' },
       { to: '/configuracao?tab=testes', label: 'Empresa de testes', role: 'ADMIN' },
     ],
   },
 ];
+
+/** Módulo de permissões a que pertence cada endereço do menu */
+const PATH_MODULE: Array<[string, ModuleKey]> = [
+  ['/vendas/analise', 'analises'],
+  ['/compras/analise', 'analises'],
+  ['/analise', 'analises'],
+  ['/relatorios?tab=vendas', 'analises'],
+  ['/relatorios', 'financeiro'],
+  ['/vendas', 'vendas'],
+  ['/clientes', 'clientes'],
+  ['/artigos', 'stocks'],
+  ['/stocks', 'stocks'],
+  ['/crm', 'crm'],
+  ['/compras', 'compras'],
+  ['/logistica', 'logistica'],
+  ['/tesouraria', 'financeiro'],
+  ['/rh', 'rh'],
+  ['/correcoes', 'configuracao'],
+  ['/configuracao', 'configuracao'],
+];
+const moduleOf = (to: string) => PATH_MODULE.find(([p]) => to === p || to.startsWith(p + '/') || to.startsWith(p + '?'))?.[1];
 
 /** O endereço atual pertence a este item? (compara caminho e, se o item tiver, o separador ?tab=) */
 function isActive(to: string, path: string, search: string) {
@@ -83,7 +125,7 @@ function isActive(to: string, path: string, search: string) {
 }
 
 export function Layout() {
-  const { user, companies, company, selectCompany, logout, can } = useAuth();
+  const { user, companies, company, selectCompany, logout, can, perm } = useAuth();
   const { pathname, search } = useLocation();
   const [open, setOpen] = useState<string | null>(null);
   const [alignRight, setAlignRight] = useState(false);
@@ -100,7 +142,9 @@ export function Layout() {
       document.removeEventListener('keydown', esc);
     };
   }, []);
-  const groups = MODULES.map((g) => ({ ...g, items: g.items.filter((i) => !i.role || can(i.role)) })).filter((g) => g.items.length);
+  const groups = MODULES.map((g) => ({ ...g, items: g.items.filter((i) => (!i.role || can(i.role)) && (!i.to || !moduleOf(i.to) || perm(moduleOf(i.to)!))) })).filter(
+    (g) => g.items.length,
+  );
   return (
     <div className="app">
       <header className="appbar">
@@ -123,13 +167,15 @@ export function Layout() {
             ) : (
               <strong>{company?.name}</strong>
             )}
-            <NavLink
-              to="/configuracao"
-              className={() => `appbar-config${pathname === '/configuracao' && new URLSearchParams(search).get('tab') !== 'testes' ? ' active' : ''}`}
-              title="Configuração"
-            >
-              ⚙<span> Configuração</span>
-            </NavLink>
+            {perm('configuracao') && (
+              <NavLink
+                to="/configuracao"
+                className={() => `appbar-config${pathname === '/configuracao' && new URLSearchParams(search).get('tab') !== 'testes' ? ' active' : ''}`}
+                title="Configuração"
+              >
+                ⚙<span> Configuração</span>
+              </NavLink>
+            )}
             <span className="appbar-name">{user?.name}</span>
             <button className="btn small" onClick={logout}>
               Sair

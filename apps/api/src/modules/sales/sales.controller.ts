@@ -1,3 +1,4 @@
+import { portfolioOf } from '../../common/permissions';
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsNumberString, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
@@ -126,7 +127,7 @@ export class DocumentsController {
     @Query('salespersonId') salespersonId?: string,
     @Query('deliveryStatus') deliveryStatus?: string,
   ) {
-    return this.svc.list(c.companyId, { type, customerId, status, from, to, q, open: open === '1', salespersonId, deliveryStatus });
+    return this.svc.list(c.companyId, { type, customerId, status, from, to, q, open: open === '1', salespersonId: portfolioOf(c) ?? salespersonId, deliveryStatus });
   }
 
   @Get('statement/:customerId') statement(

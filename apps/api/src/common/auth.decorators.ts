@@ -1,4 +1,5 @@
 import { createParamDecorator, ExecutionContext, SetMetadata } from '@nestjs/common';
+import type { Permissions } from './permissions';
 
 export type Role = 'ADMIN' | 'MANAGER' | 'USER';
 
@@ -12,6 +13,9 @@ export interface CompanyContext {
   companyId: string;
   role: Role;
   salespersonId: string | null;
+  /** Permissões efetivas (do perfil, ou do papel quando não há perfil). Ausente em contextos internos. */
+  perms?: Permissions;
+  profileId?: string | null;
 }
 
 export const IS_PUBLIC = 'isPublic';

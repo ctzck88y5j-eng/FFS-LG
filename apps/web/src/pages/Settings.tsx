@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth';
 import { DOC_NAMES, n2 } from '../lib/format';
 import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction, useForm } from '../components/ui';
 import { FamiliesTab } from '../components/families';
+import { ProfilesTab, UsersTab } from './settings/Users';
 import { currentTheme, setTheme, THEMES, type ThemeId } from '../lib/theme';
 
 type Tab =
@@ -17,6 +18,7 @@ type Tab =
   | 'marcas'
   | 'armazens'
   | 'utilizadores'
+  | 'perfis'
   | 'importar'
   | 'auditoria'
   | 'aparencia'
@@ -49,6 +51,7 @@ export function Settings() {
           ['viaturas', 'Viaturas'],
           ['at', 'Comunicação AT'],
           ['utilizadores', 'Utilizadores'],
+          ['perfis', 'Perfis e permissões'],
           ['importar', 'Importar / exportar'],
           ['auditoria', 'Registo de atividade'],
           ['testes', 'Empresa de testes'],
@@ -133,6 +136,7 @@ export function Settings() {
       {tab === 'at' && <AtTab />}
       {tab === 'familias' && <FamiliesTab />}
       {tab === 'utilizadores' && <UsersTab />}
+      {tab === 'perfis' && <ProfilesTab />}
       {tab === 'importar' && <ImportTab />}
       {tab === 'auditoria' && <AuditTab />}
     </>
@@ -437,122 +441,6 @@ function SimpleCrud({
   );
 }
 
-const ROLES: Record<string, string> = { ADMIN: 'Administrador', MANAGER: 'Gestor', USER: 'Utilizador' };
-
-function UsersTab() {
-  const qc = useQueryClient();
-  const { can, user } = useAuth();
-  const { run, busy } = useAction();
-  const { data } = useQuery({ queryKey: ['members'], queryFn: () => get('/company/members') });
-  const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get('/salespeople') });
-  const [edit, setEdit] = useState<any>(null);
-  return (
-    <>
-      <p className="muted">Administrador: tudo, incluindo séries e utilizadores. Gestor: artigos, stocks, anulações e SAF-T. Utilizador: emitir documentos, clientes e CRM.</p>
-      <div className="card flush">
-        <div className="row" style={{ padding: 12 }}>
-          {can('ADMIN') && (
-            <button className="btn primary" onClick={() => setEdit({ email: '', name: '', password: '', role: 'USER', salespersonId: '' })}>
-              + Adicionar utilizador
-            </button>
-          )}
-        </div>
-        <DataTable
-          rows={data}
-          onRow={can('ADMIN') ? (m: any) => setEdit({ ...m, salespersonId: m.salespersonId ?? '' }) : undefined}
-          columns={[
-            { h: 'Nome', r: (m: any) => m.name },
-            { h: 'Email', r: (m: any) => m.email },
-            { h: 'Perfil', r: (m: any) => <Badge color="blue" label={ROLES[m.role]} /> },
-            { h: 'Vendedor', r: (m: any) => salespeople.find((s: any) => s.id === m.salespersonId)?.name ?? '' },
-          ]}
-        />
-      </div>
-      {edit && (
-        <Modal
-          title={edit.userId ? edit.name : 'Adicionar utilizador'}
-          onClose={() => setEdit(null)}
-          footer={
-            <>
-              {edit.userId && edit.userId !== user?.id && (
-                <button
-                  className="btn danger"
-                  onClick={() =>
-                    confirm('Retirar o acesso a esta empresa?') &&
-                    run(async () => {
-                      await del(`/company/members/${edit.userId}`);
-                      qc.invalidateQueries({ queryKey: ['members'] });
-                      setEdit(null);
-                    })
-                  }
-                >
-                  Retirar acesso
-                </button>
-              )}
-              <button
-                className="btn primary"
-                disabled={busy}
-                onClick={() =>
-                  run(async () => {
-                    if (edit.userId) await put(`/company/members/${edit.userId}`, { role: edit.role, salespersonId: edit.salespersonId || null });
-                    else
-                      await post('/company/members', {
-                        email: edit.email,
-                        name: edit.name || undefined,
-                        password: edit.password || undefined,
-                        role: edit.role,
-                        salespersonId: edit.salespersonId || null,
-                      });
-                    qc.invalidateQueries({ queryKey: ['members'] });
-                    setEdit(null);
-                  }, 'Utilizador guardado')
-                }
-              >
-                Guardar
-              </button>
-            </>
-          }
-        >
-          <div className="form-grid">
-            {!edit.userId && (
-              <>
-                <Field label="Email">
-                  <input type="email" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} />
-                </Field>
-                <Field label="Nome (utilizador novo)">
-                  <input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
-                </Field>
-                <Field label="Palavra-passe (utilizador novo, mín. 8)">
-                  <input type="password" autoComplete="new-password" value={edit.password} onChange={(e) => setEdit({ ...edit, password: e.target.value })} />
-                </Field>
-              </>
-            )}
-            <Field label="Perfil">
-              <select value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value })}>
-                {Object.entries(ROLES).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="É o vendedor">
-              <select value={edit.salespersonId} onChange={(e) => setEdit({ ...edit, salespersonId: e.target.value })}>
-                <option value="">—</option>
-                {salespeople.map((s: any) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-        </Modal>
-      )}
-    </>
-  );
-}
-
 function ImportTab() {
   const qc = useQueryClient();
   const { can } = useAuth();
@@ -803,7 +691,7 @@ const AT_KIND: Record<string, string> = { INVOICE: 'Fatura', TRANSPORT: 'Doc. tr
 function readFileAs(file: File, as: 'text' | 'base64') {
   return new Promise<string>((resolve, reject) => {
     const r = new FileReader();
-    r.onload = () => resolve(as === 'text' ? String(r.result) : String(r.result).split(',')[1] ?? '');
+    r.onload = () => resolve(as === 'text' ? String(r.result) : (String(r.result).split(',')[1] ?? ''));
     r.onerror = () => reject(r.error);
     if (as === 'text') r.readAsText(file);
     else r.readAsDataURL(file);
@@ -880,7 +768,9 @@ function AtTab() {
               <input type="number" min={1} max={28} value={v.monthlyDay} disabled={!admin} onChange={(e) => set('monthlyDay', e.target.value)} />
             </Field>
           )}
-          {v.invoiceMode === 'MONTHLY' && st.nextMonthly && <p className="muted small">Próxima geração: {st.nextMonthly.split('-').reverse().join('/')}. Confirme sempre o prazo legal em vigor.</p>}
+          {v.invoiceMode === 'MONTHLY' && st.nextMonthly && (
+            <p className="muted small">Próxima geração: {st.nextMonthly.split('-').reverse().join('/')}. Confirme sempre o prazo legal em vigor.</p>
+          )}
           <Opt k="invoiceMode" value="MANUAL" title="Manual">
             Nada é automático: gera o SAF-T em Análise › Relatórios e SAF-T e submete-o no Portal das Finanças.
           </Opt>
@@ -913,18 +803,28 @@ function AtTab() {
             <input type="password" autoComplete="new-password" value={v.password ?? ''} disabled={!admin} onChange={(e) => set('password', e.target.value)} />
           </Field>
           <Field label={st.hasPublicKey ? 'Chave pública da AT ✓ (substituir)' : 'Chave pública da AT (.pem/.cer)'}>
-            <input type="file" accept=".pem,.cer,.crt,.txt" disabled={!admin} onChange={async (e) => e.target.files?.[0] && set('atPublicKey', await readFileAs(e.target.files[0], 'text'))} />
+            <input
+              type="file"
+              accept=".pem,.cer,.crt,.txt"
+              disabled={!admin}
+              onChange={async (e) => e.target.files?.[0] && set('atPublicKey', await readFileAs(e.target.files[0], 'text'))}
+            />
           </Field>
           <Field label={st.hasCertificate ? 'Certificado de cliente ✓ (substituir)' : 'Certificado de cliente (.pfx)'}>
-            <input type="file" accept=".pfx,.p12" disabled={!admin} onChange={async (e) => e.target.files?.[0] && set('clientCert', await readFileAs(e.target.files[0], 'base64'))} />
+            <input
+              type="file"
+              accept=".pfx,.p12"
+              disabled={!admin}
+              onChange={async (e) => e.target.files?.[0] && set('clientCert', await readFileAs(e.target.files[0], 'base64'))}
+            />
           </Field>
           <Field label="Senha do certificado">
             <input type="password" autoComplete="new-password" value={v.clientCertPassword ?? ''} disabled={!admin} onChange={(e) => set('clientCertPassword', e.target.value)} />
           </Field>
         </div>
         <p className="muted small">
-          O subutilizador cria-se no Portal das Finanças com a permissão de comunicação de faturas/documentos de transporte. A chave pública e o certificado são fornecidos pela AT ao
-          produtor do software certificado. Senhas e certificado ficam guardados cifrados e nunca são mostrados.
+          O subutilizador cria-se no Portal das Finanças com a permissão de comunicação de faturas/documentos de transporte. A chave pública e o certificado são fornecidos pela AT
+          ao produtor do software certificado. Senhas e certificado ficam guardados cifrados e nunca são mostrados.
         </p>
         {admin && (
           <div className="row mt">

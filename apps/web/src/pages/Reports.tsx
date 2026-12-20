@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -7,10 +8,22 @@ import { eur, n2, qty, today } from '../lib/format';
 import { DataTable, Field, PageHead, Tabs, useAction } from '../components/ui';
 
 type Tab = 'vendas' | 'saldos' | 'iva' | 'saft';
-const DIMS: Record<string, string> = { salesperson: 'Vendedor', brand: 'Marca', partner: 'Parceiro', customer: 'Cliente', product: 'Artigo', family: 'Família (completa)', family1: 'Família (1.º nível)', segment: 'Tipo de cliente', city: 'Localidade' };
+const DIMS: Record<string, string> = {
+  salesperson: 'Vendedor',
+  brand: 'Marca',
+  partner: 'Parceiro',
+  customer: 'Cliente',
+  product: 'Artigo',
+  family: 'Família (completa)',
+  family1: 'Família (1.º nível)',
+  segment: 'Tipo de cliente',
+  city: 'Localidade',
+};
 
 export function Reports() {
-  const [tab, setTab] = useState<Tab>('vendas');
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get('tab') as Tab) || 'vendas';
+  const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
   const y = today().slice(0, 4);
   const [from, setFrom] = useState(`${y}-01-01`);
   const [to, setTo] = useState(today());
@@ -151,11 +164,15 @@ function Saft({ from, to }: { from: string; to: string }) {
     <div className="card">
       <h2>Exportar SAF-T (PT) de faturação</h2>
       <p>
-        Gera o ficheiro SAF-T versão 1.04_01 (codificação Windows-1252) com clientes, artigos, tabela de IVA, documentos de faturação, documentos de conferência (orçamentos e encomendas) e recibos do período. O
-        período tem de estar dentro do mesmo ano.
+        Gera o ficheiro SAF-T versão 1.04_01 (codificação Windows-1252) com clientes, artigos, tabela de IVA, documentos de faturação, documentos de conferência (orçamentos e
+        encomendas) e recibos do período. O período tem de estar dentro do mesmo ano.
       </p>
       <p className="muted small">Comunicação mensal à AT: até ao dia 5 do mês seguinte (Portal das Finanças → e-Fatura → Comunicação de faturas → Enviar ficheiro SAF-T).</p>
-      <button className="btn primary" disabled={busy || !can('MANAGER')} onClick={() => run(() => openFile(`/saft${qs({ from, to })}`, `SAFT-PT_${from}_${to}.xml`), 'Ficheiro gerado')}>
+      <button
+        className="btn primary"
+        disabled={busy || !can('MANAGER')}
+        onClick={() => run(() => openFile(`/saft${qs({ from, to })}`, `SAFT-PT_${from}_${to}.xml`), 'Ficheiro gerado')}
+      >
         Descarregar SAF-T de {from} a {to}
       </button>
     </div>

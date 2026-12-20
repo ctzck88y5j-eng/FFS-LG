@@ -226,7 +226,7 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
 }
 
 export function Products() {
-  const { can } = useAuth();
+  const { can, rights } = useAuth();
   const [q, setQ] = useState('');
   const [familyId, setFamilyId] = useState('');
   const [edit, setEdit] = useState<any>(null);
@@ -290,7 +290,7 @@ export function Products() {
             { h: 'Parceiro', r: (p: any) => p.partnerName ?? '' },
             { h: 'Preço', num: true, r: (p: any) => eur(p.price) },
             { h: 'IVA', num: true, r: (p: any) => `${n2(p.taxPercentage)}%` },
-            { h: 'Custo médio', num: true, r: (p: any) => (p.trackStock ? eur(p.averageCost) : '') },
+            ...(rights.costs ? [{ h: 'Custo médio', num: true, r: (p: any) => (p.trackStock ? eur(p.averageCost) : '') }] : []),
             { h: 'Stock', num: true, r: (p: any) => (p.trackStock ? `${qty(p.stock)} ${p.unit}` : '—') },
           ]}
         />
@@ -304,7 +304,7 @@ type StockTab = 'analise' | 'saldos' | 'movimentos' | 'inventario' | 'quebras';
 const STOCK_TABS: StockTab[] = ['analise', 'saldos', 'movimentos', 'inventario', 'quebras'];
 
 export function Stock() {
-  const { can } = useAuth();
+  const { can, rights } = useAuth();
   const [params, setParams] = useSearchParams();
   const tab = (STOCK_TABS.find((t) => t === params.get('tab')) ?? 'analise') as StockTab;
   const setTab = (t: StockTab) => setParams(t === 'analise' ? {} : { tab: t }, { replace: true });
@@ -361,8 +361,12 @@ export function Stock() {
                 { h: 'Artigo', r: (r: any) => r.description },
                 { h: 'Marca', r: (r: any) => r.brand ?? '' },
                 { h: 'Stock', num: true, r: (r: any) => `${qty(r.stock)} ${r.unit}` },
-                { h: 'Custo médio', num: true, r: (r: any) => eur(r.averageCost) },
-                { h: 'Valor', num: true, r: (r: any) => eur(r.value) },
+                ...(rights.costs
+                  ? [
+                      { h: 'Custo médio', num: true, r: (r: any) => eur(r.averageCost) },
+                      { h: 'Valor', num: true, r: (r: any) => eur(r.value) },
+                    ]
+                  : []),
                 { h: 'Vendido 90 d.', num: true, r: (r: any) => qty(r.sold) },
                 { h: 'Última venda', r: (r: any) => dmy(r.lastSale) },
                 { h: 'Cobertura', num: true, r: (r: any) => (r.coverageDays == null ? '—' : `${r.coverageDays} d.`) },

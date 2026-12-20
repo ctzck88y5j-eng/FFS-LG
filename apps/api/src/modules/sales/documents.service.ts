@@ -3,7 +3,7 @@ import Decimal from 'decimal.js';
 import { and, desc, eq, getTableColumns, gte, ilike, inArray, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { AuditService } from '../../common/audit.service';
 import type { AuthUser, CompanyContext } from '../../common/auth.decorators';
-import { bad, notFound } from '../../common/errors';
+import { bad, forbidden, notFound } from '../../common/errors';
 import { addDays, dec, likePattern, s2, s4, s6, todayIso } from '../../common/util';
 import { config } from '../../config';
 import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
@@ -11,6 +11,7 @@ import {
   companies,
   customers,
   customerSites,
+  customerPrices,
   vehicles,
   documentLines,
   documents,
@@ -221,6 +222,9 @@ export class DocumentsService {
 
   private async issueDocument(ctx: CompanyContext, user: AuthUser, input: IssueDocumentInput, outer?: Tx) {
     const info = DOCUMENT_TYPES[input.documentType];
+    const rights = ctx.perms?.rights;
+    // Regras comerciais do perfil: só em documentos de venda emitidos pelo utilizador
+    const rules = !!rights && ['FT', 'FS', 'FR', 'ND', 'OR', 'NE'].includes(input.documentType);
     if (!info) throw bad('Tipo de documento inválido');
     if (!input.lines?.length) throw bad('O documento tem de ter pelo menos uma linha');
 
@@ -262,6 +266,10 @@ export class DocumentsService {
           .where(and(eq(customers.companyId, ctx.companyId), eq(customers.id, input.customerId)));
         if (!customer) throw notFound('Cliente');
         if (!customer.active) throw bad('Cliente inativo');
+        if (rules && rights?.portfolio) {
+          if (!ctx.salespersonId) throw forbidden('O seu perfil só permite vender à sua carteira, mas o utilizador não tem ficha de vendedor associada');
+          if (customer.salespersonId !== ctx.salespersonId) throw forbidden(`O cliente ${customer.name} não pertence à sua carteira`);
+        }
       }
       const recipient = customer
         ? {
@@ -352,6 +360,16 @@ export class DocumentsService {
       const rateMap = new Map(rates.map((r) => [r.id, r]));
       const exemptions = new Map((await tx.select().from(exemptionReasons)).map((e) => [e.code, e]));
 
+      // Preços contratados (para validar alteração de preços pelo perfil)
+      const contracted = new Map<string, { price: string; discountPct: string | null }>();
+      if (rules && customer && !rights?.prices) {
+        const cps = await tx
+          .select()
+          .from(customerPrices)
+          .where(and(eq(customerPrices.customerId, customer.id), inArray(customerPrices.productId, productIds)));
+        cps.forEach((c) => contracted.set(c.productId, { price: c.price, discountPct: c.discountPct }));
+      }
+
       const prepared = input.lines.map((l, i) => {
         const p = prodMap.get(l.productId);
         if (!p) throw bad(`Linha ${i + 1}: artigo inexistente`);
@@ -363,6 +381,20 @@ export class DocumentsService {
         if (discountPct.lt(0) || discountPct.gt(100)) throw bad(`Linha ${i + 1}: desconto inválido`);
         const discount2Pct = l.isOffer ? dec(0) : dec(l.discount2Pct ?? 0);
         if (discount2Pct.lt(0) || discount2Pct.gt(100)) throw bad(`Linha ${i + 1}: 2.º desconto inválido`);
+        if (rules && rights && !l.isOffer && !l.originLineId) {
+          const cp = contracted.get(p.id);
+          if (!rights.prices && l.unitPrice !== undefined && !unitPrice.eq(dec(cp?.price ?? p.price)))
+            throw forbidden(`Linha ${i + 1}: o seu perfil não permite alterar preços (${p.code})`);
+          const eff = dec(1)
+            .minus(
+              dec(1)
+                .minus(discountPct.div(100))
+                .times(dec(1).minus(discount2Pct.div(100))),
+            )
+            .times(100);
+          const allowed = Decimal.max(dec(rights.discountMax), dec(cp?.discountPct ?? 0), dec(customer?.defaultDiscountPct ?? 0));
+          if (eff.gt(allowed.plus(0.005))) throw forbidden(`Linha ${i + 1}: desconto de ${eff.toFixed(2)}% acima do máximo permitido ao seu perfil (${allowed.toFixed(2)}%)`);
+        }
         const rate = rateMap.get(l.taxRateId ?? p.taxRateId ?? '');
         if (!rate) throw bad(`Linha ${i + 1}: artigo ${p.code} sem taxa de IVA`);
         let exemptionCode: string | null = null;
@@ -515,7 +547,7 @@ export class DocumentsService {
           customerCountry: recipient.country,
           siteId: site?.id ?? null,
           siteName: site ? `${site.code} · ${site.name}`.slice(0, 200) : '',
-          salespersonId: input.salespersonId ?? site?.salespersonId ?? customer?.salespersonId ?? ctx.salespersonId ?? null,
+          salespersonId: rules && rights?.portfolio ? ctx.salespersonId! : (input.salespersonId ?? site?.salespersonId ?? customer?.salespersonId ?? ctx.salespersonId ?? null),
           warehouseId,
           vehicleId: vehicle?.id ?? null,
           vehiclePlate: (input.vehiclePlate || vehicle?.plate || '').toUpperCase().slice(0, 20),

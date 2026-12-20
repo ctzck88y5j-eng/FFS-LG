@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, post, put, qs } from '../lib/api';
@@ -17,8 +18,12 @@ const ORIGIN: Record<string, string> = {
 
 const signed = (v: unknown) => <span style={{ color: Number(v) < 0 ? 'var(--red)' : undefined }}>{eur(v)}</span>;
 
+type TTab = 'contas' | 'movimentos' | 'conciliacao' | 'previsao';
+
 export function Treasury() {
-  const [tab, setTab] = useState<'contas' | 'movimentos' | 'conciliacao' | 'previsao'>('contas');
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get('tab') as TTab) || 'contas';
+  const setTab = (t: TTab) => setParams({ tab: t }, { replace: true });
   return (
     <>
       <PageHead title="Tesouraria" sub="Bancos e caixa, movimentos, conciliação bancária e previsão" />
@@ -191,7 +196,15 @@ function Movements() {
             { h: 'Data', r: (m: any) => dmy(m.date) },
             { h: 'Conta', r: (m: any) => m.accountCode },
             { h: 'Descrição', r: (m: any) => m.description },
-            { h: 'Origem', r: (m: any) => <span className="muted small">{ORIGIN[m.originType]}{m.category ? ` · ${m.category}` : ''}</span> },
+            {
+              h: 'Origem',
+              r: (m: any) => (
+                <span className="muted small">
+                  {ORIGIN[m.originType]}
+                  {m.category ? ` · ${m.category}` : ''}
+                </span>
+              ),
+            },
             { h: 'Valor', num: true, r: (m: any) => signed(m.amount) },
             ...(f.accountId && !f.q && !f.reconciled ? [{ h: 'Saldo', num: true, r: (m: any) => (m.balance != null ? eur(m.balance) : '') }] : []),
             { h: '', r: (m: any) => (m.reconciled ? <Badge color="green" label="Conciliado" /> : null) },
@@ -199,7 +212,17 @@ function Movements() {
               h: ' ',
               r: (m: any) =>
                 can('MANAGER') && ['MANUAL', 'STATEMENT', 'TRANSFER'].includes(m.originType) && !m.reconciled ? (
-                  <button className="btn small danger" disabled={busy} onClick={() => confirm('Apagar este movimento?') && run(async () => { await del(`/treasury/movements/${m.id}`); qc.invalidateQueries(); }, 'Movimento apagado')}>
+                  <button
+                    className="btn small danger"
+                    disabled={busy}
+                    onClick={() =>
+                      confirm('Apagar este movimento?') &&
+                      run(async () => {
+                        await del(`/treasury/movements/${m.id}`);
+                        qc.invalidateQueries();
+                      }, 'Movimento apagado')
+                    }
+                  >
                     Apagar
                   </button>
                 ) : null,
@@ -228,7 +251,13 @@ function ManualForm({ accounts, onClose }: { accounts: any[]; onClose: () => voi
           onClick={() =>
             run(async () => {
               const v = f.values;
-              await post('/treasury/movements', { accountId: v.accountId, date: v.date, description: v.description, category: v.category, amount: String((v.direction === 'OUT' ? -1 : 1) * Math.abs(Number(v.amount))) });
+              await post('/treasury/movements', {
+                accountId: v.accountId,
+                date: v.date,
+                description: v.description,
+                category: v.category,
+                amount: String((v.direction === 'OUT' ? -1 : 1) * Math.abs(Number(v.amount))),
+              });
               qc.invalidateQueries();
               onClose();
             }, 'Movimento registado')
@@ -279,13 +308,29 @@ function ManualForm({ accounts, onClose }: { accounts: any[]; onClose: () => voi
 function TransferForm({ accounts, onClose }: { accounts: any[]; onClose: () => void }) {
   const qc = useQueryClient();
   const { run, busy } = useAction();
-  const f = useForm({ fromAccountId: accounts.find((a) => a.type === 'CASH')?.id ?? '', toAccountId: accounts.find((a) => a.type === 'BANK')?.id ?? '', amount: '', date: today(), description: '' });
+  const f = useForm({
+    fromAccountId: accounts.find((a) => a.type === 'CASH')?.id ?? '',
+    toAccountId: accounts.find((a) => a.type === 'BANK')?.id ?? '',
+    amount: '',
+    date: today(),
+    description: '',
+  });
   return (
     <Modal
       title="Transferência entre contas"
       onClose={onClose}
       footer={
-        <button className="btn primary" disabled={busy || !Number(f.values.amount)} onClick={() => run(async () => { await post('/treasury/transfers', { ...f.values, description: f.values.description || undefined }); qc.invalidateQueries(); onClose(); }, 'Transferência registada')}>
+        <button
+          className="btn primary"
+          disabled={busy || !Number(f.values.amount)}
+          onClick={() =>
+            run(async () => {
+              await post('/treasury/transfers', { ...f.values, description: f.values.description || undefined });
+              qc.invalidateQueries();
+              onClose();
+            }, 'Transferência registada')
+          }
+        >
           Registar
         </button>
       }
@@ -325,7 +370,11 @@ function Reconciliation() {
   const acc = accountId || banks[0]?.id || '';
   const [pending, setPending] = useState(true);
   const [line, setLine] = useState<any>(null);
-  const { data: lines } = useQuery({ queryKey: ['statement', acc, pending], queryFn: () => get(`/treasury/accounts/${acc}/statement` + qs({ pending: pending ? 1 : undefined })), enabled: !!acc });
+  const { data: lines } = useQuery({
+    queryKey: ['statement', acc, pending],
+    queryFn: () => get(`/treasury/accounts/${acc}/statement` + qs({ pending: pending ? 1 : undefined })),
+    enabled: !!acc,
+  });
   const importFile = (file: File) =>
     run(async () => {
       const buf = await file.arrayBuffer();
@@ -355,13 +404,24 @@ function Reconciliation() {
             <input type="checkbox" checked={pending} onChange={(e) => setPending(e.target.checked)} /> Só linhas por conciliar
           </label>
           <div className="row" style={{ alignItems: 'flex-end' }}>
-            <button className="btn" disabled={busy || !acc} onClick={() => run(async () => { const r = await post(`/treasury/accounts/${acc}/auto-match`); qc.invalidateQueries(); return r; }).then((r: any) => r && alert(`${r.matched} linhas conciliadas.`))}>
+            <button
+              className="btn"
+              disabled={busy || !acc}
+              onClick={() =>
+                run(async () => {
+                  const r = await post(`/treasury/accounts/${acc}/auto-match`);
+                  qc.invalidateQueries();
+                  return r;
+                }).then((r: any) => r && alert(`${r.matched} linhas conciliadas.`))
+              }
+            >
               Conciliar automaticamente
             </button>
           </div>
         </div>
         <p className="muted small" style={{ marginBottom: 0 }}>
-          Colunas reconhecidas: Data; Descrição; Valor (ou Débito e Crédito); Saldo. A conciliação automática junta linhas e movimentos com o mesmo valor e datas até 5 dias de diferença.
+          Colunas reconhecidas: Data; Descrição; Valor (ou Débito e Crédito); Saldo. A conciliação automática junta linhas e movimentos com o mesmo valor e datas até 5 dias de
+          diferença.
         </p>
       </div>
       <div className="card flush">
@@ -373,12 +433,31 @@ function Reconciliation() {
             { h: 'Data', r: (l: any) => dmy(l.date) },
             { h: 'Descrição (banco)', r: (l: any) => l.description },
             { h: 'Valor', num: true, r: (l: any) => signed(l.amount) },
-            { h: 'Movimento', r: (l: any) => (l.matchedMovementId ? <span className="muted small">{dmy(l.movementDate)} · {l.movementDescription}</span> : <Badge color="orange" label="Por conciliar" />) },
+            {
+              h: 'Movimento',
+              r: (l: any) =>
+                l.matchedMovementId ? (
+                  <span className="muted small">
+                    {dmy(l.movementDate)} · {l.movementDescription}
+                  </span>
+                ) : (
+                  <Badge color="orange" label="Por conciliar" />
+                ),
+            },
             {
               h: '',
               r: (l: any) =>
                 l.matchedMovementId ? (
-                  <button className="btn small" onClick={(e) => { e.stopPropagation(); run(async () => { await post(`/treasury/statement-lines/${l.id}/unmatch`); qc.invalidateQueries(); }); }}>
+                  <button
+                    className="btn small"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      run(async () => {
+                        await post(`/treasury/statement-lines/${l.id}/unmatch`);
+                        qc.invalidateQueries();
+                      });
+                    }}
+                  >
                     Desfazer
                   </button>
                 ) : null,
@@ -414,7 +493,16 @@ function MatchModal({ line, onClose }: { line: any; onClose: () => void }) {
           {
             h: ' ',
             r: (m: any) => (
-              <button className="btn small primary" disabled={busy || !m.sameAmount} onClick={() => run(async () => { await post(`/treasury/statement-lines/${line.id}/match`, { movementId: m.id }); done(); }, 'Conciliado')}>
+              <button
+                className="btn small primary"
+                disabled={busy || !m.sameAmount}
+                onClick={() =>
+                  run(async () => {
+                    await post(`/treasury/statement-lines/${line.id}/match`, { movementId: m.id });
+                    done();
+                  }, 'Conciliado')
+                }
+              >
                 Conciliar
               </button>
             ),
@@ -424,10 +512,29 @@ function MatchModal({ line, onClose }: { line: any; onClose: () => void }) {
       <h3 className="mt">Ou criar o movimento a partir do extrato</h3>
       <div className="row">
         <input style={{ maxWidth: 260 }} placeholder="Categoria (ex.: Comissões bancárias)" value={category} onChange={(e) => setCategory(e.target.value)} />
-        <button className="btn" disabled={busy} onClick={() => run(async () => { await post(`/treasury/statement-lines/${line.id}/create-movement`, { category }); done(); }, 'Movimento criado e conciliado')}>
+        <button
+          className="btn"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              await post(`/treasury/statement-lines/${line.id}/create-movement`, { category });
+              done();
+            }, 'Movimento criado e conciliado')
+          }
+        >
           Criar movimento
         </button>
-        <button className="btn danger" disabled={busy} onClick={() => confirm('Apagar esta linha do extrato?') && run(async () => { await del(`/treasury/statement-lines/${line.id}`); done(); })}>
+        <button
+          className="btn danger"
+          disabled={busy}
+          onClick={() =>
+            confirm('Apagar esta linha do extrato?') &&
+            run(async () => {
+              await del(`/treasury/statement-lines/${line.id}`);
+              done();
+            })
+          }
+        >
           Apagar linha
         </button>
       </div>
@@ -495,7 +602,10 @@ function Forecast() {
           />
         </div>
       )}
-      <p className="muted small">Previsão: faturas de clientes e de fornecedores em aberto por data de vencimento (as vencidas entram na semana atual) e salários estimados pelo último processamento, no fim de cada mês.</p>
+      <p className="muted small">
+        Previsão: faturas de clientes e de fornecedores em aberto por data de vencimento (as vencidas entram na semana atual) e salários estimados pelo último processamento, no fim
+        de cada mês.
+      </p>
     </>
   );
 }

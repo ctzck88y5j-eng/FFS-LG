@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, post, session } from './api';
 
 export interface CompanyRef {
@@ -21,7 +21,21 @@ interface AuthState {
   selectCompany: (id: string) => void;
   reload: () => Promise<void>;
   can: (role: 'ADMIN' | 'MANAGER') => boolean;
+  /** Nível de acesso do perfil ao módulo (0 sem acesso, 1 consultar, 2 criar/alterar, 3 total) */
+  perm: (module: ModuleKey, level?: number) => boolean;
+  rights: Rights;
+  access: { profile: { id: string; name: string } | null; jobTitle: string; salesperson: string | null } | null;
 }
+
+export type ModuleKey = 'vendas' | 'clientes' | 'crm' | 'stocks' | 'compras' | 'logistica' | 'financeiro' | 'rh' | 'analises' | 'configuracao';
+export interface Rights {
+  costs: boolean;
+  prices: boolean;
+  discountMax: number;
+  portfolio: boolean;
+  export: boolean;
+}
+const ALL_RIGHTS: Rights = { costs: true, prices: true, discountMax: 100, portfolio: false, export: true };
 
 const Ctx = createContext<AuthState>(null as never);
 export const useAuth = () => useContext(Ctx);
@@ -63,6 +77,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const company = companies.find((c) => c.id === companyId) ?? null;
   const rank = { USER: 1, MANAGER: 2, ADMIN: 3 };
+  const { data: me } = useQuery({ queryKey: ['profile-me', companyId], queryFn: () => get('/profiles/me'), enabled: !!user && !!companyId, staleTime: 60_000 });
 
   const value: AuthState = {
     user,
@@ -92,6 +107,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     reload,
     can: (role) => !!company && rank[company.role] >= rank[role],
+    perm: (module, level = 1) => (me?.perms ? (me.perms.modules?.[module] ?? 0) >= level : true),
+    rights: me?.perms?.rights ?? ALL_RIGHTS,
+    access: me ? { profile: me.profile, jobTitle: me.jobTitle, salesperson: me.salesperson } : null,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
