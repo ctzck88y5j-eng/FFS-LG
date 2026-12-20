@@ -1,3 +1,5 @@
+import { AtController } from './at/at.controller';
+import { AtService } from './at/at.service';
 import { Module } from '@nestjs/common';
 import { CompaniesModule } from '../../core/companies';
 import { DocumentsService } from './documents.service';
@@ -12,8 +14,8 @@ import { SigningService } from './signing.service';
 
 @Module({
   imports: [CompaniesModule],
-  controllers: [SeriesController, DocumentsController, ReceiptsController, SaftController, ReportsController, PickingController],
-  providers: [SigningService, SeriesService, DocumentsService, ReceiptsService, PdfService, SaftService, ReportsService, PickingService],
+  controllers: [SeriesController, DocumentsController, ReceiptsController, SaftController, ReportsController, PickingController, AtController],
+  providers: [SigningService, SeriesService, DocumentsService, ReceiptsService, PdfService, SaftService, ReportsService, PickingService, AtService],
   exports: [DocumentsService, ReceiptsService],
 })
 export class SalesModule {}

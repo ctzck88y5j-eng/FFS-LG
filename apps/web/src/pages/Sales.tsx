@@ -1068,7 +1068,20 @@ function TransportCard({ d }: { d: any }) {
             >
               Registar
             </button>
-            <span className="muted small">Comunique a guia à AT (Portal das Finanças ou webservice) antes do início do transporte.</span>
+            <button
+              className="btn small"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  const r = await post<any>(`/at/documents/${d.id}`, {});
+                  qc.invalidateQueries();
+                  window.alert(r.status === 'OK' ? `Aceite pela AT${r.atCode ? ` — código ${r.atCode}` : ''}` : r.status === 'SIMULATED' ? 'Simulação: nada foi enviado à AT (ver Configuração › Comunicação AT).' : `AT: ${r.message}`);
+                })
+              }
+            >
+              Comunicar à AT
+            </button>
+            <span className="muted small">Comunique a guia antes do início do transporte (webservice ou Portal das Finanças).</span>
           </>
         ) : (
           <span className="muted">por comunicar</span>

@@ -1392,3 +1392,69 @@ export const payslips = pgTable(
   },
   (t) => [uniqueIndex('payslips_uq').on(t.runId, t.employeeId)],
 );
+
+/**
+ * Comunicação com a AT, por empresa. Faturas: na hora (webservice), no fim do mês (SAF-T mensal) ou manual.
+ * Documentos de transporte: na hora (antes do início do transporte) ou manual. Segredos cifrados (AES-256-GCM).
+ */
+export const atSettings = pgTable('at_settings', {
+  companyId: uuid('company_id')
+    .primaryKey()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  /** REALTIME, MONTHLY, MANUAL */
+  invoiceMode: varchar('invoice_mode', { length: 10 }).notNull().default('MANUAL'),
+  /** REALTIME, MANUAL */
+  transportMode: varchar('transport_mode', { length: 10 }).notNull().default('MANUAL'),
+  /** Dia do mês em que se gera e envia o SAF-T do mês anterior */
+  monthlyDay: integer('monthly_day').notNull().default(5),
+  /** SIMULATION (nada sai do programa), TEST (ambiente de testes da AT), PRODUCTION */
+  environment: varchar('environment', { length: 12 }).notNull().default('SIMULATION'),
+  /** Subutilizador do Portal das Finanças: NIF/n.º */
+  username: varchar('username', { length: 30 }).notNull().default(''),
+  passwordEnc: text('password_enc').notNull().default(''),
+  /** Chave pública da AT (PEM) para cifrar a autenticação */
+  atPublicKey: text('at_public_key').notNull().default(''),
+  /** Certificado SSL de cliente (PFX em base64, cifrado) e a sua senha */
+  clientCertEnc: text('client_cert_enc').notNull().default(''),
+  clientCertPassEnc: text('client_cert_pass_enc').notNull().default(''),
+  invoiceUrl: varchar('invoice_url', { length: 200 }).notNull().default(''),
+  transportUrl: varchar('transport_url', { length: 200 }).notNull().default(''),
+  /** Só se comunicam automaticamente os documentos emitidos depois de ativar o modo */
+  invoiceSince: timestamp('invoice_since', { withTimezone: true }),
+  transportSince: timestamp('transport_since', { withTimezone: true }),
+  updatedAt: updatedAt(),
+});
+
+/** Fila e histórico das comunicações à AT */
+export const atSubmissions = pgTable(
+  'at_submissions',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    /** INVOICE, TRANSPORT, SAFT */
+    kind: varchar('kind', { length: 10 }).notNull(),
+    documentId: uuid('document_id').references(() => documents.id, { onDelete: 'cascade' }),
+    reference: varchar('reference', { length: 60 }).notNull().default(''),
+    /** SAF-T mensal: AAAA-MM */
+    period: varchar('period', { length: 7 }),
+    environment: varchar('environment', { length: 12 }).notNull(),
+    /** PENDING, OK, ERROR, SIMULATED, READY (ficheiro pronto a submeter) */
+    status: varchar('status', { length: 10 }).notNull().default('PENDING'),
+    attempts: integer('attempts').notNull().default(0),
+    nextTryAt: timestamp('next_try_at', { withTimezone: true }).notNull().defaultNow(),
+    message: text('message').notNull().default(''),
+    atCode: varchar('at_code', { length: 200 }),
+    fileName: varchar('file_name', { length: 120 }),
+    file: bytea('file'),
+    createdAt: createdAt(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('at_sub_company_idx').on(t.companyId, t.createdAt),
+    index('at_sub_pending_idx').on(t.status, t.nextTryAt),
+    uniqueIndex('at_sub_doc_uq').on(t.documentId, t.kind),
+    uniqueIndex('at_sub_period_uq').on(t.companyId, t.kind, t.period),
+  ],
+);

@@ -33,6 +33,7 @@ import { buildHashMessage, hashExcerpt } from './fiscal/signature';
 import { computeTotals } from './fiscal/totals';
 import { SigningService } from './signing.service';
 import { loadCheck } from '../master-data/vehicles';
+import { AtService, INVOICE_TYPES, TRANSPORT_TYPES } from './at/at.service';
 
 export interface IssueLineInput {
   productId: string;
@@ -110,6 +111,7 @@ export class DocumentsService {
     private readonly inventory: InventoryService,
     private readonly audit: AuditService,
     private readonly treasury: TreasuryService,
+    private readonly at: AtService,
   ) {}
 
   // ───────────────────────── consultas ─────────────────────────
@@ -209,6 +211,13 @@ export class DocumentsService {
   // ───────────────────────── emissão ─────────────────────────
 
   async issue(ctx: CompanyContext, user: AuthUser, input: IssueDocumentInput, outer?: Tx) {
+    const doc = await this.issueDocument(ctx, user, input, outer);
+    // comunicação à AT "na hora" (se configurada)
+    if (INVOICE_TYPES.includes(input.documentType) || TRANSPORT_TYPES.includes(input.documentType)) this.at.kick(ctx.companyId);
+    return doc;
+  }
+
+  private async issueDocument(ctx: CompanyContext, user: AuthUser, input: IssueDocumentInput, outer?: Tx) {
     const info = DOCUMENT_TYPES[input.documentType];
     if (!info) throw bad('Tipo de documento inválido');
     if (!input.lines?.length) throw bad('O documento tem de ter pelo menos uma linha');

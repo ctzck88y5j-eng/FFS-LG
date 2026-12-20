@@ -448,3 +448,9 @@ table.cohort td.hm-cell { display: table-cell; border-radius: 0; text-align: cen
 .load-meter.over { border-color: #ec4647; background: #fdecec; }
 .load-meter.over .load-bar > div { background: #ec4647; }
 .load-meter.over .load-tag { color: #b3261e; }
+
+/* ── comunicação AT ── */
+.at-opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line, #d8dde6); border-radius: 8px; margin-bottom: 8px; cursor: pointer; }
+.at-opt.on { border-color: #6a7d1e; background: #f4f6ec; }
+.at-opt input[type=radio] { width: 18px !important; max-width: 18px; flex: 0 0 18px !important; margin-top: 3px; min-height: 0; }
+.at-opt > div { flex: 1; text-align: left; }

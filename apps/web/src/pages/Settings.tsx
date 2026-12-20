@@ -791,6 +791,193 @@ function AppearanceTab() {
   );
 }
 
+const AT_STATUS: Record<string, [string, string]> = {
+  PENDING: ['Por enviar', 'orange'],
+  OK: ['Aceite pela AT', 'green'],
+  ERROR: ['Erro', 'red'],
+  SIMULATED: ['Simulado', 'blue'],
+  READY: ['Pronto a submeter', 'orange'],
+};
+const AT_KIND: Record<string, string> = { INVOICE: 'Fatura', TRANSPORT: 'Doc. transporte', SAFT: 'SAF-T mensal' };
+
+function readFileAs(file: File, as: 'text' | 'base64') {
+  return new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(as === 'text' ? String(r.result) : String(r.result).split(',')[1] ?? '');
+    r.onerror = () => reject(r.error);
+    if (as === 'text') r.readAsText(file);
+    else r.readAsDataURL(file);
+  });
+}
+
 function AtTab() {
-  return <div className="card">Em preparação.</div>;
+  const qc = useQueryClient();
+  const { can } = useAuth();
+  const { run, busy } = useAction();
+  const { data: st } = useQuery({ queryKey: ['at-settings'], queryFn: () => get<any>('/at/settings') });
+  const { data: subs } = useQuery({ queryKey: ['at-subs'], queryFn: () => get<any[]>('/at/submissions'), refetchInterval: 20_000 });
+  const [f, setF] = useState<any>(null);
+  const v = f ?? st;
+  if (!v) return null;
+  const set = (k: string, val: unknown) => setF({ ...v, [k]: val });
+  const admin = can('ADMIN');
+  const save = () =>
+    run(async () => {
+      const body: any = {
+        invoiceMode: v.invoiceMode,
+        transportMode: v.transportMode,
+        monthlyDay: Number(v.monthlyDay),
+        environment: v.environment,
+        username: v.username || undefined,
+        password: v.password || undefined,
+        atPublicKey: v.atPublicKey || undefined,
+        clientCert: v.clientCert || undefined,
+        clientCertPassword: v.clientCertPassword || undefined,
+        invoiceUrl: v.invoiceUrl ?? '',
+        transportUrl: v.transportUrl ?? '',
+      };
+      await put('/at/settings', body);
+      setF(null);
+      qc.invalidateQueries({ queryKey: ['at-settings'] });
+    }, 'Configuração da AT guardada');
+  const runMonthly = () =>
+    run(async () => {
+      await post('/at/monthly', {});
+      qc.invalidateQueries({ queryKey: ['at-subs'] });
+    }, 'SAF-T do mês anterior gerado');
+  const retry = (id: string) =>
+    run(async () => {
+      await post(`/at/submissions/${id}/retry`, {});
+      qc.invalidateQueries({ queryKey: ['at-subs'] });
+    });
+  const Opt = ({ k, value, title, children }: { k: string; value: string; title: string; children: ReactNode }) => (
+    <label className={`at-opt ${v[k] === value ? 'on' : ''}`}>
+      <input type="radio" name={k} checked={v[k] === value} disabled={!admin} onChange={() => set(k, value)} />
+      <div>
+        <strong>{title}</strong>
+        <div className="muted small">{children}</div>
+      </div>
+    </label>
+  );
+  return (
+    <>
+      {st.forcedSimulation && (
+        <div className="alert info" style={{ marginBottom: 12 }}>
+          Empresa de testes: a comunicação funciona sempre em <strong>simulação</strong> — pode experimentar os modos à vontade, nada é enviado à AT.
+        </div>
+      )}
+      <div className="grid grid-2">
+        <div className="card">
+          <h2>Faturas, notas de crédito e de débito</h2>
+          <Opt k="invoiceMode" value="REALTIME" title="Na hora (automático)">
+            Cada documento é comunicado à AT por webservice logo a seguir à emissão. Se a AT não responder, o programa volta a tentar sozinho.
+          </Opt>
+          <Opt k="invoiceMode" value="MONTHLY" title="No fim do mês (SAF-T mensal automático)">
+            No dia escolhido, o programa gera o SAF-T de faturação do mês anterior e deixa-o pronto a descarregar e submeter (lista «Comunicações», abaixo).
+          </Opt>
+          {v.invoiceMode === 'MONTHLY' && (
+            <Field label="Dia do mês para gerar o SAF-T do mês anterior">
+              <input type="number" min={1} max={28} value={v.monthlyDay} disabled={!admin} onChange={(e) => set('monthlyDay', e.target.value)} />
+            </Field>
+          )}
+          {v.invoiceMode === 'MONTHLY' && st.nextMonthly && <p className="muted small">Próxima geração: {st.nextMonthly.split('-').reverse().join('/')}. Confirme sempre o prazo legal em vigor.</p>}
+          <Opt k="invoiceMode" value="MANUAL" title="Manual">
+            Nada é automático: gera o SAF-T em Análise › Relatórios e SAF-T e submete-o no Portal das Finanças.
+          </Opt>
+        </div>
+        <div className="card">
+          <h2>Documentos de transporte (guias)</h2>
+          <Opt k="transportMode" value="REALTIME" title="Na hora (automático)">
+            A guia é comunicada logo após a emissão, antes do início do transporte, e o código AT fica registado no documento e impresso.
+          </Opt>
+          <Opt k="transportMode" value="MANUAL" title="Manual">
+            Comunica no Portal das Finanças e regista o código AT na guia.
+          </Opt>
+          <p className="muted small">As guias têm de ser comunicadas antes de a mercadoria sair; não há envio mensal para guias.</p>
+        </div>
+      </div>
+      <div className="card mt">
+        <h2>Ligação à AT</h2>
+        <div className="form-grid">
+          <Field label="Ambiente">
+            <select value={v.environment} disabled={!admin || st.forcedSimulation} onChange={(e) => set('environment', e.target.value)}>
+              <option value="SIMULATION">Simulação (nada sai do programa)</option>
+              <option value="TEST">Testes da AT</option>
+              <option value="PRODUCTION">Produção</option>
+            </select>
+          </Field>
+          <Field label="Subutilizador (NIF/n.º)">
+            <input value={v.username ?? ''} disabled={!admin} placeholder="123456789/1" onChange={(e) => set('username', e.target.value)} />
+          </Field>
+          <Field label={st.hasPassword ? 'Senha (guardada — preencha só para mudar)' : 'Senha do subutilizador'}>
+            <input type="password" autoComplete="new-password" value={v.password ?? ''} disabled={!admin} onChange={(e) => set('password', e.target.value)} />
+          </Field>
+          <Field label={st.hasPublicKey ? 'Chave pública da AT ✓ (substituir)' : 'Chave pública da AT (.pem/.cer)'}>
+            <input type="file" accept=".pem,.cer,.crt,.txt" disabled={!admin} onChange={async (e) => e.target.files?.[0] && set('atPublicKey', await readFileAs(e.target.files[0], 'text'))} />
+          </Field>
+          <Field label={st.hasCertificate ? 'Certificado de cliente ✓ (substituir)' : 'Certificado de cliente (.pfx)'}>
+            <input type="file" accept=".pfx,.p12" disabled={!admin} onChange={async (e) => e.target.files?.[0] && set('clientCert', await readFileAs(e.target.files[0], 'base64'))} />
+          </Field>
+          <Field label="Senha do certificado">
+            <input type="password" autoComplete="new-password" value={v.clientCertPassword ?? ''} disabled={!admin} onChange={(e) => set('clientCertPassword', e.target.value)} />
+          </Field>
+        </div>
+        <p className="muted small">
+          O subutilizador cria-se no Portal das Finanças com a permissão de comunicação de faturas/documentos de transporte. A chave pública e o certificado são fornecidos pela AT ao
+          produtor do software certificado. Senhas e certificado ficam guardados cifrados e nunca são mostrados.
+        </p>
+        {admin && (
+          <div className="row mt">
+            <button className="btn primary" disabled={busy || !f} onClick={save}>
+              Guardar
+            </button>
+            {f && (
+              <button className="btn" onClick={() => setF(null)}>
+                Desfazer
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="card flush mt">
+        <div className="row" style={{ padding: 12, justifyContent: 'space-between' }}>
+          <h2 style={{ margin: 0 }}>Comunicações</h2>
+          {can('MANAGER') && (
+            <button className="btn" disabled={busy} onClick={runMonthly}>
+              Gerar SAF-T do mês anterior agora
+            </button>
+          )}
+        </div>
+        <DataTable
+          rows={subs}
+          empty="Ainda não houve comunicações."
+          columns={[
+            { h: 'Data', r: (x: any) => new Date(x.sentAt ?? x.createdAt).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }) },
+            { h: 'Tipo', r: (x: any) => AT_KIND[x.kind] ?? x.kind },
+            { h: 'Documento', r: (x: any) => x.reference },
+            { h: 'Ambiente', r: (x: any) => ({ SIMULATION: 'Simulação', TEST: 'Testes', PRODUCTION: 'Produção' })[x.environment as string] ?? x.environment },
+            { h: 'Estado', r: (x: any) => <Badge label={AT_STATUS[x.status]?.[0] ?? x.status} color={AT_STATUS[x.status]?.[1]} /> },
+            { h: 'Resposta', r: (x: any) => <span className="small">{[x.atCode && `Código ${x.atCode}`, x.message].filter(Boolean).join(' · ')}</span> },
+            {
+              h: '',
+              r: (x: any) => (
+                <div className="row" style={{ gap: 6 }}>
+                  {x.fileName && (
+                    <button className="btn small" onClick={() => run(() => openFile(`/at/submissions/${x.id}/file`, x.fileName))}>
+                      ⬇ XML
+                    </button>
+                  )}
+                  {['ERROR', 'PENDING'].includes(x.status) && x.kind !== 'SAFT' && can('MANAGER') && (
+                    <button className="btn small" onClick={() => retry(x.id)}>
+                      Tentar de novo
+                    </button>
+                  )}
+                </div>
+              ),
+            },
+          ]}
+        />
+      </div>
+    </>
+  );
 }

@@ -28,7 +28,7 @@ const CHILD_TABLES: Record<string, { fk: string; parent: string }> = {
   payslips: { fk: 'run_id', parent: 'payroll_runs' },
 };
 /** Tabelas globais ou que não se copiam */
-const SKIP = new Set(['companies', 'users', 'exemption_reasons', 'audit_logs', '__drizzle_migrations']);
+const SKIP = new Set(['companies', 'users', 'exemption_reasons', 'audit_logs', '__drizzle_migrations', 'at_settings', 'at_submissions']);
 
 type Row = Record<string, any>;
 const q = async (tx: Tx, query: ReturnType<typeof sql>): Promise<Row[]> => {
