@@ -13,6 +13,7 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
       { to: '/vendas/pendentes', label: 'Documentos pendentes' },
       { to: '/vendas/recibos', label: 'Recibos' },
       { to: '/vendas/analise', label: '📊 Análise de vendas' },
+      { to: '/analise/reposicoes', label: '🎁 Reposições de parceiros' },
       { to: '/clientes', label: 'Clientes' },
     ],
   },
@@ -59,6 +60,7 @@ const MODULES: Array<{ title: string; items: Array<{ to?: string; label: string;
     items: [
       { to: '/vendas/analise', label: '📊 Análise de vendas' },
       { to: '/compras/analise', label: '📊 Análise de compras' },
+      { to: '/analise/reposicoes', label: '🎁 Reposições de parceiros' },
       { to: '/relatorios', label: 'Relatórios e SAF-T' },
     ],
   },

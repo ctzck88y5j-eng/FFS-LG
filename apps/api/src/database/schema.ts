@@ -651,6 +651,8 @@ export const documentLines = pgTable(
     exemptionReason: varchar('exemption_reason', { length: 200 }),
     originLineId: uuid('origin_line_id'),
     /** Custo unitário (custo médio do artigo na data da venda) — base da margem */
+    /** Oferta (bónus) do mesmo artigo: linha a 100% de desconto, reposta pelo parceiro do artigo */
+    isOffer: boolean('is_offer').notNull().default(false),
     unitCost: numeric('unit_cost', { precision: 14, scale: 6 }).notNull().default('0'),
   },
   (t) => [index('doc_lines_doc_idx').on(t.documentId), index('doc_lines_product_idx').on(t.productId)],

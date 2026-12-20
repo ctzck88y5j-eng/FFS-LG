@@ -133,6 +133,8 @@ interface Line {
   exemptionCode: string | null;
   originLineId?: string | null;
   needsExemption?: boolean;
+  /** Oferta do mesmo artigo (100% de desconto, reposta pelo parceiro) */
+  isOffer?: boolean;
 }
 
 /** 13% · 6% · 7,5% */
@@ -247,6 +249,7 @@ export function DocumentForm() {
             taxPercentage: sl?.taxPercentage ?? '0',
             exemptionCode: l.exemptionCode,
             originLineId: l.originLineId,
+            isOffer: !!l.isOffer,
           };
         }),
       );
@@ -254,6 +257,16 @@ export function DocumentForm() {
   }, []); // eslint-disable-line
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  // Oferta: nova linha do mesmo artigo, logo abaixo, a 100% de desconto
+  const canOffer = ['NE', 'OR', 'FT', 'FS', 'FR'].includes(type);
+  const addOffer = (key: number) =>
+    setLines((ls) => {
+      const i = ls.findIndex((x) => x.key === key);
+      const src = ls[i];
+      if (!src?.productId) return ls;
+      const offer: Line = { ...src, key: lineKey++, quantity: '1', discountPct: '100', discount2Pct: '0', isOffer: true, originLineId: null };
+      return [...ls.slice(0, i + 1), offer, ...ls.slice(i + 1)];
+    });
 
   const pickProduct = async (key: number, p: ProductRef | null) => {
     if (!p) return;
@@ -352,6 +365,7 @@ export function DocumentForm() {
         discount2Pct: l.discount2Pct || '0',
         exemptionCode: l.exemptionCode || undefined,
         originLineId: l.originLineId || undefined,
+        isOffer: l.isOffer || undefined,
       })),
     };
   };
@@ -591,7 +605,7 @@ export function DocumentForm() {
                 <th className="num" style={{ width: 104 }}>
                   Total s/ IVA
                 </th>
-                <th style={{ width: 44 }} />
+                <th style={{ width: 84 }} />
               </tr>
             </thead>
             <tbody>
@@ -618,6 +632,7 @@ export function DocumentForm() {
                         </td>
                         <td>
                           <input value={l.description} onChange={(e) => setLine(l.key, { description: e.target.value })} aria-label="Nome do artigo" />
+                          {l.isOffer && <span className="offer-tag">🎁 Oferta · reposta pelo parceiro</span>}
                           {lowStock && (
                             <div className="small" style={{ color: 'var(--red)' }}>
                               Stock disponível: {qty(l.product!.stock)}
@@ -648,6 +663,7 @@ export function DocumentForm() {
                         className="right"
                         inputMode="decimal"
                         aria-label="Desconto 1 %"
+                        disabled={l.isOffer}
                         value={l.discountPct}
                         onChange={(e) => setLine(l.key, { discountPct: e.target.value.replace(',', '.') })}
                       />
@@ -657,13 +673,19 @@ export function DocumentForm() {
                         className="right"
                         inputMode="decimal"
                         aria-label="Desconto 2 %"
+                        disabled={l.isOffer}
                         value={l.discount2Pct}
                         onChange={(e) => setLine(l.key, { discount2Pct: e.target.value.replace(',', '.') })}
                       />
                     </td>
                     <td className="num">{l.productId ? pct(l.taxPercentage) : ''}</td>
                     <td className="num">{c ? eur(c.net) : ''}</td>
-                    <td>
+                    <td className="line-acts">
+                      {canOffer && l.productId && !l.isOffer && (
+                        <button className="btn icon offer-btn" title="Acrescentar uma oferta deste artigo" aria-label="Oferta" onClick={() => addOffer(l.key)}>
+                          🎁
+                        </button>
+                      )}
                       {lines.length > 1 && (
                         <button className="btn icon danger" aria-label="Remover linha" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>
                           ✕
@@ -935,7 +957,7 @@ export function DocumentView() {
             { h: 'Qtd.', num: true, r: (l: any) => qty(l.quantity) },
             { h: 'Un.', r: (l: any) => l.unit },
             { h: 'Preço', num: true, r: (l: any) => eur(l.unitPrice) },
-            { h: 'Desc. 1', num: true, r: (l: any) => (Number(l.discountPct) ? pct(l.discountPct) : '') },
+            { h: 'Desc. 1', num: true, r: (l: any) => (l.isOffer ? <span className="offer-tag">🎁 Oferta</span> : Number(l.discountPct) ? pct(l.discountPct) : '') },
             { h: 'Desc. 2', num: true, r: (l: any) => (Number(l.discount2Pct) ? pct(l.discount2Pct) : '') },
             { h: 'IVA', num: true, r: (l: any) => pct(l.taxPercentage) },
             { h: 'Total s/ IVA', num: true, r: (l: any) => eur(l.netAmount) },
@@ -1075,7 +1097,13 @@ function TransportCard({ d }: { d: any }) {
                 run(async () => {
                   const r = await post<any>(`/at/documents/${d.id}`, {});
                   qc.invalidateQueries();
-                  window.alert(r.status === 'OK' ? `Aceite pela AT${r.atCode ? ` — código ${r.atCode}` : ''}` : r.status === 'SIMULATED' ? 'Simulação: nada foi enviado à AT (ver Configuração › Comunicação AT).' : `AT: ${r.message}`);
+                  window.alert(
+                    r.status === 'OK'
+                      ? `Aceite pela AT${r.atCode ? ` — código ${r.atCode}` : ''}`
+                      : r.status === 'SIMULATED'
+                        ? 'Simulação: nada foi enviado à AT (ver Configuração › Comunicação AT).'
+                        : `AT: ${r.message}`,
+                  );
                 })
               }
             >

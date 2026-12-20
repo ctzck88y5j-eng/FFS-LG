@@ -45,6 +45,8 @@ export interface IssueLineInput {
   taxRateId?: string;
   exemptionCode?: string;
   originLineId?: string;
+  /** Oferta do mesmo artigo (sai a 100% de desconto) */
+  isOffer?: boolean;
 }
 
 export interface ShipAddress {
@@ -357,9 +359,9 @@ export class DocumentsService {
         if (qty.lte(0)) throw bad(`Linha ${i + 1}: quantidade tem de ser positiva`);
         const unitPrice = dec(l.unitPrice ?? (input.documentType === 'GA' || input.documentType === 'GD' ? p.averageCost : p.price));
         if (unitPrice.lt(0)) throw bad(`Linha ${i + 1}: preço não pode ser negativo`);
-        const discountPct = dec(l.discountPct ?? customer?.defaultDiscountPct ?? 0);
+        const discountPct = l.isOffer ? dec(100) : dec(l.discountPct ?? customer?.defaultDiscountPct ?? 0);
         if (discountPct.lt(0) || discountPct.gt(100)) throw bad(`Linha ${i + 1}: desconto inválido`);
-        const discount2Pct = dec(l.discount2Pct ?? 0);
+        const discount2Pct = l.isOffer ? dec(0) : dec(l.discount2Pct ?? 0);
         if (discount2Pct.lt(0) || discount2Pct.gt(100)) throw bad(`Linha ${i + 1}: 2.º desconto inválido`);
         const rate = rateMap.get(l.taxRateId ?? p.taxRateId ?? '');
         if (!rate) throw bad(`Linha ${i + 1}: artigo ${p.code} sem taxa de IVA`);
@@ -382,6 +384,7 @@ export class DocumentsService {
           exemptionReason,
           description: (l.description || p.description).slice(0, 200),
           originLineId: l.originLineId ?? null,
+          isOffer: !!l.isOffer,
         };
       });
 
@@ -556,6 +559,7 @@ export class DocumentsService {
           exemptionCode: l.exemptionCode,
           exemptionReason: l.exemptionReason,
           originLineId: l.originLineId,
+          isOffer: l.isOffer,
           unitCost: s6(dec(l.product.averageCost)),
         })),
       );
@@ -766,6 +770,7 @@ export class DocumentsService {
           discountPct: l.discountPct,
           discount2Pct: l.discount2Pct,
           exemptionCode: l.exemptionCode,
+          isOffer: l.isOffer,
           originLineId: isCredit || fromOrder ? l.id : null,
         }))
         .filter((l) => dec(l.quantity).gt(0)),

@@ -20,15 +20,16 @@ import { companies } from '../database/schema';
  */
 
 /** Tabelas sem company_id que pertencem a um registo de uma empresa: coluna → tabela-mãe */
-const CHILD_TABLES: Record<string, { fk: string; parent: string }> = {
+export const CHILD_TABLES: Record<string, { fk: string; parent: string }> = {
   document_lines: { fk: 'document_id', parent: 'documents' },
   receipt_lines: { fk: 'receipt_id', parent: 'receipts' },
   purchase_lines: { fk: 'document_id', parent: 'purchase_documents' },
   supplier_payment_lines: { fk: 'payment_id', parent: 'supplier_payments' },
   payslips: { fk: 'run_id', parent: 'payroll_runs' },
+  stock_count_lines: { fk: 'count_id', parent: 'stock_counts' },
 };
 /** Tabelas globais ou que não se copiam */
-const SKIP = new Set(['companies', 'users', 'exemption_reasons', 'audit_logs', '__drizzle_migrations', 'at_settings', 'at_submissions']);
+export const SKIP = new Set(['companies', 'users', 'exemption_reasons', 'audit_logs', '__drizzle_migrations', 'at_settings', 'at_submissions']);
 
 type Row = Record<string, any>;
 const q = async (tx: Tx, query: ReturnType<typeof sql>): Promise<Row[]> => {

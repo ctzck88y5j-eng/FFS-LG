@@ -1,5 +1,6 @@
 import { Controller, Get, Module, Query } from '@nestjs/common';
 import { Company, type CompanyContext } from '../../common/auth.decorators';
+import { RebatesService, type RebateFilter } from './rebates';
 import { PurchasesAnalyticsService, type PurchaseFilter } from './purchases';
 import { SalesAnalyticsService, type SalesFilter } from './sales';
 
@@ -8,7 +9,12 @@ export class AnalyticsController {
   constructor(
     private readonly sales: SalesAnalyticsService,
     private readonly purchases: PurchasesAnalyticsService,
+    private readonly rebates: RebatesService,
   ) {}
+
+  @Get('rebates') rebateMap(@Company() c: CompanyContext, @Query() f: RebateFilter) {
+    return this.rebates.analyse(c.companyId, f);
+  }
 
   @Get('purchases/options') purchaseOptions(@Company() c: CompanyContext) {
     return this.purchases.options(c.companyId);
@@ -40,5 +46,5 @@ export class AnalyticsController {
   }
 }
 
-@Module({ controllers: [AnalyticsController], providers: [SalesAnalyticsService, PurchasesAnalyticsService] })
+@Module({ controllers: [AnalyticsController], providers: [SalesAnalyticsService, PurchasesAnalyticsService, RebatesService] })
 export class AnalyticsModule {}

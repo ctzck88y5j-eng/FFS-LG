@@ -578,6 +578,46 @@ export class DemoDataService {
               });
               const key = `${ym(date)}|${p.id}`;
               soldByMonthProduct.set(key, (soldByMonthProduct.get(key) ?? 0) + qty);
+              // oferta ocasional do mesmo artigo nos artigos de parceiro (reposta pelo parceiro)
+              if (['QVALE', 'MALTO', 'HSUL', 'ASERRA', 'DNORTE', 'LUSA'].includes(p.brand) && qty >= 6 && R.chance(0.1)) {
+                const oq = Math.max(1, Math.floor(qty / 6));
+                const og = r2(oq * price);
+                gross += og;
+                discTotal += og;
+                lines.push({
+                  id: randomUUID(),
+                  documentId: docId,
+                  lineNumber: ++ln,
+                  productId: p.id,
+                  productCode: p.code,
+                  description: p.desc,
+                  quantity: f4(oq),
+                  unit: p.unit,
+                  unitPrice: f6(price),
+                  discountPct: '100.00',
+                  discount2Pct: '0.00',
+                  grossAmount: f2(og),
+                  discountAmount: f2(og),
+                  netAmount: '0.00',
+                  taxCode: p.vat,
+                  taxPercentage: f2(p.pct),
+                  taxAmount: '0.00',
+                  unitCost: f6(cost),
+                  isOffer: true,
+                });
+                moves.push({
+                  companyId,
+                  productId: p.id,
+                  warehouseId: warehouse.id,
+                  date,
+                  type: 'SALE',
+                  quantity: f4(-oq),
+                  unitCost: f6(cost),
+                  documentId: docId,
+                  reference: `FT HIST/${ftN + 1}`,
+                  reason: 'Oferta',
+                });
+              }
             }
             const grossTotal = r2(net + tax);
             const due = addDays(date, c.terms);

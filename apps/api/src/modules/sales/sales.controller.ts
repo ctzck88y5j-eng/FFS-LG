@@ -18,6 +18,7 @@ class LineDto {
   @IsOptional() @IsNumberString() unitPrice?: string;
   @IsOptional() @IsNumberString() discountPct?: string;
   @IsOptional() @IsNumberString() discount2Pct?: string;
+  @IsOptional() @IsBoolean() isOffer?: boolean;
   @IsOptional() @IsUUID() taxRateId?: string;
   @IsOptional() @IsString() exemptionCode?: string;
   @IsOptional() @IsUUID() originLineId?: string;

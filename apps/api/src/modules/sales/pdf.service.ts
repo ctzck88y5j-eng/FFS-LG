@@ -222,7 +222,9 @@ export class PdfService {
       let y = drawHead(tableTop);
       doc.font('Helvetica').fontSize(8.5);
       d.lines.forEach((l, i) => {
-        const h = Math.max(doc.heightOfString(l.description, { width: cols[1].w - 4 }), 10) + 6;
+        const offer = (l as { isOffer?: boolean }).isOffer;
+        const descr = offer ? `${l.description} — OFERTA` : l.description;
+        const h = Math.max(doc.heightOfString(descr, { width: cols[1].w - 4 }), 10) + 6;
         if (y + h > 640) {
           doc.addPage();
           y = drawHead(40);
@@ -232,13 +234,15 @@ export class PdfService {
         doc.fillColor('#222');
         const vals = [
           l.productCode,
-          l.description,
+          descr,
           `${num(l.quantity, 3)} ${l.unit}`,
           price(l.unitPrice),
-          [l.discountPct, (l as { discount2Pct?: string }).discount2Pct ?? '0']
-            .filter((x) => !new Decimal(x).isZero())
-            .map((x) => `${num(x)}%`)
-            .join(' + '),
+          offer
+            ? 'Oferta'
+            : [l.discountPct, (l as { discount2Pct?: string }).discount2Pct ?? '0']
+                .filter((x) => !new Decimal(x).isZero())
+                .map((x) => `${num(x)}%`)
+                .join(' + '),
           l.exemptionCode ? l.exemptionCode : `${num(l.taxPercentage)}%`,
           eur(l.netAmount),
         ];

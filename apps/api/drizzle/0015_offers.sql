@@ -1,0 +1,1 @@
+ALTER TABLE "document_lines" ADD COLUMN "is_offer" boolean DEFAULT false NOT NULL;
