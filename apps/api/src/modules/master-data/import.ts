@@ -5,7 +5,8 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from 
 import { bad } from '../../common/errors';
 import { dec, todayIso } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { brands, customers, partners, productLocations, products, stockLevels, taxRates } from '../../database/schema';
+import { brands, customers, partners, productLocations, products, stockLevels, supplierProducts, suppliers, taxRates } from '../../database/schema';
+import { normalizeUnits } from '../../common/units';
 import { InventoryService } from '../inventory/inventory.service';
 import { isValidTaxId } from '../sales/fiscal/nif';
 import { FamiliesService } from './families';
@@ -145,6 +146,7 @@ export class ImportService {
     const rates = await this.db.select().from(taxRates).where(eq(taxRates.companyId, ctx.companyId));
     const brandRows = await this.db.select().from(brands).where(eq(brands.companyId, ctx.companyId));
     const partnerRows = await this.db.select().from(partners).where(eq(partners.companyId, ctx.companyId));
+    const supplierRows = await this.db.select().from(suppliers).where(eq(suppliers.companyId, ctx.companyId));
     const defaultRate = rates.find((r) => r.code === 'NOR' && r.region === 'PT');
     const wh = await this.inventory.defaultWarehouse(ctx.companyId);
     const errors: string[] = [];
@@ -160,22 +162,64 @@ export class ImportService {
       const byName = <T extends { code: string; name: string; productCodePrefix: string }>(list: T[], name: string) =>
         (name && list.find((x) => x.code.toLowerCase() === name.toLowerCase() || x.name.toLowerCase() === name.toLowerCase())) ||
         list.find((x) => x.productCodePrefix && code.toUpperCase().startsWith(x.productCodePrefix.toUpperCase()));
-      const brand = byName(brandRows, pick(r, 'marca', 'brand'));
-      const partner = byName(partnerRows, pick(r, 'parceiro', 'partner', 'representada'));
+      // marca: aceita «Marca > Sub-marca» (usa a última)
+      const brand = byName(brandRows, pick(r, 'marca', 'submarca', 'brand').split('>').pop()!.trim());
+      // fornecedor: pelo NIF, código ou nome; o parceiro vem do fornecedor (se for parceiro)
+      const supName = pick(r, 'fornecedor', 'supplier');
+      const supNif = pick(r, 'niffornecedor', 'nif').replace(/\D/g, '');
+      const supplier =
+        (supNif && supplierRows.find((x) => x.taxId === supNif)) ||
+        (supName && supplierRows.find((x) => x.code.toLowerCase() === supName.toLowerCase() || x.name.toLowerCase() === supName.toLowerCase())) ||
+        null;
+      if ((supName || supNif) && !supplier) errors.push(`Linha ${i + 2} (${code}): fornecedor «${supName || supNif}» não existe — crie-o primeiro em Compras › Fornecedores`);
+      const partner = supplier ? partnerRows.find((x) => x.supplierId === supplier.id && x.active) : byName(partnerRows, pick(r, 'parceiro', 'partner', 'representada'));
       const cost = parseNumber(pick(r, 'custo', 'customedio', 'pcm', 'cost'));
-      const data = {
+      const unit = (pick(r, 'unidade', 'unidadebase', 'uni', 'un', 'unit') || 'UN').toUpperCase().slice(0, 10);
+      const unitsText = pick(r, 'unidades', 'unidadesalternativas', 'embalagens');
+      const num = (k: string[]) => {
+        const v = pick(r, ...k);
+        return v ? { v: parseNumber(v) } : null;
+      };
+      const minStock = num(['stockminimo', 'minimo', 'minstock']);
+      const weight = num(['pesokg', 'peso', 'weight']);
+      const data: Partial<typeof products.$inferInsert> & { description: string } = {
         description: description || code,
-        unit: (pick(r, 'unidade', 'uni', 'un', 'unit') || 'UN').slice(0, 10),
+        unit,
         barcode: pick(r, 'ean', 'codigobarras', 'barcode').slice(0, 60),
         ...(/^[PSOEI]$/.test(pick(r, 'tipo')) ? { type: pick(r, 'tipo'), ...(pick(r, 'tipo') !== 'P' ? { trackStock: false } : {}) } : {}),
         ...(pick(r, 'ativo') ? { active: !/^(n|nao|0|false)$/i.test(pick(r, 'ativo')) } : {}),
         ...(pick(r, 'preco', 'pvp', 'price', 'precovenda') ? { price: parseNumber(pick(r, 'preco', 'pvp', 'price', 'precovenda')) } : {}),
         ...(rate ? { taxRateId: rate.id } : {}),
         ...(brand ? { brandId: brand.id } : {}),
-        ...(partner ? { partnerId: partner.id } : {}),
+        ...(supplier ? { supplierId: supplier.id, partnerId: partner?.id ?? null } : partner ? { partnerId: partner.id } : {}),
         ...(dec(cost).gt(0) ? { averageCost: cost, lastCost: cost } : {}),
+        ...(minStock ? { minStock: minStock.v } : {}),
+        ...(weight ? { weightKg: weight.v } : {}),
       };
       try {
+        // unidades alternativas: «CX=6 | PAL=600» (ou CX:6)
+        if (unitsText) {
+          const units = unitsText
+            .split(/[|/]+/)
+            .map((x) => x.trim())
+            .filter(Boolean)
+            .map((x) => {
+              const m = x.match(/^([A-Za-z0-9]+)\s*[=:x×]\s*([\d.,]+)/);
+              if (!m) throw new Error(`unidade «${x}» inválida (use por ex. CX=6 | PAL=600)`);
+              return { unit: m[1], factor: parseNumber(m[2]) };
+            });
+          data.units = normalizeUnits(unit, units);
+        }
+        const valid = new Set([unit, ...(data.units ?? []).map((u) => u.unit)]);
+        for (const [k, keys] of [
+          ['saleUnit', ['unidadevenda', 'unvenda']],
+          ['purchaseUnit', ['unidadecompra', 'uncompra']],
+        ] as const) {
+          const v = pick(r, ...keys).toUpperCase();
+          if (!v) continue;
+          if (!valid.has(v)) throw new Error(`a unidade ${v} não existe no artigo (indique-a na coluna «unidades»)`);
+          data[k] = v === unit ? '' : v;
+        }
         const familyText = pick(r, 'familia', 'family', 'subfamilia');
         if (familyText) {
           const familyId = await this.families.ensurePath(ctx.companyId, familyText);
@@ -199,6 +243,7 @@ export class ImportService {
             .returning();
           created++;
         }
+        if (supplier) await this.db.insert(supplierProducts).values({ companyId: ctx.companyId, supplierId: supplier.id, productId: p.id }).onConflictDoNothing();
         const loc = {
           aisle: pick(r, 'corredor', 'aisle').slice(0, 20),
           rack: pick(r, 'rack', 'estante').slice(0, 20),

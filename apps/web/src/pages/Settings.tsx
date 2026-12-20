@@ -535,8 +535,18 @@ function ImportTab() {
       <div className="card">
         <h2>Artigos e stock</h2>
         <p className="muted small">
-          Colunas: <code>codigo, descricao, tipo, unidade, preco, iva, custo, stock, familia, marca, parceiro, corredor, rack, nivel, ean, ativo</code>. A família pode vir com o
-          caminho completo (ex.: <code>Bebidas &gt; Vinhos &gt; Tintos</code>); sem marca ou parceiro, são atribuídos pelo prefixo do código.
+          Colunas:{' '}
+          <code>
+            codigo, descricao, tipo, unidade, unidades, unidade venda, unidade compra, preco, iva, custo, stock, stock minimo, peso kg, familia, marca, fornecedor, nif fornecedor,
+            corredor, rack, nivel, ean, ativo
+          </code>
+          .
+          <br />• <strong>unidade</strong>: a unidade base (UN, GR, CX, KG, L…). <strong>unidades</strong>: as embalagens e quantas unidades base têm, ex.:{' '}
+          <code>CX=6 | PAL=600</code>; a unidade de venda e de compra têm de ser uma delas.
+          <br />• <strong>familia</strong> pode vir com o caminho completo (ex.: <code>Bebidas &gt; Vinhos &gt; Tintos</code>) e a <strong>marca</strong> com a sub-marca (ex.:{' '}
+          <code>Quinta do Vale &gt; Reserva</code>).
+          <br />• <strong>fornecedor</strong> (nome, código ou NIF na coluna <em>nif fornecedor</em>) tem de existir em Compras › Fornecedores; se for parceiro, o artigo entra nas
+          reposições. Sem marca, é atribuída pelo prefixo do código.
         </p>
         <label className="field check">
           <input type="checkbox" checked={setStock} onChange={(e) => setSetStock(e.target.checked)} /> Ao importar, acertar o stock do armazém principal para a quantidade do
