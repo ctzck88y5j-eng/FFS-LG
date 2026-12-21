@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Route } from 'react-router-dom';
 import { PageHead } from '../../components/ui';
 import { lazyNamed } from '../../lib/lazy';
+import { TMS, tmsDetailRoutes } from './tms/menu';
 
 const mFamilies = () => import('../../components/families');
 const FamiliesTab = lazyNamed(mFamilies, 'FamiliesTab');
@@ -284,14 +285,7 @@ export const LOGISTICS: Group[] = [
       { path: 'ia/capacidade', label: '🧪 Simulação de capacidade', element: <AiCapacity /> },
     ],
   },
-  {
-    label: '🚚 Transporte e entregas',
-    items: [
-      { path: 'mapas', label: '🗺️ Mapas de entregas', to: '/logistica/mapas' },
-      { path: 'entregas', label: '🚚 Entregas', to: '/logistica/entregas' },
-      { path: 'operador', label: '🏬 Operadores logísticos e transportadores', to: '/logistica/operador' },
-    ],
-  },
+  ...TMS,
   {
     label: '⚙️ Configurações',
     items: [
@@ -327,6 +321,7 @@ export function logisticsRoutes() {
     ...LOGISTICS.flatMap((g) =>
       g.items.filter((i) => i.element).map((i) => <Route key={i.path || 'root'} path={i.path ? `logistica/${i.path}` : 'logistica'} element={i.element} />),
     ),
+    ...tmsDetailRoutes(),
     <Route key="rv" path="logistica/rececoes/:id" element={<ReceiptView />} />,
     <Route key="pk" path="logistica/embalagem/:id" element={<PackingStation />} />,
     <Route key="sv" path="logistica/expedicoes/:id" element={<ShipmentView />} />,
