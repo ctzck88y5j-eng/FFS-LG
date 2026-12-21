@@ -310,11 +310,17 @@ export const LOGISTICS: Group[] = [
   },
 ];
 
-/** Entradas do menu "Logística" */
-export const LOGISTICS_MENU = LOGISTICS.map((g) => ({
-  label: g.label,
+const TMS_PREFIX = '🚚 TMS · ';
+const menuGroup = (g: Group) => ({
+  label: g.label.replace(TMS_PREFIX, ''),
   children: g.items.map((i) => ({ to: i.to ?? (i.path ? `/logistica/${i.path}` : '/logistica'), label: i.label, role: i.role })),
-}));
+});
+/** Entradas do menu "Logística": tudo o que é TMS fica dentro de um só submenu "🚚 TMS" */
+export const LOGISTICS_MENU = [
+  ...LOGISTICS.filter((g) => !g.label.startsWith(TMS_PREFIX) && g.label !== '⚙️ Configurações').map(menuGroup),
+  { label: '🚚 TMS', children: LOGISTICS.filter((g) => g.label.startsWith(TMS_PREFIX)).map(menuGroup) },
+  ...LOGISTICS.filter((g) => g.label === '⚙️ Configurações').map(menuGroup),
+];
 
 export function logisticsRoutes() {
   return [

@@ -1,11 +1,13 @@
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { type ModuleKey, useAuth } from '../lib/auth';
 import { FINANCE_MENU } from '../pages/finance';
 import { LOGISTICS_MENU } from '../pages/logistics';
 import { PURCHASING_MENU } from '../pages/purchasing';
 import { SALES_MENU } from '../pages/sales';
+import { MenuSearch, type SearchEntry } from './MenuSearch';
 import { Loading } from './ui';
+import { DOC_NAMES } from '../lib/format';
 
 /** Mapa de módulos do ERP. Os que ainda não existem aparecem como "brevemente". */
 type MenuItem = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; children?: MenuItem[] };
@@ -47,6 +49,36 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
       { to: '/configuracao?tab=testes', label: '🧪 Empresa de testes', role: 'ADMIN' },
     ],
   },
+];
+
+/** Separadores da Configuração (também aparecem na pesquisa) */
+const SETTINGS: Array<[string, string, string?]> = [
+  ['empresa', '🏢 Dados da empresa', 'nif morada logotipo'],
+  ['aparencia', '🎨 Aparência', 'cor tema'],
+  ['series', '🔢 Séries e ATCUD', 'numeracao documento'],
+  ['iva', '💯 Taxas de IVA', 'imposto isencao'],
+  ['familias', '🗂️ Famílias de artigos', 'subfamilia categoria'],
+  ['marcas', '🏷️ Marcas', 'sub-marca brand'],
+  ['parceiros', '🤝 Parceiros', 'fornecedor'],
+  ['viaturas', '🚚 Viaturas', 'matricula camiao carrinha'],
+  ['at', '🏛️ Comunicação AT', 'autoridade tributaria financas webservice'],
+  ['utilizadores', '👤 Utilizadores', 'senha password acesso'],
+  ['perfis', '🔐 Perfis e permissões', 'acesso'],
+  ['importar', '📥 Importar / exportar', 'excel ficheiro'],
+  ['auditoria', '📜 Registo de atividade', 'log historico'],
+  ['testes', '🧪 Empresa de testes', 'sandbox formacao demo'],
+];
+/** Atalhos para criar documentos */
+const NEW_DOCS: Array<[string, string]> = [
+  ['FT', 'fatura'],
+  ['FR', 'fatura recibo'],
+  ['FS', 'fatura simplificada'],
+  ['NC', 'nota credito'],
+  ['ND', 'nota debito'],
+  ['OR', 'orcamento proposta'],
+  ['NE', 'nota encomenda'],
+  ['GT', 'guia transporte'],
+  ['GR', 'guia remessa'],
 ];
 
 /** Módulo de permissões a que pertence cada endereço do menu */
@@ -102,10 +134,58 @@ export function Layout() {
     };
   }, []);
   const allowed = (i: MenuItem) => (!i.role || can(i.role)) && (!i.to || !moduleOf(i.to) || perm(moduleOf(i.to)!));
-  const groups = MODULES.map((g) => ({
-    ...g,
-    items: g.items.map((i) => (i.children ? { ...i, children: i.children.filter(allowed) } : i)).filter((i) => (i.children ? i.children.length > 0 : allowed(i))),
-  })).filter((g) => g.items.length);
+  // filtra recursivamente (submenus dentro de submenus, ex.: Logística › TMS › Dispatch)
+  const prune = (items: MenuItem[]): MenuItem[] =>
+    items.map((i) => (i.children ? { ...i, children: prune(i.children) } : i)).filter((i) => (i.children ? i.children.length > 0 : allowed(i)));
+  const groups = MODULES.map((g) => ({ ...g, items: prune(g.items) })).filter((g) => g.items.length);
+  const hasActive = (i: MenuItem): boolean => (!!i.to && isActive(i.to, pathname, search)) || !!i.children?.some(hasActive);
+  const renderItem = (i: MenuItem, path: string) => {
+    if (i.children) {
+      const key = `${path}›${i.label}`;
+      const subOpen = subs[key] ?? i.children.some(hasActive);
+      return (
+        <div key={key} className={`submenu-group${subOpen ? ' open' : ''}`}>
+          <button type="button" className="submenu-head" aria-expanded={subOpen} onClick={() => setSubs((m) => ({ ...m, [key]: !subOpen }))}>
+            {i.label} <span aria-hidden>▸</span>
+          </button>
+          {subOpen && <div className="submenu-children">{i.children.map((c) => renderItem(c, key))}</div>}
+        </div>
+      );
+    }
+    return i.to ? (
+      <NavLink key={i.label} to={i.to} role="menuitem" className={() => (isActive(i.to!, pathname, search) ? 'active' : '')}>
+        {i.label}
+      </NavLink>
+    ) : (
+      <span key={i.label} className="soon">
+        {i.label} <small>brevemente</small>
+      </span>
+    );
+  };
+  // índice da pesquisa: todos os menus que o utilizador pode ver, configuração e atalhos
+  const entries = useMemo(() => {
+    const out: SearchEntry[] = [];
+    const walk = (items: MenuItem[], where: string) => {
+      for (const i of items) {
+        if (i.children) walk(i.children, `${where} › ${i.label}`);
+        else if (i.to) out.push({ to: i.to, label: i.label, where });
+      }
+    };
+    for (const g of groups) walk(g.items, g.title);
+    if (perm('configuracao')) for (const [t, l, k] of SETTINGS) out.push({ to: `/configuracao?tab=${t}`, label: l, where: 'Configuração', keys: k });
+    if (perm('vendas'))
+      for (const [t, k] of NEW_DOCS)
+        out.push({
+          to: `/vendas/novo?type=${t}`,
+          label: `➕ Nova ${DOC_NAMES[t]?.toLowerCase() ?? t}`.replace('Nova orçamento', 'Novo orçamento'),
+          where: 'Vendas › Emitir documento',
+          keys: k,
+        });
+    if (perm('clientes')) out.push({ to: '/clientes', label: '🪪 Clientes', where: 'Vendas', keys: 'ficha cliente nif' });
+    if (perm('stocks')) out.push({ to: '/artigos', label: '🏷️ Artigos', where: 'Logística', keys: 'produto ficha artigo ean codigo barras' });
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups.length, company?.id, user?.id]);
   return (
     <div className="app">
       <header className="appbar">
@@ -128,6 +208,7 @@ export function Layout() {
             ) : (
               <strong>{company?.name}</strong>
             )}
+            <MenuSearch entries={entries} />
             {perm('configuracao') && (
               <NavLink
                 to="/configuracao"
@@ -145,7 +226,7 @@ export function Layout() {
         </div>
         <nav className="menu" ref={navRef} aria-label="Menu principal">
           {groups.map((g) => {
-            const active = g.items.some((i) => (i.to && isActive(i.to, pathname, search)) || i.children?.some((c) => c.to && isActive(c.to, pathname, search)));
+            const active = g.items.some(hasActive);
             // menus com uma só opção são ligação direta
             if (g.items.length === 1) {
               const i = g.items[0];
@@ -180,35 +261,7 @@ export function Layout() {
                 </button>
                 {isOpen && (
                   <div className={`submenu${alignRight ? ' right' : ''}`} role="menu">
-                    {g.items.map((i) =>
-                      i.children ? (
-                        (() => {
-                          const subOpen = subs[i.label] ?? i.children.some((c) => c.to && isActive(c.to, pathname, search));
-                          return (
-                            <div key={i.label} className={`submenu-group${subOpen ? ' open' : ''}`}>
-                              <button type="button" className="submenu-head" aria-expanded={subOpen} onClick={() => setSubs((m) => ({ ...m, [i.label]: !subOpen }))}>
-                                {i.label} <span aria-hidden>▸</span>
-                              </button>
-                              <div className="submenu-children">
-                                {i.children.map((c) => (
-                                  <NavLink key={c.label} to={c.to!} role="menuitem" className={() => (isActive(c.to!, pathname, search) ? 'active' : '')}>
-                                    {c.label}
-                                  </NavLink>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })()
-                      ) : i.to ? (
-                        <NavLink key={i.label} to={i.to} role="menuitem" className={() => (isActive(i.to!, pathname, search) ? 'active' : '')}>
-                          {i.label}
-                        </NavLink>
-                      ) : (
-                        <span key={i.label} className="soon">
-                          {i.label} <small>brevemente</small>
-                        </span>
-                      ),
-                    )}
+                    {g.items.map((i) => renderItem(i, g.title))}
                   </div>
                 )}
               </div>

@@ -83,7 +83,7 @@ const P = 'tms/';
 /** Grupos do TMS dentro do menu Logística */
 export const TMS: Group[] = [
   {
-    label: '🚚 TMS · Dashboard',
+    label: '🚚 TMS · 📊 Dashboard',
     items: [
       { path: `${P}control-tower`, label: '🗼 Transport Control Tower', element: <TmsTower /> },
       { path: `${P}operacoes`, label: '⏱️ Operações em tempo real', element: <TmsOps /> },
@@ -92,7 +92,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Ordens de transporte',
+    label: '🚚 TMS · 📋 Ordens de transporte',
     items: [
       {
         path: `${P}ordens`,
@@ -136,7 +136,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Planeamento e otimização',
+    label: '🚚 TMS · 🧠 Planeamento e otimização',
     items: [
       { path: `${P}planeamento`, label: '📅 Planeamento diário', element: <DailyPlan /> },
       { path: `${P}otimizacao`, label: '🧠 Otimização automática de rotas', element: <RouteOptimization /> },
@@ -154,7 +154,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Gestão de frota',
+    label: '🚚 TMS · 🚛 Gestão de frota',
     items: [
       { path: `${P}frota`, label: '🚛 Frota', element: <Vehicles /> },
       { path: `${P}viatura-360`, label: '🔭 Vehicle 360°', element: <Vehicle360 /> },
@@ -168,7 +168,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Motoristas',
+    label: '🚚 TMS · 🧑‍✈️ Motoristas',
     items: [
       { path: `${P}motoristas`, label: '🧑‍✈️ Ficha de motoristas', element: <Drivers /> },
       { path: `${P}horarios`, label: '🗓️ Disponibilidade e horários', element: <DriverShifts /> },
@@ -179,7 +179,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Transportadores externos',
+    label: '🚚 TMS · 🤝 Transportadores externos',
     items: [
       { path: `${P}transportadores`, label: '🤝 Ficha de transportadores', element: <CarriersList /> },
       { path: `${P}tarifas`, label: '📑 Contratos e tarifas', element: <Tariffs /> },
@@ -191,7 +191,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Gestão de cargas',
+    label: '🚚 TMS · 📦 Gestão de cargas',
     items: [
       { path: `${P}consolidacao-cargas`, label: '🧩 Consolidação', to: `/logistica/${P}consolidacao` },
       { path: `${P}distribuicao-viatura`, label: '🚛 Distribuição por viatura', element: <LoadByVehicle /> },
@@ -212,7 +212,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Dispatch',
+    label: '🚚 TMS · 🚦 Dispatch',
     items: [
       { path: `${P}rotas-hoje`, label: '🗓️ Rotas de hoje', element: <TripsList key="hoje" title="🗓️ Rotas de hoje" sub="Todas as viagens do dia" dated /> },
       { path: `${P}atribuicao-viaturas`, label: '🚛 Atribuição de viaturas', element: <Assignments key="v" mode="vehicle" /> },
@@ -238,7 +238,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Tracking',
+    label: '🚚 TMS · 🛰️ Tracking',
     items: [
       { path: `${P}gps`, label: '🛰️ Localização GPS', element: <GpsTracking /> },
       { path: `${P}estado-entregas`, label: '📦 Estado das entregas', element: <DeliveryStatus /> },
@@ -250,7 +250,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Comprovativos de entrega',
+    label: '🚚 TMS · ✍️ Comprovativos de entrega',
     items: [
       { path: `${P}epod`, label: '✍️ ePOD (motorista)', element: <EPod /> },
       {
@@ -293,7 +293,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Recolhas e devoluções',
+    label: '🚚 TMS · ↩️ Recolhas e devoluções',
     items: [
       {
         path: `${P}recolhas-programadas`,
@@ -319,7 +319,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Custos e liquidação',
+    label: '🚚 TMS · 💶 Custos e liquidação',
     items: [
       { path: `${P}custos-rota`, label: '🛣️ Custos por rota', element: <TransportCosts key="t" dim="byTrip" title="🛣️ Custos por rota" /> },
       { path: `${P}custos-viatura`, label: '🚛 Custos por viatura', element: <TransportCosts key="v" dim="byVehicle" title="🚛 Custos por viatura" /> },
@@ -331,7 +331,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Sustentabilidade',
+    label: '🚚 TMS · 🌍 Sustentabilidade',
     items: [
       { path: `${P}co2`, label: '🌍 Emissões de CO₂', element: <Sustainability key="co2" focus="co2" /> },
       { path: `${P}energia`, label: '🔋 Consumo energético', element: <Sustainability key="en" focus="energy" /> },
@@ -341,7 +341,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Transport Intelligence',
+    label: '🚚 TMS · 💡 Transport Intelligence',
     items: [
       { path: `${P}analise-distribuicao`, label: '🗺️ Análise de distribuição', element: <TransportIntel key="d" view="distribution" /> },
       { path: `${P}rentabilidade-rotas`, label: '💰 Rentabilidade de rotas', element: <TransportIntel key="r" view="routes" /> },
@@ -352,7 +352,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · IA',
+    label: '🚚 TMS · 🤖 IA',
     items: [
       { path: `${P}ia/rotas`, label: '🧠 Otimização preditiva de rotas', element: <AiRoutes /> },
       { path: `${P}ia/atrasos`, label: '⏰ Previsão de atrasos', element: <AiDelays /> },
@@ -363,7 +363,7 @@ export const TMS: Group[] = [
     ],
   },
   {
-    label: '🚚 TMS · Configurações',
+    label: '🚚 TMS · ⚙️ Configurações',
     items: [
       { path: `${P}zonas`, label: '🗺️ Zonas de distribuição', element: <Zones /> },
       { path: `${P}calendario`, label: '📅 Calendários e restrições', element: <TmsSettings key="c" section="calendar" /> },
