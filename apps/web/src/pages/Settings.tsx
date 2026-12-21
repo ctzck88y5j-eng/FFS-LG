@@ -16,7 +16,6 @@ type Tab =
   | 'iva'
   | 'vendedores'
   | 'marcas'
-  | 'armazens'
   | 'utilizadores'
   | 'perfis'
   | 'importar'
@@ -48,7 +47,6 @@ export function Settings() {
           ['familias', 'Famílias'],
           ['marcas', 'Marcas'],
           ['parceiros', 'Parceiros'],
-          ['armazens', 'Armazéns'],
           ['viaturas', 'Viaturas'],
           ['at', 'Comunicação AT'],
           ['utilizadores', 'Utilizadores'],
@@ -90,21 +88,6 @@ export function Settings() {
             ['productCodePrefix', 'Prefixo do código de artigo'],
           ]}
           blank={{ code: '', name: '', taxId: '', productCodePrefix: '', active: true }}
-        />
-      )}
-      {tab === 'armazens' && (
-        <SimpleCrud
-          endpoint="/inventory/warehouses"
-          title="armazém"
-          fields={[
-            ['code', 'Código'],
-            ['name', 'Nome'],
-            ['address', 'Morada'],
-          ]}
-          flags={[['isDefault', 'Armazém por omissão']]}
-          selects={[['carrierId', 'Gerido por operador logístico', '/carriers']]}
-          hint="Se um armazém for gerido por um operador logístico, as guias e faturas que saem desse armazém ficam atribuídas ao operador e entram na lista de expedições a enviar-lhe."
-          blank={{ code: '', name: '', address: '', isDefault: false, active: true, carrierId: '' }}
         />
       )}
       {tab === 'viaturas' && (

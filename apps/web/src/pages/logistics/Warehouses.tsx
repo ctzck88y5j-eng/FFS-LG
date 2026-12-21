@@ -1,7 +1,8 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { fmtInt, fmtPct, Kpi, KpiGrid } from '../../components/charts';
 import { DataTable, Field, Modal, PageHead, useAction } from '../../components/ui';
-import { post, put } from '../../lib/api';
+import { get, post, put } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { eur } from '../../lib/format';
 import { Bar, PctBar, q2, useWarehouses, useWms, useWmsRefresh, WhSelect, ZONE_TYPES } from './common';
@@ -9,17 +10,41 @@ import { Bar, PctBar, q2, useWarehouses, useWms, useWmsRefresh, WhSelect, ZONE_T
 // ───────────── Armazéns ─────────────
 
 export function WmsWarehouses() {
+  const { can } = useAuth();
+  const qc = useQueryClient();
   const { data } = useWms<any[]>('/wms/warehouses');
+  const { data: carriers = [] } = useQuery<any[]>({ queryKey: ['/carriers'], queryFn: () => get('/carriers') });
+  const [edit, setEdit] = useState<any>(null);
+  const { run, busy } = useAction();
+  const refresh = useWmsRefresh();
+  const save = () =>
+    run(async () => {
+      const { id, code, name, address, isDefault, active, carrierId } = edit;
+      const body = { code, name, address: address ?? '', isDefault: !!isDefault, active: active !== false, carrierId: carrierId || null };
+      await (id ? put(`/inventory/warehouses/${id}`, body) : post('/inventory/warehouses', body));
+      setEdit(null);
+      refresh();
+      qc.invalidateQueries({ queryKey: ['/inventory/warehouses'] });
+    }, 'Armazém guardado');
   return (
     <>
-      <PageHead title="🏭 Armazéns" sub="Vários armazéns, com zonas, posições, cais e stock de cada um. Os armazéns criam-se nas Configurações." />
+      <PageHead title="🏭 Armazéns" sub="Vários armazéns, com zonas, posições, cais e stock de cada um. Clique num armazém para o alterar.">
+        {can('MANAGER') && (
+          <button className="btn primary" onClick={() => setEdit({ code: '', name: '', address: '', isDefault: !(data ?? []).length, active: true, carrierId: '' })}>
+            + Armazém
+          </button>
+        )}
+      </PageHead>
       <DataTable
         rows={data}
         exportTitle="Armazéns"
+        empty="Ainda não há armazéns. Crie o primeiro em «+ Armazém»."
+        onRow={can('MANAGER') ? (w: any) => setEdit({ ...w, carrierId: w.carrierId ?? '' }) : undefined}
         columns={[
           { h: 'Código', r: (w: any) => <strong>{w.code}</strong> },
           { h: 'Nome', r: (w: any) => `${w.name}${w.isDefault ? ' ⭐' : ''}${w.active ? '' : ' (inativo)'}` },
           { h: 'Morada', r: (w: any) => w.address ?? '' },
+          { h: 'Operador', r: (w: any) => carriers.find((c) => c.id === w.carrierId)?.name ?? '' },
           { h: 'Zonas', r: (w: any) => w.zones, num: true },
           { h: 'Posições', r: (w: any) => w.bins, num: true },
           { h: 'Ocupadas', r: (w: any) => <PctBar value={w.bins ? Math.round((w.usedBins / w.bins) * 100) : 0} />, w: 140 },
@@ -30,6 +55,49 @@ export function WmsWarehouses() {
           { h: 'Valor', r: (w: any) => eur(w.value), num: true },
         ]}
       />
+      {edit && (
+        <Modal
+          title={edit.id ? `Armazém ${edit.code}` : 'Novo armazém'}
+          onClose={() => setEdit(null)}
+          footer={
+            <button className="btn primary" disabled={busy || !edit.code || !edit.name} onClick={save}>
+              Guardar
+            </button>
+          }
+        >
+          <div className="form-grid">
+            <Field label="Código">
+              <input value={edit.code} maxLength={20} onChange={(e) => setEdit({ ...edit, code: e.target.value.toUpperCase() })} />
+            </Field>
+            <Field label="Nome">
+              <input value={edit.name} maxLength={200} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+            </Field>
+            <Field label="Morada (ponto de partida das rotas)">
+              <input value={edit.address ?? ''} maxLength={200} onChange={(e) => setEdit({ ...edit, address: e.target.value })} />
+            </Field>
+            <Field label="Gerido por operador logístico">
+              <select value={edit.carrierId ?? ''} onChange={(e) => setEdit({ ...edit, carrierId: e.target.value })}>
+                <option value="">— Não (armazém próprio)</option>
+                {carriers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <label className="check">
+              <input type="checkbox" checked={!!edit.isDefault} onChange={(e) => setEdit({ ...edit, isDefault: e.target.checked })} /> Armazém por omissão
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={edit.active !== false} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Ativo
+            </label>
+          </div>
+          <p className="muted small mt">
+            Se o armazém for gerido por um operador logístico, as guias e faturas que saem dele ficam atribuídas ao operador e entram na lista de expedições a enviar-lhe. Depois de
+            criar o armazém, defina as zonas, as posições e os cais nas páginas seguintes deste menu.
+          </p>
+        </Modal>
+      )}
     </>
   );
 }

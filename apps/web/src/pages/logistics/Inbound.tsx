@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { DataTable, Field, Loading, Modal, PageHead, PrintPage, ProductPicker, type ProductRef, SupplierPicker, type SupplierRef, Tabs, useAction } from '../../components/ui';
 import { get, post } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { eur, localDateTime } from '../../lib/format';
+import { eur, localDateTime, toDate } from '../../lib/format';
 import { Bar, d2, hm, q2, St, useWarehouses, useWms, useWmsRefresh, WhSelect } from './common';
 
 const FLOW = ['PREVISTA', 'AGENDADA', 'DESCARGA', 'CONFERIDA', 'QUALIDADE', 'ARRUMACAO', 'FECHADA'];
@@ -326,7 +326,7 @@ export function ReceiptView() {
               <button
                 className="btn"
                 disabled={busy}
-                onClick={() => setSched({ scheduledAt: r.scheduledAt ? localDateTime(new Date(r.scheduledAt)) : localDateTime(), dockId: r.dockId ?? '', durationMin: 60 })}
+                onClick={() => setSched({ scheduledAt: r.scheduledAt ? localDateTime(toDate(r.scheduledAt)) : localDateTime(), dockId: r.dockId ?? '', durationMin: 60 })}
               >
                 📅 Agendar descarga
               </button>

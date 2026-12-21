@@ -15,6 +15,13 @@ import { WmsResourcesService } from '../modules/wms/resources';
 import { WmsStockService } from '../modules/wms/stock';
 import { WmsYardService } from '../modules/wms/yard';
 import { seedWms } from './demo-wms';
+import { seedTms } from './demo-tms';
+import { TmsCarriersService } from '../modules/tms/carriers';
+import { TmsCore } from '../modules/tms/core';
+import { TmsFleetService } from '../modules/tms/fleet';
+import { TmsOrdersService } from '../modules/tms/orders';
+import { TmsPlanningService } from '../modules/tms/planning';
+import { TmsSettingsService } from '../modules/tms/settings';
 import { randomUUID } from 'node:crypto';
 import { Controller, Injectable, Post } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
@@ -271,6 +278,12 @@ export class DemoDataService {
     private readonly wmsResources: WmsResourcesService,
     private readonly wmsYard: WmsYardService,
     private readonly wmsInbound: WmsInboundService,
+    private readonly tmsCore: TmsCore,
+    private readonly tmsOrders: TmsOrdersService,
+    private readonly tmsPlanning: TmsPlanningService,
+    private readonly tmsFleet: TmsFleetService,
+    private readonly tmsCarriers: TmsCarriersService,
+    private readonly tmsSettings: TmsSettingsService,
   ) {}
 
   /** Exemplos das Vendas: canais, grupos e tabelas de preços, campanha, contratos e rappel, territórios, oportunidades, devoluções e reclamações */
@@ -1875,6 +1888,12 @@ export class DemoDataService {
     await this.seedSales(companyId, user, end);
     await seedWms(
       { core: this.wmsCore, layout: this.wmsLayout, stock: this.wmsStock, resources: this.wmsResources, yard: this.wmsYard, inbound: this.wmsInbound },
+      companyId,
+      user,
+      today,
+    );
+    await seedTms(
+      { core: this.tmsCore, orders: this.tmsOrders, planning: this.tmsPlanning, fleet: this.tmsFleet, carriers: this.tmsCarriers, settings: this.tmsSettings },
       companyId,
       user,
       today,

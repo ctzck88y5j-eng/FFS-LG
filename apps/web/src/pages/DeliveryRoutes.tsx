@@ -339,8 +339,8 @@ export function DeliveryRouteView() {
         </div>
         {r.originFromCompany && (
           <div className="alert warn mt">
-            O armazém{r.warehouseName ? ` ${r.warehouseName}` : ''} não tem morada: a rota está a partir da morada da empresa. Indique a morada do armazém em Configuração ›
-            Armazéns e volte a ordenar.
+            O armazém{r.warehouseName ? ` ${r.warehouseName}` : ''} não tem morada: a rota está a partir da morada da empresa. Indique a morada do armazém em Logística › Armazéns e
+            volte a ordenar.
           </div>
         )}
         {warning && <div className="alert warn mt">{warning}</div>}

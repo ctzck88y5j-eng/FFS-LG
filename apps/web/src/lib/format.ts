@@ -36,7 +36,20 @@ export const DOC_NAMES: Record<string, string> = {
 export const pcode = (d: { documentType?: string; subtype?: string | null }) => d.subtype || d.documentType || '';
 export const MOVEMENT_TYPES = ['GT', 'GR', 'GA', 'GD'];
 export const DELIVERY: Record<string, string> = { PENDING: 'Por expedir', IN_TRANSIT: 'Em trânsito', DELIVERED: 'Entregue', FAILED: 'Não entregue' };
-export const dmyhm = (v?: string | null) => (v ? new Date(v).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }) : '');
+/** Data/hora vinda da BD ("2026-12-21 14:40:19.18+00") → Date. O Safari não aceita o espaço nem o fuso "+00". */
+export const toDate = (v: string | number | Date) => {
+  if (v instanceof Date || typeof v === 'number') return new Date(v);
+  const raw = String(v).trim();
+  const s = /\d:\d{2}/.test(raw)
+    ? raw
+        .replace(' ', 'T')
+        .replace(/([+-]\d{2})$/, '$1:00')
+        .replace(/([+-]\d{2})(\d{2})$/, '$1:$2')
+    : raw;
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? new Date(String(v)) : d;
+};
+export const dmyhm = (v?: string | null) => (v ? toDate(v).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }) : '');
 /** datetime-local (hora local) a partir de um Date */
 export const localDateTime = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 export const PAYMENT: Record<string, string> = {

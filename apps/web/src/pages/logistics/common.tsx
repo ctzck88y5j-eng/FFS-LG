@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Badge, Field } from '../../components/ui';
 import { get, qs } from '../../lib/api';
-import { dmy, qty } from '../../lib/format';
+import { dmy, qty, toDate } from '../../lib/format';
 
 /** Pedido GET ao WMS com cache por endereço e parâmetros */
 export function useWms<T = any>(path: string, params: Record<string, string | number | boolean | undefined | null> = {}, enabled = true) {
@@ -172,7 +172,7 @@ export const MOVE_KINDS: Record<string, string> = {
 
 export const q2 = (v: unknown) => (v == null ? '—' : qty(v));
 export const d2 = (v?: string | null) => (v ? dmy(String(v).slice(0, 10)) : '—');
-export const hm = (v?: string | null) => (v ? new Date(v).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+export const hm = (v?: string | null) => (v ? toDate(v).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }) : '—');
 export const mins = (v?: number | null) => (v == null ? '—' : v >= 60 ? `${Math.floor(v / 60)} h ${v % 60} min` : `${v} min`);
 
 /** Lista de alertas do WMS (com nível) */

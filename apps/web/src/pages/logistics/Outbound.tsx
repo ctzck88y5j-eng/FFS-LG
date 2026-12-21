@@ -5,7 +5,7 @@ import { fmtInt, fmtQty, Kpi, KpiGrid, Meter } from '../../components/charts';
 import { DataTable, Field, Loading, Modal, PageHead, PrintPage, Tabs, useAction } from '../../components/ui';
 import { del, get, post, put } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { eur, today } from '../../lib/format';
+import { eur, toDate, today } from '../../lib/format';
 import { Bar, d2, hm, PctBar, q2, St, useWarehouses, useWms, useWmsRefresh } from './common';
 
 const STRATEGIES: Record<string, string> = {
@@ -1008,7 +1008,7 @@ export function DockPlan() {
             <PctBar value={d.occupancyPct} />
             {d.visits.map((v: any) => (
               <div key={v.id} className="small" style={{ marginTop: 4 }}>
-                {v.scheduledAt ? new Date(v.scheduledAt).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }) : '—'} ·{' '}
+                {v.scheduledAt ? toDate(v.scheduledAt).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }) : '—'} ·{' '}
                 {v.kind === 'DESCARGA' ? '⬇️ descarga' : '⬆️ carga'} · {v.plate || v.carrier || '—'} <St s={v.status} />
               </div>
             ))}

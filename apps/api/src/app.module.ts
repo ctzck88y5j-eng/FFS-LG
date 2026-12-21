@@ -20,6 +20,7 @@ import { SalesModule } from './modules/sales/sales.module';
 import { TreasuryModule } from './modules/treasury/treasury.module';
 import { FinanceModule } from './modules/finance/finance.module';
 import { WmsModule } from './modules/wms/wms.module';
+import { TmsModule } from './modules/tms/tms.module';
 
 /**
  * Módulos do ERP. Novos módulos (contabilidade, ...) entram aqui,
@@ -46,6 +47,7 @@ import { WmsModule } from './modules/wms/wms.module';
     CorrectionsModule,
     AnalyticsModule,
     WmsModule,
+    TmsModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })

@@ -72,8 +72,8 @@ function Shipments({ onCreate }: { onCreate: () => void }) {
           </button>
         </p>
         <p className="muted">
-          Depois pode associar um armazém ao operador (Configuração → Armazéns) para que tudo o que sai desse armazém lhe seja atribuído automaticamente, ou escolher o
-          transportador em cada guia.
+          Depois pode associar um armazém ao operador (Logística → Armazéns) para que tudo o que sai desse armazém lhe seja atribuído automaticamente, ou escolher o transportador
+          em cada guia.
         </p>
       </div>
     );

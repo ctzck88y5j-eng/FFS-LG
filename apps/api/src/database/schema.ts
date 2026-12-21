@@ -2972,3 +2972,386 @@ export const wmsSettings = pgTable('wms_settings', {
   initialized: boolean('initialized').notNull().default(false),
   updatedAt: updatedAt(),
 });
+
+// ───────────────────────────── TMS — gestão de transportes ─────────────────────────────
+
+/** Viaturas: dados de frota (o resto está em vehicles) */
+export const tmsVehicles = pgTable('tms_vehicles', {
+  vehicleId: uuid('vehicle_id')
+    .primaryKey()
+    .references(() => vehicles.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  /** CARRINHA, LIGEIRO, PESADO, TRATOR, FRIO */
+  type: varchar('type', { length: 12 }).notNull().default('CARRINHA'),
+  /** GASOLEO, GASOLINA, ELETRICO, HIBRIDO, GPL */
+  fuel: varchar('fuel', { length: 10 }).notNull().default('GASOLEO'),
+  /** Consumo médio: L/100 km (ou kWh/100 km nos elétricos) */
+  consumption: numeric('consumption', { precision: 6, scale: 2 }).notNull().default('0'),
+  pallets: integer('pallets').notNull().default(0),
+  odometer: integer('odometer').notNull().default(0),
+  /** DISPONIVEL, ROTA, OFICINA, INATIVO */
+  status: varchar('status', { length: 10 }).notNull().default('DISPONIVEL'),
+  costPerKm: numeric('cost_per_km', { precision: 8, scale: 3 }).notNull().default('0'),
+  /** Validade do seguro, IPO, IUC, tacógrafo, licença comunitária */
+  insuranceExpiry: date('insurance_expiry', { mode: 'string' }),
+  inspectionExpiry: date('inspection_expiry', { mode: 'string' }),
+  taxExpiry: date('tax_expiry', { mode: 'string' }),
+  tachographExpiry: date('tachograph_expiry', { mode: 'string' }),
+  licenseExpiry: date('license_expiry', { mode: 'string' }),
+  nextServiceKm: integer('next_service_km'),
+  nextServiceDate: date('next_service_date', { mode: 'string' }),
+  serviceEveryKm: integer('service_every_km').notNull().default(30000),
+  /** Pneus: [{position, brand, mountedAt, mountedKm, treadMm}] */
+  tyres: jsonb('tyres').$type<Array<Record<string, unknown>>>().notNull().default([]),
+  notes: text('notes').notNull().default(''),
+  updatedAt: updatedAt(),
+});
+
+/** Registo da viatura: abastecimentos, manutenções, inspeções, seguros, pneus, avarias, portagens */
+export const tmsVehicleEvents = pgTable(
+  'tms_vehicle_events',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    vehicleId: uuid('vehicle_id')
+      .notNull()
+      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    date: date('date', { mode: 'string' }).notNull(),
+    kind: varchar('kind', { length: 16 }).notNull(),
+    odometer: integer('odometer'),
+    liters: numeric('liters', { precision: 10, scale: 2 }).notNull().default('0'),
+    amount: money('amount'),
+    description: text('description').notNull().default(''),
+    tripId: uuid('trip_id'),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('tms_vehicle_events_idx').on(t.vehicleId, t.date)],
+);
+
+/** Motoristas */
+export const tmsDrivers = pgTable(
+  'tms_drivers',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 120 }).notNull(),
+    employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
+    userId: uuid('user_id'),
+    phone: varchar('phone', { length: 30 }).notNull().default(''),
+    licenseNumber: varchar('license_number', { length: 30 }).notNull().default(''),
+    licenseCategories: varchar('license_categories', { length: 30 }).notNull().default('B'),
+    licenseExpiry: date('license_expiry', { mode: 'string' }),
+    /** Cartão de condutor (tacógrafo), CAM/CQM, exame médico, ADR */
+    cardExpiry: date('card_expiry', { mode: 'string' }),
+    cqmExpiry: date('cqm_expiry', { mode: 'string' }),
+    medicalExpiry: date('medical_expiry', { mode: 'string' }),
+    adrExpiry: date('adr_expiry', { mode: 'string' }),
+    /** DISPONIVEL, ROTA, FOLGA, FERIAS, BAIXA */
+    status: varchar('status', { length: 10 }).notNull().default('DISPONIVEL'),
+    shiftStart: varchar('shift_start', { length: 5 }).notNull().default('08:00'),
+    shiftEnd: varchar('shift_end', { length: 5 }).notNull().default('17:00'),
+    costPerHour: numeric('cost_per_hour', { precision: 8, scale: 2 }).notNull().default('0'),
+    vehicleId: uuid('vehicle_id').references(() => vehicles.id, { onDelete: 'set null' }),
+    /** Formações: [{name, date, expiry}] */
+    trainings: jsonb('trainings').$type<Array<Record<string, unknown>>>().notNull().default([]),
+    notes: text('notes').notNull().default(''),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('tms_drivers_code_uq').on(t.companyId, t.code)],
+);
+
+/** Tempos de condução, trabalho e descanso */
+export const tmsDriverLogs = pgTable(
+  'tms_driver_logs',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    driverId: uuid('driver_id')
+      .notNull()
+      .references(() => tmsDrivers.id, { onDelete: 'cascade' }),
+    /** CONDUCAO, TRABALHO, DISPONIBILIDADE, DESCANSO */
+    kind: varchar('kind', { length: 16 }).notNull(),
+    startAt: timestamp('start_at', { withTimezone: true }).notNull(),
+    endAt: timestamp('end_at', { withTimezone: true }).notNull(),
+    tripId: uuid('trip_id'),
+    notes: varchar('notes', { length: 300 }).notNull().default(''),
+  },
+  (t) => [index('tms_driver_logs_idx').on(t.driverId, t.startAt)],
+);
+
+/** Zonas de distribuição (por códigos postais) com dias de entrega */
+export const tmsZones = pgTable(
+  'tms_zones',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    /** Prefixos ou intervalos de código postal: ["4000-4499", "45"] */
+    postalRanges: jsonb('postal_ranges').$type<string[]>().notNull().default([]),
+    /** Dias de entrega (1 = segunda … 7 = domingo) */
+    weekdays: jsonb('weekdays').$type<number[]>().notNull().default([1, 2, 3, 4, 5]),
+    cutoff: varchar('cutoff', { length: 5 }).notNull().default('16:00'),
+    leadDays: integer('lead_days').notNull().default(1),
+    color: varchar('color', { length: 9 }).notNull().default('#a9b58a'),
+    active: boolean('active').notNull().default(true),
+  },
+  (t) => [uniqueIndex('tms_zones_code_uq').on(t.companyId, t.code)],
+);
+
+/** Viagens (rotas planeadas): viatura, motorista ou transportador, ordens por ordem de entrega */
+export const tmsTrips = pgTable(
+  'tms_trips',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    date: date('date', { mode: 'string' }).notNull(),
+    /** PLANEADA, ATRIBUIDA, CARREGADA, EXECUCAO, CONCLUIDA, ANULADA */
+    status: varchar('status', { length: 10 }).notNull().default('PLANEADA'),
+    vehicleId: uuid('vehicle_id').references(() => vehicles.id, { onDelete: 'set null' }),
+    driverId: uuid('driver_id').references(() => tmsDrivers.id, { onDelete: 'set null' }),
+    /** Subcontratada a um transportador */
+    carrierId: uuid('carrier_id').references(() => carriers.id, { onDelete: 'set null' }),
+    warehouseId: uuid('warehouse_id').references(() => warehouses.id, { onDelete: 'set null' }),
+    zoneId: uuid('zone_id').references(() => tmsZones.id, { onDelete: 'set null' }),
+    origin: varchar('origin', { length: 300 }).notNull().default(''),
+    originPostalCode: varchar('origin_postal_code', { length: 20 }).notNull().default(''),
+    originCity: varchar('origin_city', { length: 100 }).notNull().default(''),
+    plannedStart: timestamp('planned_start', { withTimezone: true }),
+    plannedEnd: timestamp('planned_end', { withTimezone: true }),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    plannedKm: numeric('planned_km', { precision: 10, scale: 1 }).notNull().default('0'),
+    emptyKm: numeric('empty_km', { precision: 10, scale: 1 }).notNull().default('0'),
+    startOdometer: integer('start_odometer'),
+    endOdometer: integer('end_odometer'),
+    weightKg: numeric('weight_kg', { precision: 12, scale: 2 }).notNull().default('0'),
+    volumeM3: numeric('volume_m3', { precision: 10, scale: 2 }).notNull().default('0'),
+    pallets: integer('pallets').notNull().default(0),
+    fuelL: numeric('fuel_l', { precision: 10, scale: 2 }).notNull().default('0'),
+    fuelCost: money('fuel_cost'),
+    tolls: money('tolls'),
+    otherCosts: money('other_costs'),
+    carrierCost: money('carrier_cost'),
+    co2Kg: numeric('co2_kg', { precision: 10, scale: 2 }).notNull().default('0'),
+    /** Mapa de entregas de onde veio (mapas existentes) */
+    deliveryRouteId: uuid('delivery_route_id').references(() => deliveryRoutes.id, { onDelete: 'set null' }),
+    /** Última posição GPS conhecida */
+    lastLat: numeric('last_lat', { precision: 9, scale: 6 }),
+    lastLng: numeric('last_lng', { precision: 9, scale: 6 }),
+    lastPositionAt: timestamp('last_position_at', { withTimezone: true }),
+    notes: text('notes').notNull().default(''),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('tms_trips_number_uq').on(t.companyId, t.number), index('tms_trips_date_idx').on(t.companyId, t.date)],
+);
+
+/** Ordens de transporte: entregas, recolhas, transferências, devoluções e retorno de embalagens */
+export const tmsOrders = pgTable(
+  'tms_orders',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    /** ENTREGA, RECOLHA, TRANSFERENCIA, DEVOLUCAO, EMBALAGENS */
+    kind: varchar('kind', { length: 14 }).notNull().default('ENTREGA'),
+    /** PENDENTE, PLANEADA, ATRIBUIDA, EXECUCAO, ENTREGUE, PARCIAL, RECUSADA, FALHADA, ANULADA */
+    status: varchar('status', { length: 10 }).notNull().default('PENDENTE'),
+    customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'set null' }),
+    supplierId: uuid('supplier_id').references(() => suppliers.id, { onDelete: 'set null' }),
+    documentId: uuid('document_id').references(() => documents.id, { onDelete: 'set null' }),
+    purchaseId: uuid('purchase_id').references(() => purchaseDocuments.id, { onDelete: 'set null' }),
+    warehouseId: uuid('warehouse_id').references(() => warehouses.id, { onDelete: 'set null' }),
+    toWarehouseId: uuid('to_warehouse_id').references(() => warehouses.id, { onDelete: 'set null' }),
+    reference: varchar('reference', { length: 60 }).notNull().default(''),
+    originName: varchar('origin_name', { length: 200 }).notNull().default(''),
+    originAddress: varchar('origin_address', { length: 200 }).notNull().default(''),
+    originPostalCode: varchar('origin_postal_code', { length: 20 }).notNull().default(''),
+    originCity: varchar('origin_city', { length: 100 }).notNull().default(''),
+    destName: varchar('dest_name', { length: 200 }).notNull().default(''),
+    destAddress: varchar('dest_address', { length: 200 }).notNull().default(''),
+    destPostalCode: varchar('dest_postal_code', { length: 20 }).notNull().default(''),
+    destCity: varchar('dest_city', { length: 100 }).notNull().default(''),
+    contact: varchar('contact', { length: 120 }).notNull().default(''),
+    phone: varchar('phone', { length: 30 }).notNull().default(''),
+    date: date('date', { mode: 'string' }).notNull(),
+    windowStart: varchar('window_start', { length: 5 }).notNull().default(''),
+    windowEnd: varchar('window_end', { length: 5 }).notNull().default(''),
+    /** 1 urgente … 3 normal */
+    priority: integer('priority').notNull().default(3),
+    weightKg: numeric('weight_kg', { precision: 12, scale: 2 }).notNull().default('0'),
+    volumeM3: numeric('volume_m3', { precision: 10, scale: 3 }).notNull().default('0'),
+    pallets: integer('pallets').notNull().default(0),
+    packages: integer('packages').notNull().default(0),
+    value: money('value'),
+    zoneId: uuid('zone_id').references(() => tmsZones.id, { onDelete: 'set null' }),
+    tripId: uuid('trip_id').references(() => tmsTrips.id, { onDelete: 'set null' }),
+    seq: integer('seq').notNull().default(0),
+    eta: timestamp('eta', { withTimezone: true }),
+    legKm: numeric('leg_km', { precision: 10, scale: 1 }).notNull().default('0'),
+    /** Comprovativo de entrega (ePOD) */
+    arrivedAt: timestamp('arrived_at', { withTimezone: true }),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    receivedBy: varchar('received_by', { length: 120 }).notNull().default(''),
+    signature: text('signature'),
+    photo: text('photo'),
+    podLat: numeric('pod_lat', { precision: 9, scale: 6 }),
+    podLng: numeric('pod_lng', { precision: 9, scale: 6 }),
+    deliveredQtyPct: integer('delivered_qty_pct'),
+    /** Incidência: DANO, FALTA, RECUSA, AUSENTE, MORADA, ATRASO, OUTRA */
+    incident: varchar('incident', { length: 10 }).notNull().default(''),
+    incidentNotes: text('incident_notes').notNull().default(''),
+    attempts: integer('attempts').notNull().default(0),
+    /** Retorno de paletes e embalagens recolhidas */
+    returnPallets: integer('return_pallets').notNull().default(0),
+    returnPackages: integer('return_packages').notNull().default(0),
+    /** Reentrega de uma ordem falhada */
+    parentId: uuid('parent_id'),
+    carrierId: uuid('carrier_id').references(() => carriers.id, { onDelete: 'set null' }),
+    trackingNumber: varchar('tracking_number', { length: 60 }).notNull().default(''),
+    carrierCost: money('carrier_cost'),
+    /** Valor de transporte cobrado ao cliente */
+    price: money('price'),
+    notes: text('notes').notNull().default(''),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('tms_orders_number_uq').on(t.companyId, t.number),
+    index('tms_orders_status_idx').on(t.companyId, t.status, t.date),
+    index('tms_orders_trip_idx').on(t.tripId),
+    index('tms_orders_doc_idx').on(t.documentId),
+  ],
+);
+
+/** Tracking: posições GPS e acontecimentos (partida, chegada, entrega, falha, desvio, atraso, geofence) */
+export const tmsEvents = pgTable(
+  'tms_events',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    tripId: uuid('trip_id').references(() => tmsTrips.id, { onDelete: 'cascade' }),
+    orderId: uuid('order_id').references(() => tmsOrders.id, { onDelete: 'cascade' }),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    kind: varchar('kind', { length: 14 }).notNull(),
+    lat: numeric('lat', { precision: 9, scale: 6 }),
+    lng: numeric('lng', { precision: 9, scale: 6 }),
+    speedKmh: integer('speed_kmh'),
+    notes: varchar('notes', { length: 500 }).notNull().default(''),
+  },
+  (t) => [index('tms_events_trip_idx').on(t.tripId, t.at)],
+);
+
+/** Tarifários: dos transportadores (carrierId) ou próprios, cobrados aos clientes (carrierId nulo) */
+export const tmsTariffs = pgTable('tms_tariffs', {
+  id: id(),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  carrierId: uuid('carrier_id').references(() => carriers.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 100 }).notNull(),
+  zoneId: uuid('zone_id').references(() => tmsZones.id, { onDelete: 'set null' }),
+  /** KG, PALETE, VOLUME, ENTREGA, VIAGEM, KM */
+  basis: varchar('basis', { length: 8 }).notNull().default('KG'),
+  minQty: numeric('min_qty', { precision: 12, scale: 2 }).notNull().default('0'),
+  maxQty: numeric('max_qty', { precision: 12, scale: 2 }).notNull().default('0'),
+  price: numeric('price', { precision: 12, scale: 4 }).notNull().default('0'),
+  fixed: money('fixed'),
+  minCharge: money('min_charge'),
+  fuelPct: numeric('fuel_pct', { precision: 6, scale: 2 }).notNull().default('0'),
+  transitDays: integer('transit_days').notNull().default(1),
+  validFrom: date('valid_from', { mode: 'string' }),
+  validTo: date('valid_to', { mode: 'string' }),
+  /** Contrato: referência, nível de serviço, prazo de pagamento */
+  contractRef: varchar('contract_ref', { length: 60 }).notNull().default(''),
+  slaPct: numeric('sla_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+  paymentDays: integer('payment_days').notNull().default(30),
+  active: boolean('active').notNull().default(true),
+  createdAt: createdAt(),
+});
+
+/** Pedidos de cotação a transportadores, com as respostas para comparar */
+export const tmsQuotes = pgTable(
+  'tms_quotes',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    date: date('date', { mode: 'string' }).notNull(),
+    /** ABERTO, ADJUDICADO, ANULADO */
+    status: varchar('status', { length: 10 }).notNull().default('ABERTO'),
+    description: varchar('description', { length: 300 }).notNull().default(''),
+    orderIds: jsonb('order_ids').$type<string[]>().notNull().default([]),
+    weightKg: numeric('weight_kg', { precision: 12, scale: 2 }).notNull().default('0'),
+    pallets: integer('pallets').notNull().default(0),
+    origin: varchar('origin', { length: 200 }).notNull().default(''),
+    destination: varchar('destination', { length: 200 }).notNull().default(''),
+    neededBy: date('needed_by', { mode: 'string' }),
+    /** [{carrierId, price, transitDays, notes, receivedAt}] */
+    responses: jsonb('responses').$type<Array<Record<string, unknown>>>().notNull().default([]),
+    chosenCarrierId: uuid('chosen_carrier_id').references(() => carriers.id, { onDelete: 'set null' }),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('tms_quotes_number_uq').on(t.companyId, t.number)],
+);
+
+/** Faturas de transportadores: conferência contra o esperado e liquidação */
+export const tmsCarrierInvoices = pgTable('tms_carrier_invoices', {
+  id: id(),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  carrierId: uuid('carrier_id')
+    .notNull()
+    .references(() => carriers.id, { onDelete: 'cascade' }),
+  reference: varchar('reference', { length: 60 }).notNull(),
+  date: date('date', { mode: 'string' }).notNull(),
+  periodFrom: date('period_from', { mode: 'string' }),
+  periodTo: date('period_to', { mode: 'string' }),
+  amount: money('amount'),
+  expected: money('expected'),
+  /** PENDENTE, CONFERIDA, DIVERGENTE, LIQUIDADA */
+  status: varchar('status', { length: 10 }).notNull().default('PENDENTE'),
+  orderIds: jsonb('order_ids').$type<string[]>().notNull().default([]),
+  tripIds: jsonb('trip_ids').$type<string[]>().notNull().default([]),
+  notes: text('notes').notNull().default(''),
+  paidAt: date('paid_at', { mode: 'string' }),
+  createdBy: uuid('created_by'),
+  createdAt: createdAt(),
+});
+
+/** Configurações do TMS */
+export const tmsSettings = pgTable('tms_settings', {
+  companyId: uuid('company_id')
+    .primaryKey()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  rules: jsonb('rules').$type<Record<string, unknown>>().notNull().default({}),
+  calendar: jsonb('calendar').$type<Record<string, unknown>>().notNull().default({}),
+  automations: jsonb('automations').$type<Record<string, unknown>>().notNull().default({}),
+  costs: jsonb('costs').$type<Record<string, unknown>>().notNull().default({}),
+  updatedAt: updatedAt(),
+});
