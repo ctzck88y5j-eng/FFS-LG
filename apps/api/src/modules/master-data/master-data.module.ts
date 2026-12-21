@@ -11,6 +11,7 @@ import { ProductsController, ProductsService } from './products';
 import { BrandsController, BrandsService, PartnersController, PartnersService, SalespeopleController, SalespeopleService } from './salespeople-brands';
 import { TaxesController, TaxesService } from './taxes';
 import { ViesController, ViesService } from './vies';
+import { PostalCodesController, PostalCodesService } from './postal-codes';
 
 @Module({
   controllers: [
@@ -28,6 +29,7 @@ import { ViesController, ViesService } from './vies';
     ImportController,
     ImportHistoryController,
     ViesController,
+    PostalCodesController,
   ],
   providers: [
     ExportService,
@@ -44,6 +46,7 @@ import { ViesController, ViesService } from './vies';
     ImportService,
     ImportHistoryService,
     ViesService,
+    PostalCodesService,
   ],
   exports: [CustomersService, CustomerSitesService, VehiclesService, ProductsService, FamiliesService],
 })

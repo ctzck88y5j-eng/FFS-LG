@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PostalCodeField } from '../components/PostalCodeField';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { del, get, post, put, qs } from '../lib/api';
@@ -102,9 +103,7 @@ export function CustomerForm({ initial, onClose, onSaved }: { initial?: any; onC
         <Field label="Morada" className="span-2">
           <input {...f.bind('address')} />
         </Field>
-        <Field label="Código postal">
-          <input {...f.bind('postalCode')} />
-        </Field>
+        <PostalCodeField form={f} label="Código postal" />
         <Field label="Localidade">
           <input {...f.bind('city')} />
         </Field>

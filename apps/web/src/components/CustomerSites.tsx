@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PostalCodeField } from './PostalCodeField';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, post, put } from '../lib/api';
 import { dmy, eur, SEGMENTS, WEEK_DAYS } from '../lib/format';
@@ -140,9 +141,7 @@ function SiteForm({ customer, initial, onClose }: { customer: any; initial?: Sit
         <Field label="Morada" className="span-2">
           <input {...f.bind('address')} />
         </Field>
-        <Field label="Código postal">
-          <input {...f.bind('postalCode')} />
-        </Field>
+        <PostalCodeField form={f} label="Código postal" />
         <Field label="Localidade">
           <input {...f.bind('city')} />
         </Field>
