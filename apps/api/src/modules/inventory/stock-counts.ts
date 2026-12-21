@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsNumberString, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsNumberString, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
 import { and, asc, desc, eq, gte, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import type { Response } from 'express';
 import PDFDocument from 'pdfkit';
@@ -17,7 +17,7 @@ import { trainingMark } from '../sales/pdf.service';
 import { InventoryService } from './inventory.service';
 import { COUNT_REASONS, GAIN_CATEGORY, LOSS_CATEGORY } from './reasons';
 
-class CreateCountDto {
+export class CreateCountDto {
   @IsUUID() warehouseId: string;
   @IsOptional() @IsDateString() date?: string;
   @IsOptional() @IsString() @MaxLength(200) description?: string;
@@ -25,6 +25,11 @@ class CreateCountDto {
   @IsOptional() @IsString() @MaxLength(20) aisle?: string;
   /** Só artigos com stock no sistema (por omissão: todos os artigos com controlo de stock) */
   @IsOptional() @IsBoolean() onlyWithStock?: boolean;
+  /** Só estes artigos (contagem rotativa) */
+  @IsOptional() @IsArray() @IsUUID('all', { each: true }) productIds?: string[];
+  @IsOptional() @IsIn(['GERAL', 'ROTATIVO']) kind?: 'GERAL' | 'ROTATIVO';
+  /** Contagem cega: não mostra o stock do sistema a quem conta */
+  @IsOptional() @IsBoolean() blind?: boolean;
 }
 
 class CountLineDto {
@@ -89,7 +94,15 @@ export class StockCountsService {
       .innerJoin(products, eq(products.id, stockCountLines.productId))
       .where(eq(stockCountLines.countId, id))
       .orderBy(asc(stockCountLines.sortOrder));
-    return { ...c.count, warehouse: c.warehouse, warehouseName: c.warehouseName, familyName: c.familyName, lines: rows.map((r) => ({ ...r.l, averageCost: r.averageCost })) };
+    // contagem cega: enquanto está aberta não se mostra o stock do sistema nem as diferenças
+    const hide = c.count.blind && c.count.status === 'Aberto';
+    return {
+      ...c.count,
+      warehouse: c.warehouse,
+      warehouseName: c.warehouseName,
+      familyName: c.familyName,
+      lines: rows.map((r) => ({ ...r.l, averageCost: r.averageCost, ...(hide ? { systemQty: null, difference: null } : {}) })),
+    };
   }
 
   private async open(companyId: string, id: string) {
@@ -112,6 +125,7 @@ export class StockCountsService {
       if (!ids.length) throw notFound('Família');
       conds.push(inArray(products.familyId, ids));
     }
+    if (dto.productIds?.length) conds.push(inArray(products.id, dto.productIds));
     const rows = await this.db
       .select({ p: products, qty: stockLevels.quantity, aisle: productLocations.aisle, rack: productLocations.rack, level: productLocations.level })
       .from(products)
@@ -142,6 +156,8 @@ export class StockCountsService {
           description: dto.description?.trim() || 'Inventário',
           familyId: dto.familyId || null,
           aisle: dto.aisle?.trim() ?? '',
+          kind: dto.kind ?? (dto.productIds?.length ? 'ROTATIVO' : 'GERAL'),
+          blind: !!dto.blind,
           createdBy: user.id,
         })
         .returning();

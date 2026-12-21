@@ -41,6 +41,6 @@ import { SigningService } from './signing.service';
     DeliveryRoutesService,
     CommercialService,
   ],
-  exports: [DocumentsService, ReceiptsService, CommercialService],
+  exports: [DocumentsService, ReceiptsService, CommercialService, PickingService, DeliveryRoutesService],
 })
 export class SalesModule {}

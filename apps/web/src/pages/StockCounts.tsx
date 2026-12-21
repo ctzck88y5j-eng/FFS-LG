@@ -150,7 +150,7 @@ export function StockCountView() {
     return c.lines.map((l: any) => {
       const e = edits[l.id];
       const counted = open ? (e?.countedQty ?? '') : l.countedQty == null ? '' : String(Number(l.countedQty));
-      const diff = counted === '' ? null : open ? num(counted) - Number(l.systemQty) : Number(l.difference ?? num(counted) - Number(l.systemQty));
+      const diff = counted === '' || l.systemQty == null ? null : open ? num(counted) - Number(l.systemQty) : Number(l.difference ?? num(counted) - Number(l.systemQty));
       return { ...l, counted, diff };
     });
   }, [c, edits, open]);
@@ -289,7 +289,18 @@ export function StockCountView() {
             { h: 'Código', r: (l: any) => <strong>{l.productCode}</strong> },
             { h: 'Artigo', r: (l: any) => l.description },
             { h: 'Un.', r: (l: any) => l.unit },
-            { h: 'Sistema', num: true, r: (l: any) => qty(l.systemQty) },
+            {
+              h: 'Sistema',
+              num: true,
+              r: (l: any) =>
+                l.systemQty == null ? (
+                  <span className="muted" title="Contagem cega: o stock do sistema aparece depois de fechar">
+                    🙈 cega
+                  </span>
+                ) : (
+                  qty(l.systemQty)
+                ),
+            },
             {
               h: 'Contado',
               num: true,
@@ -381,6 +392,7 @@ function CloseCount({ c, lines, onClose, onDone }: { c: any; lines: any[]; onClo
         </button>
       }
     >
+      {c.blind && <div className="alert info">🙈 Contagem cega: as diferenças só aparecem depois de fechar (o resumo abaixo não as inclui).</div>}
       <p>
         Ao fechar, as diferenças entram como movimentos de inventário (motivo indicado em cada linha) e o stock real passa a ser o contado. Depois de fechado não pode ser alterado.
       </p>

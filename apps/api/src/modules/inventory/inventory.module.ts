@@ -4,5 +4,5 @@ import { InventoryService } from './inventory.service';
 import { StockCountsController, StockCountsService } from './stock-counts';
 
 @Global()
-@Module({ controllers: [InventoryController, StockCountsController], providers: [InventoryService, StockCountsService], exports: [InventoryService] })
+@Module({ controllers: [InventoryController, StockCountsController], providers: [InventoryService, StockCountsService], exports: [InventoryService, StockCountsService] })
 export class InventoryModule {}

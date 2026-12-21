@@ -29,6 +29,7 @@ export const CHILD_TABLES: Record<string, { fk: string; parent: string }> = {
   journal_lines: { fk: 'entry_id', parent: 'journal_entries' },
   budget_lines: { fk: 'budget_id', parent: 'budgets' },
   loan_payments: { fk: 'loan_id', parent: 'loans' },
+  wms_receipt_lines: { fk: 'receipt_id', parent: 'wms_receipts' },
 };
 /** Tabelas globais ou que não se copiam */
 export const SKIP = new Set(['companies', 'users', 'exemption_reasons', 'audit_logs', '__drizzle_migrations', 'at_settings', 'at_submissions']);
@@ -184,6 +185,37 @@ export class SandboxService {
       const list = byTable.get(t)!;
       const exprs = list.map((c) => (c.type === 'uuid' ? `coalesce((select m.new from _idmap m where m.old = t.${ident(c.name)}), t.${ident(c.name)})` : `t.${ident(c.name)}`));
       await q(tx, sql.raw(`insert into ${ident(t)} (${list.map((c) => ident(c.name)).join(', ')}) select ${exprs.join(', ')} from ${ident(t)} t where ${filter(t, 't')}`));
+    }
+
+    // ids guardados dentro de campos JSON (linhas, listas de documentos…): troca pelos novos
+    const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+    for (const t of order) {
+      const list = byTable.get(t)!;
+      const json = list.filter((c) => c.type === 'jsonb' || c.type === 'json');
+      if (!json.length || !list.some((c) => c.name === 'id')) continue;
+      const cond = json.map((c) => `t.${ident(c.name)}::text ~ '[0-9a-f]{8}-[0-9a-f]{4}-'`).join(' or ');
+      const rows = await q(
+        tx,
+        sql.raw(`select t.id, ${json.map((c) => `t.${ident(c.name)}::text as ${ident(c.name)}`).join(', ')} from ${ident(t)} t where ${this.filter(t, 't', newId)} and (${cond})`),
+      );
+      for (const r of rows) {
+        const ids = [...new Set(json.flatMap((c) => String(r[c.name] ?? '').match(UUID) ?? []))];
+        if (!ids.length) continue;
+        const map = new Map(
+          (
+            await q(
+              tx,
+              sql`select old::text o, new::text n from _idmap where old::text in (${sql.join(
+                ids.map((i) => sql`${i}`),
+                sql`, `,
+              )})`,
+            )
+          ).map((m) => [m.o, m.n]),
+        );
+        if (!map.size) continue;
+        const sets = json.map((c) => sql`${sql.raw(ident(c.name))} = ${String(r[c.name] ?? 'null').replace(UUID, (u) => map.get(u) ?? u)}::${sql.raw(c.type)}`);
+        await q(tx, sql`update ${sql.raw(ident(t))} set ${sql.join(sets, sql`, `)} where id = ${r.id}`);
+      }
     }
     return newId;
   }

@@ -383,6 +383,20 @@ export const products = pgTable(
     /** Peso bruto por unidade (kg), para a carga das viaturas */
     weightKg: numeric('weight_kg', { precision: 12, scale: 3 }).notNull().default('0'),
     minStock: qty('min_stock'),
+    /** WMS: stock máximo e de segurança (unidade base) */
+    maxStock: qty('max_stock'),
+    safetyStock: qty('safety_stock'),
+    /** WMS: dimensões da unidade base (cm) e unidades por palete */
+    lengthCm: numeric('length_cm', { precision: 10, scale: 2 }).notNull().default('0'),
+    widthCm: numeric('width_cm', { precision: 10, scale: 2 }).notNull().default('0'),
+    heightCm: numeric('height_cm', { precision: 10, scale: 2 }).notNull().default('0'),
+    unitsPerPallet: numeric('units_per_pallet', { precision: 12, scale: 2 }).notNull().default('0'),
+    /** WMS: controlo por lote/colheita, número de série e validade; regra de rotação (vazio = a da empresa) */
+    lotControl: boolean('lot_control').notNull().default(false),
+    serialControl: boolean('serial_control').notNull().default(false),
+    expiryControl: boolean('expiry_control').notNull().default(false),
+    shelfLifeDays: integer('shelf_life_days').notNull().default(0),
+    rotation: varchar('rotation', { length: 4 }).notNull().default(''),
     /** Custo médio ponderado, atualizado nas entradas de stock */
     averageCost: price('average_cost'),
     lastCost: price('last_cost'),
@@ -528,8 +542,16 @@ export const stockMovements = pgTable(
     notes: text('notes').notNull().default(''),
     userId: uuid('user_id'),
     createdAt: createdAt(),
+    /** WMS: movimento já refletido nas posições do armazém */
+    wmsDone: boolean('wms_done').notNull().default(false),
   },
-  (t) => [index('stock_mov_product_idx').on(t.companyId, t.productId, t.date), index('stock_mov_doc_idx').on(t.documentId)],
+  (t) => [
+    index('stock_mov_product_idx').on(t.companyId, t.productId, t.date),
+    index('stock_mov_doc_idx').on(t.documentId),
+    index('stock_mov_wms_idx')
+      .on(t.companyId)
+      .where(sql`not ${t.wmsDone}`),
+  ],
 );
 
 /** Inventários (contagens físicas): fichas de contagem → registo → acerto do stock */
@@ -550,6 +572,9 @@ export const stockCounts = pgTable(
     /** Âmbito: família (e subfamílias) e/ou corredor; vazio = todos */
     familyId: uuid('family_id'),
     aisle: varchar('aisle', { length: 20 }).notNull().default(''),
+    /** GERAL ou ROTATIVO (contagem cíclica); contagem cega esconde o stock do sistema até fechar */
+    kind: varchar('kind', { length: 10 }).notNull().default('GERAL'),
+    blind: boolean('blind').notNull().default(false),
     /** Aberto · Fechado · Anulado */
     status: varchar('status', { length: 10 }).notNull().default('Aberto'),
     lossValue: money('loss_value'),
@@ -815,6 +840,14 @@ export const pickingLists = pgTable(
     warehouseId: uuid('warehouse_id').references(() => warehouses.id),
     vehicleId: uuid('vehicle_id').references(() => vehicles.id),
     notes: text('notes').notNull().default(''),
+    /** WMS: estratégia (INDIVIDUAL, LOTE, ZONA, ONDA, ROTA), onda, zona, operador e tempos */
+    strategy: varchar('strategy', { length: 10 }).notNull().default(''),
+    waveCode: varchar('wave_code', { length: 30 }).notNull().default(''),
+    zoneId: uuid('zone_id'),
+    operatorId: uuid('operator_id'),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
+    packedAt: timestamp('packed_at', { withTimezone: true }),
     createdBy: uuid('created_by'),
     createdAt: createdAt(),
     completedAt: timestamp('completed_at', { withTimezone: true }),
@@ -2456,3 +2489,486 @@ export const salesApprovals = pgTable(
   },
   (t) => [index('sales_approvals_idx').on(t.companyId, t.status)],
 );
+
+// ═════════════════════════════ WMS — gestão de armazém ═════════════════════════════
+
+/** Zonas do armazém: RECECAO, RESERVA, PICKING, EXPEDICAO, QUARENTENA, FRIO, DEVOLUCOES */
+export const wmsZones = pgTable(
+  'wms_zones',
+  {
+    id: id(),
+    companyId: companyRef(),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id, { onDelete: 'cascade' }),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    type: varchar('type', { length: 12 }).notNull().default('RESERVA'),
+    /** Classe ABC preferida (slotting) e temperatura */
+    abc: varchar('abc', { length: 1 }).notNull().default(''),
+    temperature: varchar('temperature', { length: 20 }).notNull().default(''),
+    color: varchar('color', { length: 9 }).notNull().default(''),
+    sortOrder: integer('sort_order').notNull().default(0),
+    active: boolean('active').notNull().default(true),
+  },
+  (t) => [uniqueIndex('wms_zones_uq').on(t.warehouseId, t.code)],
+);
+
+/** Posições (localizações): corredor · estante · nível · posição */
+export const wmsBins = pgTable(
+  'wms_bins',
+  {
+    id: id(),
+    companyId: companyRef(),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id, { onDelete: 'cascade' }),
+    zoneId: uuid('zone_id').references(() => wmsZones.id, { onDelete: 'set null' }),
+    code: varchar('code', { length: 30 }).notNull(),
+    aisle: varchar('aisle', { length: 20 }).notNull().default(''),
+    rack: varchar('rack', { length: 20 }).notNull().default(''),
+    level: varchar('level', { length: 20 }).notNull().default(''),
+    position: varchar('position', { length: 20 }).notNull().default(''),
+    /** PICKING, PALETE, PRATELEIRA, CHAO, ESPECIAL (receção, expedição, quarentena) */
+    type: varchar('type', { length: 10 }).notNull().default('PALETE'),
+    capacityL: numeric('capacity_l', { precision: 12, scale: 2 }).notNull().default('0'),
+    maxWeightKg: numeric('max_weight_kg', { precision: 12, scale: 2 }).notNull().default('0'),
+    maxPallets: integer('max_pallets').notNull().default(0),
+    /** Ordem no percurso de picking e coordenadas no mapa */
+    pickSeq: integer('pick_seq').notNull().default(0),
+    x: integer('x').notNull().default(0),
+    y: integer('y').notNull().default(0),
+    blocked: boolean('blocked').notNull().default(false),
+    blockReason: varchar('block_reason', { length: 120 }).notNull().default(''),
+    /** Artigo fixo da posição (picking) e limites de reposição */
+    fixedProductId: uuid('fixed_product_id').references(() => products.id, { onDelete: 'set null' }),
+    minQty: qty('min_qty'),
+    maxQty: qty('max_qty'),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('wms_bins_uq').on(t.warehouseId, t.code), index('wms_bins_zone_idx').on(t.zoneId)],
+);
+
+/** Lotes, colheitas e validades */
+export const wmsLots = pgTable(
+  'wms_lots',
+  {
+    id: id(),
+    companyId: companyRef(),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    code: varchar('code', { length: 40 }).notNull(),
+    harvest: varchar('harvest', { length: 10 }).notNull().default(''),
+    productionDate: date('production_date'),
+    expiryDate: date('expiry_date'),
+    supplierId: uuid('supplier_id'),
+    receiptId: uuid('receipt_id'),
+    /** LIBERADO, QUARENTENA, BLOQUEADO */
+    status: varchar('status', { length: 10 }).notNull().default('LIBERADO'),
+    notes: text('notes').notNull().default(''),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('wms_lots_uq').on(t.companyId, t.productId, t.code), index('wms_lots_expiry_idx').on(t.companyId, t.expiryDate)],
+);
+
+/** Números de série */
+export const wmsSerials = pgTable(
+  'wms_serials',
+  {
+    id: id(),
+    companyId: companyRef(),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    serial: varchar('serial', { length: 60 }).notNull(),
+    lotId: uuid('lot_id').references(() => wmsLots.id, { onDelete: 'set null' }),
+    /** STOCK, EXPEDIDO, DEVOLVIDO, ABATIDO */
+    status: varchar('status', { length: 10 }).notNull().default('STOCK'),
+    receiptId: uuid('receipt_id'),
+    documentId: uuid('document_id'),
+    notes: varchar('notes', { length: 200 }).notNull().default(''),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('wms_serials_uq').on(t.companyId, t.productId, t.serial)],
+);
+
+/** Stock por posição e lote (o total por armazém continua em stock_levels) */
+export const wmsBinStock = pgTable(
+  'wms_bin_stock',
+  {
+    id: id(),
+    companyId: companyRef(),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id, { onDelete: 'cascade' }),
+    binId: uuid('bin_id')
+      .notNull()
+      .references(() => wmsBins.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    lotId: uuid('lot_id').references(() => wmsLots.id, { onDelete: 'set null' }),
+    quantity: qty('quantity'),
+    receivedAt: date('received_at').notNull(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('wms_bin_stock_prod_idx').on(t.companyId, t.productId, t.warehouseId), index('wms_bin_stock_bin_idx').on(t.binId)],
+);
+
+/** Histórico de movimentos físicos no armazém (arrumação, reposição, saídas, abates…) */
+export const wmsMoves = pgTable(
+  'wms_moves',
+  {
+    id: id(),
+    companyId: companyRef(),
+    warehouseId: uuid('warehouse_id').notNull(),
+    /** ENTRADA, SAIDA, ARRUMACAO, MOVIMENTO, REPOSICAO, CROSSDOCK, QUARENTENA, ABATE, REINTEGRACAO, AJUSTE */
+    kind: varchar('kind', { length: 12 }).notNull(),
+    productId: uuid('product_id').notNull(),
+    lotId: uuid('lot_id'),
+    fromBinId: uuid('from_bin_id'),
+    toBinId: uuid('to_bin_id'),
+    quantity: qty('quantity'),
+    reference: varchar('reference', { length: 120 }).notNull().default(''),
+    documentId: uuid('document_id'),
+    stockMovementId: uuid('stock_movement_id'),
+    taskId: uuid('task_id'),
+    operatorId: uuid('operator_id'),
+    userId: uuid('user_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('wms_moves_idx').on(t.companyId, t.createdAt), index('wms_moves_lot_idx').on(t.lotId), index('wms_moves_prod_idx').on(t.companyId, t.productId)],
+);
+
+/** Receções (inbound): previstas, ASN, agendadas, em descarga, conferidas, arrumadas */
+export const wmsReceipts = pgTable(
+  'wms_receipts',
+  {
+    id: id(),
+    companyId: companyRef(),
+    number: integer('number').notNull(),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id),
+    supplierId: uuid('supplier_id'),
+    /** Encomenda a fornecedor (ECF) e documento de entrada gerado (VGR) */
+    orderId: uuid('order_id'),
+    entryId: uuid('entry_id'),
+    /** Aviso de expedição (ASN) do fornecedor */
+    asnRef: varchar('asn_ref', { length: 60 }).notNull().default(''),
+    carrier: varchar('carrier', { length: 120 }).notNull().default(''),
+    plate: varchar('plate', { length: 20 }).notNull().default(''),
+    expectedDate: date('expected_date'),
+    scheduledAt: timestamp('scheduled_at', { withTimezone: true }),
+    dockId: uuid('dock_id'),
+    /** PREVISTA, AGENDADA, DESCARGA, CONFERIDA, QUALIDADE, ARRUMACAO, FECHADA, ANULADA */
+    status: varchar('status', { length: 10 }).notNull().default('PREVISTA'),
+    pallets: integer('pallets').notNull().default(0),
+    arrivedAt: timestamp('arrived_at', { withTimezone: true }),
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    qcNotes: text('qc_notes').notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('wms_receipts_uq').on(t.companyId, t.number), index('wms_receipts_status_idx').on(t.companyId, t.status)],
+);
+export const wmsReceiptLines = pgTable(
+  'wms_receipt_lines',
+  {
+    id: id(),
+    receiptId: uuid('receipt_id')
+      .notNull()
+      .references(() => wmsReceipts.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id),
+    orderLineId: uuid('order_line_id'),
+    expectedQty: qty('expected_qty'),
+    receivedQty: numeric('received_qty', { precision: 18, scale: 4 }),
+    damagedQty: qty('damaged_qty'),
+    lotCode: varchar('lot_code', { length: 40 }).notNull().default(''),
+    harvest: varchar('harvest', { length: 10 }).notNull().default(''),
+    expiryDate: date('expiry_date'),
+    lotId: uuid('lot_id'),
+    /** OK, QUARENTENA, REJEITADO (controlo de qualidade) */
+    qcStatus: varchar('qc_status', { length: 10 }).notNull().default(''),
+    qcNote: varchar('qc_note', { length: 200 }).notNull().default(''),
+    putawayQty: qty('putaway_qty'),
+    crossDockQty: qty('cross_dock_qty'),
+    labels: integer('labels').notNull().default(0),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (t) => [index('wms_receipt_lines_idx').on(t.receiptId)],
+);
+
+/** Cais de carga e descarga */
+export const wmsDocks = pgTable(
+  'wms_docks',
+  {
+    id: id(),
+    companyId: companyRef(),
+    warehouseId: uuid('warehouse_id')
+      .notNull()
+      .references(() => warehouses.id, { onDelete: 'cascade' }),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    /** IN, OUT, MISTO */
+    type: varchar('type', { length: 5 }).notNull().default('MISTO'),
+    active: boolean('active').notNull().default(true),
+  },
+  (t) => [uniqueIndex('wms_docks_uq').on(t.warehouseId, t.code)],
+);
+
+/** Parque (YMS): agendamentos de veículos, entradas, cais e saídas */
+export const wmsYardVisits = pgTable(
+  'wms_yard_visits',
+  {
+    id: id(),
+    companyId: companyRef(),
+    warehouseId: uuid('warehouse_id').notNull(),
+    /** DESCARGA ou CARGA */
+    kind: varchar('kind', { length: 8 }).notNull().default('DESCARGA'),
+    plate: varchar('plate', { length: 20 }).notNull().default(''),
+    trailer: varchar('trailer', { length: 30 }).notNull().default(''),
+    container: varchar('container', { length: 30 }).notNull().default(''),
+    carrier: varchar('carrier', { length: 120 }).notNull().default(''),
+    driver: varchar('driver', { length: 120 }).notNull().default(''),
+    phone: varchar('phone', { length: 30 }).notNull().default(''),
+    scheduledAt: timestamp('scheduled_at', { withTimezone: true }),
+    durationMin: integer('duration_min').notNull().default(60),
+    dockId: uuid('dock_id'),
+    receiptId: uuid('receipt_id'),
+    shipmentId: uuid('shipment_id'),
+    /** AGENDADA, PARQUE, CAIS, SAIU, FALTOU, ANULADA */
+    status: varchar('status', { length: 8 }).notNull().default('AGENDADA'),
+    arrivedAt: timestamp('arrived_at', { withTimezone: true }),
+    dockedAt: timestamp('docked_at', { withTimezone: true }),
+    leftAt: timestamp('left_at', { withTimezone: true }),
+    notes: text('notes').notNull().default(''),
+    createdAt: createdAt(),
+  },
+  (t) => [index('wms_yard_idx').on(t.companyId, t.scheduledAt)],
+);
+
+/** Transferências entre armazéns (com stock em trânsito) */
+export const wmsTransfers = pgTable(
+  'wms_transfers',
+  {
+    id: id(),
+    companyId: companyRef(),
+    number: integer('number').notNull(),
+    fromWarehouseId: uuid('from_warehouse_id').notNull(),
+    toWarehouseId: uuid('to_warehouse_id').notNull(),
+    /** PREPARACAO, TRANSITO, RECEBIDA, ANULADA */
+    status: varchar('status', { length: 10 }).notNull().default('PREPARACAO'),
+    expectedDate: date('expected_date'),
+    vehicleId: uuid('vehicle_id'),
+    shippedAt: timestamp('shipped_at', { withTimezone: true }),
+    receivedAt: timestamp('received_at', { withTimezone: true }),
+    lines: jsonb('lines').$type<Array<{ productId: string; quantity: string; received?: string }>>().notNull().default([]),
+    notes: text('notes').notNull().default(''),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('wms_transfers_uq').on(t.companyId, t.number)],
+);
+
+/** Operadores de armazém */
+export const wmsOperators = pgTable(
+  'wms_operators',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 120 }).notNull(),
+    employeeId: uuid('employee_id'),
+    userId: uuid('user_id'),
+    /** OPERADOR, CHEFE_EQUIPA, EMPILHADOR, CONFERENTE, MOTORISTA */
+    role: varchar('role', { length: 14 }).notNull().default('OPERADOR'),
+    shift: varchar('shift', { length: 10 }).notNull().default('MANHA'),
+    skills: jsonb('skills').$type<string[]>().notNull().default([]),
+    warehouseId: uuid('warehouse_id'),
+    costPerHour: numeric('cost_per_hour', { precision: 10, scale: 2 }).notNull().default('0'),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('wms_operators_uq').on(t.companyId, t.code)],
+);
+
+/** Tarefas de armazém (arrumação, picking, reposição, contagem, carga, descarga…) */
+export const wmsTasks = pgTable(
+  'wms_tasks',
+  {
+    id: id(),
+    companyId: companyRef(),
+    warehouseId: uuid('warehouse_id'),
+    kind: varchar('kind', { length: 12 }).notNull(),
+    /** PENDENTE, ATRIBUIDA, CURSO, CONCLUIDA, ANULADA */
+    status: varchar('status', { length: 10 }).notNull().default('PENDENTE'),
+    priority: integer('priority').notNull().default(2),
+    title: varchar('title', { length: 200 }).notNull(),
+    operatorId: uuid('operator_id'),
+    refType: varchar('ref_type', { length: 12 }).notNull().default(''),
+    refId: uuid('ref_id'),
+    productId: uuid('product_id'),
+    lotId: uuid('lot_id'),
+    fromBinId: uuid('from_bin_id'),
+    toBinId: uuid('to_bin_id'),
+    quantity: qty('quantity'),
+    lines: integer('lines').notNull().default(1),
+    dueAt: timestamp('due_at', { withTimezone: true }),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+    notes: text('notes').notNull().default(''),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('wms_tasks_idx').on(t.companyId, t.status), index('wms_tasks_ref_idx').on(t.refType, t.refId)],
+);
+
+/** Equipamentos (empilhadores, porta-paletes, terminais, balanças) e manutenção */
+export const wmsEquipment = pgTable(
+  'wms_equipment',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 120 }).notNull(),
+    type: varchar('type', { length: 14 }).notNull().default('EMPILHADOR'),
+    warehouseId: uuid('warehouse_id'),
+    operatorId: uuid('operator_id'),
+    /** DISPONIVEL, USO, AVARIA, MANUTENCAO, INATIVO */
+    status: varchar('status', { length: 10 }).notNull().default('DISPONIVEL'),
+    serial: varchar('serial', { length: 60 }).notNull().default(''),
+    hours: numeric('hours', { precision: 12, scale: 1 }).notNull().default('0'),
+    maintenanceEveryDays: integer('maintenance_every_days').notNull().default(180),
+    lastMaintenance: date('last_maintenance'),
+    nextMaintenance: date('next_maintenance'),
+    notes: text('notes').notNull().default(''),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('wms_equipment_uq').on(t.companyId, t.code)],
+);
+export const wmsMaintenance = pgTable(
+  'wms_maintenance',
+  {
+    id: id(),
+    companyId: companyRef(),
+    equipmentId: uuid('equipment_id')
+      .notNull()
+      .references(() => wmsEquipment.id, { onDelete: 'cascade' }),
+    date: date('date').notNull(),
+    /** PREVENTIVA, CORRETIVA, INSPECAO */
+    kind: varchar('kind', { length: 10 }).notNull().default('PREVENTIVA'),
+    description: text('description').notNull().default(''),
+    cost: money('cost'),
+    supplier: varchar('supplier', { length: 120 }).notNull().default(''),
+    done: boolean('done').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [index('wms_maint_idx').on(t.equipmentId)],
+);
+
+/** Volumes (caixas e paletes) do embalamento */
+export const wmsPackages = pgTable(
+  'wms_packages',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: varchar('code', { length: 30 }).notNull(),
+    pickingId: uuid('picking_id'),
+    documentId: uuid('document_id'),
+    customerId: uuid('customer_id'),
+    /** CAIXA, PALETE */
+    type: varchar('type', { length: 6 }).notNull().default('CAIXA'),
+    palletId: uuid('pallet_id'),
+    contents: jsonb('contents').$type<Array<{ productId: string; quantity: string }>>().notNull().default([]),
+    expectedWeightKg: numeric('expected_weight_kg', { precision: 12, scale: 3 }).notNull().default('0'),
+    weightKg: numeric('weight_kg', { precision: 12, scale: 3 }),
+    lengthCm: numeric('length_cm', { precision: 10, scale: 1 }).notNull().default('0'),
+    widthCm: numeric('width_cm', { precision: 10, scale: 1 }).notNull().default('0'),
+    heightCm: numeric('height_cm', { precision: 10, scale: 1 }).notNull().default('0'),
+    shipmentId: uuid('shipment_id'),
+    loaded: boolean('loaded').notNull().default(false),
+    labelPrinted: boolean('label_printed').notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('wms_packages_uq').on(t.companyId, t.code), index('wms_packages_doc_idx').on(t.documentId)],
+);
+
+/** Expedições (cargas) */
+export const wmsShipments = pgTable(
+  'wms_shipments',
+  {
+    id: id(),
+    companyId: companyRef(),
+    number: integer('number').notNull(),
+    warehouseId: uuid('warehouse_id').notNull(),
+    date: date('date').notNull(),
+    dockId: uuid('dock_id'),
+    vehicleId: uuid('vehicle_id'),
+    carrierId: uuid('carrier_id'),
+    routeId: uuid('route_id'),
+    destination: varchar('destination', { length: 120 }).notNull().default(''),
+    /** PLANEADA, CARGA, CARREGADA, EXPEDIDA, ANULADA */
+    status: varchar('status', { length: 10 }).notNull().default('PLANEADA'),
+    /** Encomendas (documentos) pela ordem de carga */
+    documentIds: jsonb('document_ids').$type<string[]>().notNull().default([]),
+    loadedIds: jsonb('loaded_ids').$type<string[]>().notNull().default([]),
+    departedAt: timestamp('departed_at', { withTimezone: true }),
+    checkedBy: uuid('checked_by'),
+    notes: text('notes').notNull().default(''),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('wms_shipments_uq').on(t.companyId, t.number)],
+);
+
+/** Logística inversa: devoluções de clientes e a fornecedores, danos, quebras, abates */
+export const wmsReturns = pgTable(
+  'wms_returns',
+  {
+    id: id(),
+    companyId: companyRef(),
+    number: integer('number').notNull(),
+    /** CLIENTE, FORNECEDOR, DANO (mercadoria danificada no armazém) */
+    kind: varchar('kind', { length: 10 }).notNull(),
+    warehouseId: uuid('warehouse_id').notNull(),
+    customerId: uuid('customer_id'),
+    supplierId: uuid('supplier_id'),
+    documentId: uuid('document_id'),
+    date: date('date').notNull(),
+    /** ABERTA, INSPECAO, FECHADA, ANULADA */
+    status: varchar('status', { length: 10 }).notNull().default('ABERTA'),
+    reason: varchar('reason', { length: 120 }).notNull().default(''),
+    lines: jsonb('lines')
+      .$type<Array<{ productId: string; lotId?: string | null; quantity: string; condition: string; decision: string; done?: boolean; value?: number; binId?: string | null }>>()
+      .notNull()
+      .default([]),
+    notes: text('notes').notNull().default(''),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('wms_returns_uq').on(t.companyId, t.number)],
+);
+
+/** Configurações do WMS: regras, estratégias, automatismos, turnos, custos e integrações */
+export const wmsSettings = pgTable('wms_settings', {
+  companyId: uuid('company_id')
+    .primaryKey()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  rules: jsonb('rules').$type<Record<string, unknown>>().notNull().default({}),
+  picking: jsonb('picking').$type<Record<string, unknown>>().notNull().default({}),
+  putaway: jsonb('putaway').$type<Record<string, unknown>>().notNull().default({}),
+  automations: jsonb('automations').$type<Record<string, unknown>>().notNull().default({}),
+  shifts: jsonb('shifts').$type<Array<Record<string, unknown>>>().notNull().default([]),
+  costs: jsonb('costs').$type<Record<string, unknown>>().notNull().default({}),
+  integrations: jsonb('integrations').$type<Record<string, unknown>>().notNull().default({}),
+  /** Já se distribuiu o stock inicial pelas posições */
+  initialized: boolean('initialized').notNull().default(false),
+  updatedAt: updatedAt(),
+});
