@@ -393,7 +393,7 @@ export class WmsStockService {
       select m.date, m.type, m.reason, m.reference, m.quantity::float quantity, w.code warehouse from stock_movements m join warehouses w on w.id = m.warehouse_id
       where m.product_id = ${id} order by m.created_at desc limit 40`);
     const monthly = await this.core.rows(sql`
-      select to_char(date_trunc('month', m.date), 'YYYY-MM') month,
+      select to_char(date_trunc('month', m.date), 'YYYY-MM') as month,
         sum(m.quantity) filter (where m.quantity > 0)::float "in", sum(-m.quantity) filter (where m.quantity < 0)::float out
       from stock_movements m where m.product_id = ${id} and m.date >= current_date - 365 group by 1 order by 1`);
     const out90 = moves.length

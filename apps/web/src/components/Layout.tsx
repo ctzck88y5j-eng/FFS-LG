@@ -2,6 +2,7 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { type ModuleKey, useAuth } from '../lib/auth';
 import { FINANCE_MENU } from '../pages/finance';
+import { LOGISTICS_MENU } from '../pages/logistics';
 import { PURCHASING_MENU } from '../pages/purchasing';
 import { SALES_MENU } from '../pages/sales';
 import { Loading } from './ui';
@@ -11,24 +12,8 @@ type MenuItem = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; childr
 const MODULES: Array<{ title: string; items: MenuItem[] }> = [
   { title: 'Geral', items: [{ to: '/', label: 'Painel' }] },
   { title: 'Vendas', items: SALES_MENU },
-  {
-    title: 'Stocks',
-    items: [
-      { to: '/artigos', label: '🏷️ Artigos' },
-      { to: '/stocks', label: '📦 Stocks e movimentos' },
-    ],
-  },
   { title: 'Compras', items: PURCHASING_MENU },
-  {
-    title: 'Logística',
-    items: [
-      { to: '/logistica/picking', label: '🛒 Picking' },
-      { to: '/logistica/mapas', label: '🗺️ Mapas de entregas' },
-      { to: '/logistica/guias', label: '📄 Guias de transporte' },
-      { to: '/logistica/entregas', label: '🚚 Entregas' },
-      { to: '/logistica/operador', label: '🏬 Operadores logísticos e transportadores' },
-    ],
-  },
+  { title: 'Logística', items: LOGISTICS_MENU },
   {
     title: 'Recursos humanos',
     items: [
@@ -90,7 +75,7 @@ const moduleOf = (to: string) => PATH_MODULE.find(([p]) => to === p || to.starts
 /** O endereço atual pertence a este item? (compara caminho e, se o item tiver, o separador ?tab=) */
 function isActive(to: string, path: string, search: string) {
   const [p, q] = to.split('?');
-  if (p === '/' || p === '/financeiro' || p === '/compras' || p === '/vendas') return path === p;
+  if (p === '/' || p === '/financeiro' || p === '/compras' || p === '/vendas' || p === '/logistica') return path === p;
   if (!(path === p || path.startsWith(p + '/'))) return false;
   return q ? new URLSearchParams(search).get('tab') === new URLSearchParams(q).get('tab') : true;
 }

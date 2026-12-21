@@ -4,6 +4,7 @@ import { Loading } from './components/ui';
 import { useAuth } from './lib/auth';
 import { financeRoutes } from './pages/finance';
 import { Login } from './pages/Login';
+import { logisticsRoutes } from './pages/logistics';
 import { purchasingRoutes } from './pages/purchasing';
 import { salesRoutes } from './pages/sales';
 import { lazyNamed } from './lib/lazy';
@@ -93,6 +94,7 @@ export function App() {
         <Route path="logistica/operador" element={<CarrierOperator />} />
         <Route path="rh" element={<Hr />} />
         {financeRoutes()}
+        {logisticsRoutes()}
         {purchasingRoutes()}
         {salesRoutes()}
         <Route path="correcoes" element={<Corrections />} />

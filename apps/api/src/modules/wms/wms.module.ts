@@ -45,6 +45,6 @@ import { WmsYardController, WmsYardService } from './yard';
     WmsIntelService,
     WmsSettingsService,
   ],
-  exports: [WmsCore],
+  exports: [WmsCore, WmsLayoutService, WmsStockService, WmsResourcesService, WmsYardService, WmsInboundService],
 })
 export class WmsModule {}
