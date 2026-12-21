@@ -10,6 +10,7 @@ import { ImportHistoryController, ImportHistoryService } from './import-history'
 import { ProductsController, ProductsService } from './products';
 import { BrandsController, BrandsService, PartnersController, PartnersService, SalespeopleController, SalespeopleService } from './salespeople-brands';
 import { TaxesController, TaxesService } from './taxes';
+import { ViesController, ViesService } from './vies';
 
 @Module({
   controllers: [
@@ -26,6 +27,7 @@ import { TaxesController, TaxesService } from './taxes';
     ProductsController,
     ImportController,
     ImportHistoryController,
+    ViesController,
   ],
   providers: [
     ExportService,
@@ -41,6 +43,7 @@ import { TaxesController, TaxesService } from './taxes';
     ProductsService,
     ImportService,
     ImportHistoryService,
+    ViesService,
   ],
   exports: [CustomersService, CustomerSitesService, VehiclesService, ProductsService, FamiliesService],
 })

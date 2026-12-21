@@ -5,6 +5,7 @@ import { get, openFile, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { scanInvoiceFile } from '../lib/invoiceScan';
 import { EffectsView, type Simulation } from '../components/Effects';
+import { NifField } from '../components/NifField';
 import { DOC_NAMES, dmy, eur, n2, PAYMENT, pcode, purchaseStatus, qty, today } from '../lib/format';
 import {
   Badge,
@@ -85,14 +86,12 @@ export function SupplierForm({ initial, onClose, onSaved }: { initial?: any; onC
       }
     >
       <div className="form-grid">
+        <NifField form={f} kind="supplier" currentId={initial?.id} />
         <Field label="Nome" className="span-2">
-          <input autoFocus {...f.bind('name')} />
+          <input autoFocus={!!initial?.id} {...f.bind('name')} />
         </Field>
         <Field label="Código (automático se vazio)">
           <input {...f.bind('code')} />
-        </Field>
-        <Field label="NIF">
-          <input {...f.bind('taxId')} />
         </Field>
         <Field label="Morada" className="span-2">
           <input {...f.bind('address')} />

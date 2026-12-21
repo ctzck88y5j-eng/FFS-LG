@@ -5,6 +5,7 @@ import { del, get, post, put, qs } from '../lib/api';
 import { DOC_NAMES, dmy, eur, n2, SEGMENTS, today, WEEK_DAYS } from '../lib/format';
 import { Attachments, Proposals } from '../components/ClientFiles';
 import { CustomerSites, useSites } from '../components/CustomerSites';
+import { NifField } from '../components/NifField';
 import { Badge, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, Tabs, useAction, useForm } from '../components/ui';
 
 import { CHANNELS, RefSelect, useSalesRefs } from './sales/common';
@@ -88,14 +89,12 @@ export function CustomerForm({ initial, onClose, onSaved }: { initial?: any; onC
     >
       <h3>Identificação</h3>
       <div className="form-grid">
+        <NifField form={f} kind="customer" currentId={initial?.id} label="NIF (vazio = consumidor final)" />
+        <Field label="Nome" className="span-2">
+          <input autoFocus={!!initial?.id} {...f.bind('name')} />
+        </Field>
         <Field label="Código (automático se vazio)">
           <input {...f.bind('code')} />
-        </Field>
-        <Field label="Nome" className="span-2">
-          <input autoFocus {...f.bind('name')} />
-        </Field>
-        <Field label="NIF (vazio = consumidor final)">
-          <input inputMode="numeric" {...f.bind('taxId')} />
         </Field>
         <Field label="País">
           <input maxLength={2} {...f.bind('country')} />
