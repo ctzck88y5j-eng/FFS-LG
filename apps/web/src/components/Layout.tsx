@@ -85,10 +85,12 @@ export function Layout() {
   const { pathname, search } = useLocation();
   const [open, setOpen] = useState<string | null>(null);
   const [alignRight, setAlignRight] = useState(false);
-  const [openSub, setOpenSub] = useState<string | null>(null);
+  // estado dos submenus: aberto/fechado por escolha do utilizador (sem escolha, abre o que contém a página atual)
+  const [subs, setSubs] = useState<Record<string, boolean>>({});
   const navRef = useRef<HTMLElement>(null);
   // fecha o submenu ao mudar de página, ao tocar fora ou com Esc
   useEffect(() => setOpen(null), [pathname, search]);
+  useEffect(() => setSubs({}), [open]);
   useEffect(() => {
     const close = (e: Event) => navRef.current && !navRef.current.contains(e.target as Node) && setOpen(null);
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(null);
@@ -180,18 +182,23 @@ export function Layout() {
                   <div className={`submenu${alignRight ? ' right' : ''}`} role="menu">
                     {g.items.map((i) =>
                       i.children ? (
-                        <div key={i.label} className={`submenu-group${openSub === i.label || i.children.some((c) => c.to && isActive(c.to, pathname, search)) ? ' open' : ''}`}>
-                          <button type="button" className="submenu-head" aria-expanded={openSub === i.label} onClick={() => setOpenSub(openSub === i.label ? null : i.label)}>
-                            {i.label} <span aria-hidden>▸</span>
-                          </button>
-                          <div className="submenu-children">
-                            {i.children.map((c) => (
-                              <NavLink key={c.label} to={c.to!} role="menuitem" className={() => (isActive(c.to!, pathname, search) ? 'active' : '')}>
-                                {c.label}
-                              </NavLink>
-                            ))}
-                          </div>
-                        </div>
+                        (() => {
+                          const subOpen = subs[i.label] ?? i.children.some((c) => c.to && isActive(c.to, pathname, search));
+                          return (
+                            <div key={i.label} className={`submenu-group${subOpen ? ' open' : ''}`}>
+                              <button type="button" className="submenu-head" aria-expanded={subOpen} onClick={() => setSubs((m) => ({ ...m, [i.label]: !subOpen }))}>
+                                {i.label} <span aria-hidden>▸</span>
+                              </button>
+                              <div className="submenu-children">
+                                {i.children.map((c) => (
+                                  <NavLink key={c.label} to={c.to!} role="menuitem" className={() => (isActive(c.to!, pathname, search) ? 'active' : '')}>
+                                    {c.label}
+                                  </NavLink>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })()
                       ) : i.to ? (
                         <NavLink key={i.label} to={i.to} role="menuitem" className={() => (isActive(i.to!, pathname, search) ? 'active' : '')}>
                           {i.label}
