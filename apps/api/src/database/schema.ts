@@ -1445,6 +1445,13 @@ export const employees = pgTable(
     /** Código de vendedor (por omissão V + n.º do colaborador) */
     salesCode: varchar('sales_code', { length: 20 }).notNull().default(''),
     commissionPlanId: uuid('commission_plan_id'),
+    /** Chefia direta (organograma) e centro de custo */
+    managerId: uuid('manager_id'),
+    costCenterId: uuid('cost_center_id'),
+    /** M, F ou vazio (Relatório Único, igualdade salarial) */
+    gender: varchar('gender', { length: 1 }).notNull().default(''),
+    /** Motivo de saída: DENUNCIA, MUTUO_ACORDO, FIM_CONTRATO, DESPEDIMENTO, PERIODO_EXPERIMENTAL, REFORMA, OUTRO */
+    exitReason: varchar('exit_reason', { length: 20 }).notNull().default(''),
     /** Objetivo mensal de vendas recebidas (s/ IVA), para os aceleradores das comissões */
     monthlySalesTarget: money('monthly_sales_target'),
     notes: text('notes').notNull().default(''),
@@ -3353,5 +3360,733 @@ export const tmsSettings = pgTable('tms_settings', {
   calendar: jsonb('calendar').$type<Record<string, unknown>>().notNull().default({}),
   automations: jsonb('automations').$type<Record<string, unknown>>().notNull().default({}),
   costs: jsonb('costs').$type<Record<string, unknown>>().notNull().default({}),
+  updatedAt: updatedAt(),
+});
+
+// ────────────────────────────── RH (People) ──────────────────────────────
+// Organização, contratos, documentos, recrutamento, tempos, férias, prémios e benefícios, desempenho, formação,
+// bem-estar, despesas e equipamentos, orçamento e compliance. O processamento salarial continua em payroll_runs/payslips.
+
+const empRef = () =>
+  uuid('employee_id')
+    .notNull()
+    .references(() => employees.id, { onDelete: 'cascade' });
+const empOpt = () => uuid('employee_id').references(() => employees.id, { onDelete: 'set null' });
+const vc = (name: string, length: number) => varchar(name, { length }).notNull().default('');
+const txt = (name: string) => text(name).notNull().default('');
+const day = (name: string) => date(name, { mode: 'string' });
+const dec2 = (name: string) => numeric(name, { precision: 12, scale: 2 }).notNull().default('0');
+
+export const hrCostCenters = pgTable(
+  'hr_cost_centers',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    /** Orçamento anual de pessoal */
+    budget: money('budget'),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('hr_cost_centers_uq').on(t.companyId, t.code)],
+);
+
+export const hrDepartments = pgTable(
+  'hr_departments',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: vc('code', 20),
+    name: varchar('name', { length: 100 }).notNull(),
+    parentId: uuid('parent_id'),
+    managerId: uuid('manager_id').references(() => employees.id, { onDelete: 'set null' }),
+    costCenterId: uuid('cost_center_id').references(() => hrCostCenters.id, { onDelete: 'set null' }),
+    color: vc('color', 7),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('hr_departments_uq').on(t.companyId, t.name)],
+);
+
+/** Funções (cargos): nível, banda salarial, efetivo previsto, próxima função na carreira e competências exigidas */
+export const hrPositions = pgTable(
+  'hr_positions',
+  {
+    id: id(),
+    companyId: companyRef(),
+    name: varchar('name', { length: 100 }).notNull(),
+    department: vc('department', 100),
+    level: integer('level').notNull().default(1),
+    grade: vc('grade', 20),
+    minSalary: money('min_salary'),
+    maxSalary: money('max_salary'),
+    headcount: integer('headcount').notNull().default(1),
+    nextPositionId: uuid('next_position_id'),
+    keyRole: boolean('key_role').notNull().default(false),
+    description: txt('description'),
+    /** [{competencyId, level}] */
+    competencies: jsonb('competencies').$type<Array<{ competencyId: string; level: number }>>().notNull().default([]),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('hr_positions_uq').on(t.companyId, t.name)],
+);
+
+/** Contratos de trabalho (histórico: admissão, renovações, alterações e cessação) */
+export const hrContracts = pgTable(
+  'hr_contracts',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    /** SEM_TERMO, TERMO_CERTO, TERMO_INCERTO, ESTAGIO, TEMPO_PARCIAL, OUTRO */
+    kind: varchar('kind', { length: 20 }).notNull(),
+    startDate: day('start_date').notNull(),
+    endDate: day('end_date'),
+    trialDays: integer('trial_days').notNull().default(0),
+    jobTitle: vc('job_title', 100),
+    department: vc('department', 100),
+    baseSalary: money('base_salary'),
+    weeklyHours: numeric('weekly_hours', { precision: 5, scale: 2 }).notNull().default('40'),
+    renewals: integer('renewals').notNull().default(0),
+    /** ATIVO, TERMINADO */
+    status: varchar('status', { length: 10 }).notNull().default('ATIVO'),
+    reason: vc('reason', 200),
+    notes: txt('notes'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_contracts_emp_idx').on(t.employeeId, t.startDate)],
+);
+
+/** Documentos do colaborador (cartão de cidadão, contrato assinado, ficha de aptidão médica, CV, certificados…) */
+export const hrDocuments = pgTable(
+  'hr_documents',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    kind: varchar('kind', { length: 20 }).notNull(),
+    name: varchar('name', { length: 200 }).notNull(),
+    issued: day('issued'),
+    expires: day('expires'),
+    fileName: vc('file_name', 200),
+    mime: vc('mime', 100),
+    size: integer('size').notNull().default(0),
+    file: bytea('file'),
+    notes: txt('notes'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_documents_emp_idx').on(t.employeeId)],
+);
+
+/** Vagas de recrutamento. status: ABERTA, EM_CURSO, PREENCHIDA, SUSPENSA, CANCELADA */
+export const hrJobs = pgTable(
+  'hr_jobs',
+  {
+    id: id(),
+    companyId: companyRef(),
+    number: integer('number').notNull(),
+    title: varchar('title', { length: 150 }).notNull(),
+    department: vc('department', 100),
+    positionId: uuid('position_id').references(() => hrPositions.id, { onDelete: 'set null' }),
+    openings: integer('openings').notNull().default(1),
+    status: varchar('status', { length: 10 }).notNull().default('ABERTA'),
+    openedAt: day('opened_at').notNull(),
+    targetDate: day('target_date'),
+    contractType: vc('contract_type', 20),
+    location: vc('location', 100),
+    salaryMin: money('salary_min'),
+    salaryMax: money('salary_max'),
+    channels: vc('channels', 300),
+    description: txt('description'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('hr_jobs_number_uq').on(t.companyId, t.number)],
+);
+
+/** Candidatos. stage: NOVO, TRIAGEM, ENTREVISTA, PROPOSTA, CONTRATADO, REJEITADO, DESISTIU */
+export const hrCandidates = pgTable(
+  'hr_candidates',
+  {
+    id: id(),
+    companyId: companyRef(),
+    jobId: uuid('job_id').references(() => hrJobs.id, { onDelete: 'set null' }),
+    name: varchar('name', { length: 150 }).notNull(),
+    email: vc('email', 200),
+    phone: vc('phone', 50),
+    city: vc('city', 100),
+    source: vc('source', 30),
+    stage: varchar('stage', { length: 12 }).notNull().default('NOVO'),
+    rating: integer('rating').notNull().default(0),
+    expectedSalary: money('expected_salary'),
+    availableFrom: day('available_from'),
+    notes: txt('notes'),
+    employeeId: empOpt(),
+    cvName: vc('cv_name', 200),
+    cvMime: vc('cv_mime', 100),
+    cv: bytea('cv'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('hr_candidates_job_idx').on(t.companyId, t.jobId)],
+);
+
+/** Entrevistas. status: AGENDADA, REALIZADA, CANCELADA */
+export const hrInterviews = pgTable('hr_interviews', {
+  id: id(),
+  companyId: companyRef(),
+  candidateId: uuid('candidate_id')
+    .notNull()
+    .references(() => hrCandidates.id, { onDelete: 'cascade' }),
+  at: timestamp('at', { withTimezone: true }).notNull(),
+  kind: varchar('kind', { length: 12 }).notNull().default('PRESENCIAL'),
+  interviewer: vc('interviewer', 100),
+  score: integer('score').notNull().default(0),
+  status: varchar('status', { length: 10 }).notNull().default('AGENDADA'),
+  notes: txt('notes'),
+  createdAt: createdAt(),
+});
+
+/** Tarefas de acolhimento (ONBOARDING) e de saída (OFFBOARDING) */
+export const hrTasks = pgTable(
+  'hr_tasks',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    kind: varchar('kind', { length: 12 }).notNull().default('ONBOARDING'),
+    seq: integer('seq').notNull().default(0),
+    title: varchar('title', { length: 200 }).notNull(),
+    owner: vc('owner', 100),
+    dueDate: day('due_date'),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_tasks_emp_idx').on(t.employeeId, t.kind)],
+);
+
+/** Turnos (horários-tipo) */
+export const hrShifts = pgTable(
+  'hr_shifts',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: varchar('code', { length: 10 }).notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    startTime: varchar('start_time', { length: 5 }).notNull(),
+    endTime: varchar('end_time', { length: 5 }).notNull(),
+    breakMin: integer('break_min').notNull().default(60),
+    color: vc('color', 7),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('hr_shifts_uq').on(t.companyId, t.code)],
+);
+
+/** Escalas: turno de cada colaborador em cada dia (sem turno = folga) */
+export const hrRosters = pgTable(
+  'hr_rosters',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    date: day('date').notNull(),
+    shiftId: uuid('shift_id').references(() => hrShifts.id, { onDelete: 'cascade' }),
+    note: vc('note', 100),
+  },
+  (t) => [uniqueIndex('hr_rosters_uq').on(t.employeeId, t.date), index('hr_rosters_date_idx').on(t.companyId, t.date)],
+);
+
+/** Assiduidade: registo de entradas e saídas (picagens). status: OK, ATRASO, INCOMPLETO, FALTA */
+export const hrAttendance = pgTable(
+  'hr_attendance',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    date: day('date').notNull(),
+    clockIn: vc('clock_in', 5),
+    clockOut: vc('clock_out', 5),
+    breakMin: integer('break_min').notNull().default(0),
+    workedMin: integer('worked_min').notNull().default(0),
+    expectedMin: integer('expected_min').notNull().default(0),
+    lateMin: integer('late_min').notNull().default(0),
+    source: varchar('source', { length: 10 }).notNull().default('MANUAL'),
+    status: varchar('status', { length: 10 }).notNull().default('OK'),
+    notes: vc('notes', 300),
+  },
+  (t) => [uniqueIndex('hr_attendance_uq').on(t.employeeId, t.date), index('hr_attendance_date_idx').on(t.companyId, t.date)],
+);
+
+/** Trabalho suplementar. kind: DIA_UTIL, DESCANSO, FERIADO. status: PEDIDO, APROVADO, REJEITADO, PROCESSADO */
+export const hrOvertime = pgTable(
+  'hr_overtime',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    date: day('date').notNull(),
+    hours: numeric('hours', { precision: 6, scale: 2 }).notNull(),
+    kind: varchar('kind', { length: 10 }).notNull().default('DIA_UTIL'),
+    reason: vc('reason', 300),
+    amount: money('amount'),
+    status: varchar('status', { length: 10 }).notNull().default('PEDIDO'),
+    payrollRunId: uuid('payroll_run_id').references(() => payrollRuns.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_overtime_emp_idx').on(t.companyId, t.date)],
+);
+
+/** Pedidos de férias e ausências (ao aprovar cria a ausência). status: PEDIDO, APROVADO, REJEITADO, CANCELADO */
+export const hrLeaveRequests = pgTable(
+  'hr_leave_requests',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    type: varchar('type', { length: 20 }).notNull(),
+    startDate: day('start_date').notNull(),
+    endDate: day('end_date').notNull(),
+    days: integer('days').notNull().default(0),
+    status: varchar('status', { length: 10 }).notNull().default('PEDIDO'),
+    notes: txt('notes'),
+    decisionNotes: vc('decision_notes', 300),
+    decidedBy: uuid('decided_by'),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    absenceId: uuid('absence_id').references(() => absences.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_leave_requests_idx').on(t.companyId, t.status)],
+);
+
+/** Prémios. status: PROPOSTO, APROVADO, PROCESSADO, REJEITADO */
+export const hrBonuses = pgTable(
+  'hr_bonuses',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    period: varchar('period', { length: 7 }).notNull(),
+    kind: varchar('kind', { length: 15 }).notNull().default('DESEMPENHO'),
+    description: vc('description', 100),
+    amount: money('amount'),
+    irs: boolean('irs').notNull().default(true),
+    ss: boolean('ss').notNull().default(true),
+    status: varchar('status', { length: 10 }).notNull().default('PROPOSTO'),
+    payrollRunId: uuid('payroll_run_id').references(() => payrollRuns.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_bonuses_idx').on(t.companyId, t.period)],
+);
+
+/** Benefícios (seguro de saúde, telemóvel, viatura, creche, formação, plano de pensões…) */
+export const hrBenefits = pgTable(
+  'hr_benefits',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    kind: varchar('kind', { length: 15 }).notNull(),
+    description: vc('description', 150),
+    provider: vc('provider', 100),
+    monthlyCost: money('monthly_cost'),
+    employeeShare: money('employee_share'),
+    taxable: boolean('taxable').notNull().default(false),
+    startDate: day('start_date').notNull(),
+    endDate: day('end_date'),
+    notes: txt('notes'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_benefits_emp_idx').on(t.employeeId)],
+);
+
+/** Histórico de remunerações (alterações do vencimento base) */
+export const hrSalaryChanges = pgTable(
+  'hr_salary_changes',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    date: day('date').notNull(),
+    oldSalary: money('old_salary'),
+    newSalary: money('new_salary'),
+    /** ADMISSAO, PROMOCAO, MERITO, ATUALIZACAO, SALARIO_MINIMO, REVISAO, OUTRO */
+    reason: varchar('reason', { length: 15 }).notNull().default('ATUALIZACAO'),
+    notes: vc('notes', 300),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_salary_changes_emp_idx').on(t.employeeId, t.date)],
+);
+
+/** Objetivos (individuais ou, sem colaborador, da empresa/departamento). status: ABERTO, CUMPRIDO, PARCIAL, FALHADO */
+export const hrGoals = pgTable(
+  'hr_goals',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empOpt(),
+    department: vc('department', 100),
+    year: integer('year').notNull(),
+    title: varchar('title', { length: 200 }).notNull(),
+    metric: vc('metric', 100),
+    target: dec2('target'),
+    actual: dec2('actual'),
+    weight: integer('weight').notNull().default(0),
+    dueDate: day('due_date'),
+    status: varchar('status', { length: 10 }).notNull().default('ABERTO'),
+    notes: txt('notes'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_goals_idx').on(t.companyId, t.year)],
+);
+
+/** Avaliações de desempenho. performance/potential 1-3 (Talent Matrix 9-box). status: RASCUNHO, CONCLUIDA */
+export const hrReviews = pgTable(
+  'hr_reviews',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    year: integer('year').notNull(),
+    period: vc('period', 20),
+    reviewer: vc('reviewer', 100),
+    /** {criterio: 1-5} */
+    scores: jsonb('scores').$type<Record<string, number>>().notNull().default({}),
+    overall: numeric('overall', { precision: 3, scale: 2 }).notNull().default('0'),
+    performance: integer('performance').notNull().default(2),
+    potential: integer('potential').notNull().default(2),
+    strengths: txt('strengths'),
+    improvements: txt('improvements'),
+    status: varchar('status', { length: 10 }).notNull().default('RASCUNHO'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_reviews_idx').on(t.companyId, t.year)],
+);
+
+/** Plano de sucessão das funções-chave. readiness: PRONTO, 1_2_ANOS, 3_ANOS. risk (de saída do titular): BAIXO, MEDIO, ALTO */
+export const hrSuccession = pgTable('hr_succession', {
+  id: id(),
+  companyId: companyRef(),
+  positionId: uuid('position_id').references(() => hrPositions.id, { onDelete: 'cascade' }),
+  holderId: uuid('holder_id').references(() => employees.id, { onDelete: 'set null' }),
+  successorId: uuid('successor_id').references(() => employees.id, { onDelete: 'cascade' }),
+  readiness: varchar('readiness', { length: 10 }).notNull().default('1_2_ANOS'),
+  risk: varchar('risk', { length: 6 }).notNull().default('MEDIO'),
+  notes: txt('notes'),
+  createdAt: createdAt(),
+});
+
+export const hrCompetencies = pgTable(
+  'hr_competencies',
+  {
+    id: id(),
+    companyId: companyRef(),
+    name: varchar('name', { length: 100 }).notNull(),
+    /** TECNICA, COMPORTAMENTAL, LIDERANCA, IDIOMA, DIGITAL, SEGURANCA */
+    category: varchar('category', { length: 15 }).notNull().default('TECNICA'),
+    description: txt('description'),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('hr_competencies_uq').on(t.companyId, t.name)],
+);
+
+/** Nível de cada colaborador em cada competência (0-5) */
+export const hrEmployeeCompetencies = pgTable(
+  'hr_employee_competencies',
+  {
+    companyId: companyRef(),
+    employeeId: empRef(),
+    competencyId: uuid('competency_id')
+      .notNull()
+      .references(() => hrCompetencies.id, { onDelete: 'cascade' }),
+    level: integer('level').notNull().default(0),
+    assessedAt: day('assessed_at'),
+  },
+  (t) => [primaryKey({ columns: [t.employeeId, t.competencyId] })],
+);
+
+/** Plano de formação. status: PLANEADA, EM_CURSO, CONCLUIDA, CANCELADA */
+export const hrTrainings = pgTable(
+  'hr_trainings',
+  {
+    id: id(),
+    companyId: companyRef(),
+    title: varchar('title', { length: 200 }).notNull(),
+    area: vc('area', 60),
+    provider: vc('provider', 100),
+    /** INTERNA, EXTERNA, ELEARNING */
+    kind: varchar('kind', { length: 10 }).notNull().default('INTERNA'),
+    hours: dec2('hours'),
+    cost: money('cost'),
+    startDate: day('start_date'),
+    endDate: day('end_date'),
+    status: varchar('status', { length: 10 }).notNull().default('PLANEADA'),
+    mandatory: boolean('mandatory').notNull().default(false),
+    competencyId: uuid('competency_id').references(() => hrCompetencies.id, { onDelete: 'set null' }),
+    notes: txt('notes'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_trainings_idx').on(t.companyId, t.startDate)],
+);
+
+/** Participantes. status: INSCRITO, CONCLUIU, FALTOU */
+export const hrTrainingAttendees = pgTable(
+  'hr_training_attendees',
+  {
+    id: id(),
+    companyId: companyRef(),
+    trainingId: uuid('training_id')
+      .notNull()
+      .references(() => hrTrainings.id, { onDelete: 'cascade' }),
+    employeeId: empRef(),
+    status: varchar('status', { length: 10 }).notNull().default('INSCRITO'),
+    hours: dec2('hours'),
+    score: dec2('score'),
+    certificate: boolean('certificate').notNull().default(false),
+  },
+  (t) => [uniqueIndex('hr_training_attendees_uq').on(t.trainingId, t.employeeId)],
+);
+
+export const hrCertifications = pgTable(
+  'hr_certifications',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    name: varchar('name', { length: 150 }).notNull(),
+    issuer: vc('issuer', 100),
+    number: vc('number', 60),
+    issued: day('issued'),
+    expires: day('expires'),
+    notes: txt('notes'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_certifications_emp_idx').on(t.employeeId)],
+);
+
+/** Inquéritos de satisfação (eNPS, clima, pulso). As respostas são anónimas. status: ABERTO, FECHADO */
+export const hrSurveys = pgTable('hr_surveys', {
+  id: id(),
+  companyId: companyRef(),
+  title: varchar('title', { length: 150 }).notNull(),
+  kind: varchar('kind', { length: 10 }).notNull().default('CLIMA'),
+  status: varchar('status', { length: 10 }).notNull().default('ABERTO'),
+  openedAt: day('opened_at').notNull(),
+  closedAt: day('closed_at'),
+  questions: jsonb('questions').$type<string[]>().notNull().default([]),
+  createdAt: createdAt(),
+});
+
+export const hrSurveyResponses = pgTable(
+  'hr_survey_responses',
+  {
+    id: id(),
+    companyId: companyRef(),
+    surveyId: uuid('survey_id')
+      .notNull()
+      .references(() => hrSurveys.id, { onDelete: 'cascade' }),
+    department: vc('department', 100),
+    /** 0-10: recomendaria a empresa como local de trabalho? */
+    enps: integer('enps'),
+    /** respostas 1-5, pela ordem das perguntas */
+    scores: jsonb('scores').$type<number[]>().notNull().default([]),
+    comment: txt('comment'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_survey_responses_idx').on(t.surveyId)],
+);
+
+/** Comunicação interna */
+export const hrAnnouncements = pgTable('hr_announcements', {
+  id: id(),
+  companyId: companyRef(),
+  title: varchar('title', { length: 200 }).notNull(),
+  body: txt('body'),
+  audience: vc('audience', 100),
+  pinned: boolean('pinned').notNull().default(false),
+  author: vc('author', 100),
+  publishedAt: timestamp('published_at', { withTimezone: true }).notNull().defaultNow(),
+  expires: day('expires'),
+});
+
+/** Reconhecimento entre colegas */
+export const hrRecognitions = pgTable(
+  'hr_recognitions',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    fromName: vc('from_name', 100),
+    value: vc('value', 40),
+    message: txt('message'),
+    points: integer('points').notNull().default(10),
+    date: day('date').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_recognitions_idx').on(t.companyId, t.date)],
+);
+
+/** Segurança e saúde no trabalho: ACIDENTE, INCIDENTE, EXAME_MEDICO, FORMACAO_SST, EPI, AVALIACAO_RISCO */
+export const hrSafety = pgTable(
+  'hr_safety',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empOpt(),
+    kind: varchar('kind', { length: 15 }).notNull(),
+    date: day('date').notNull(),
+    /** LEVE, MODERADO, GRAVE */
+    severity: vc('severity', 10),
+    daysLost: integer('days_lost').notNull().default(0),
+    nextDate: day('next_date'),
+    status: varchar('status', { length: 10 }).notNull().default('ABERTO'),
+    description: txt('description'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_safety_idx').on(t.companyId, t.date)],
+);
+
+/** Despesas dos colaboradores. status: SUBMETIDA, APROVADA, REJEITADA, PAGA */
+export const hrExpenses = pgTable(
+  'hr_expenses',
+  {
+    id: id(),
+    companyId: companyRef(),
+    number: integer('number').notNull(),
+    employeeId: empRef(),
+    date: day('date').notNull(),
+    category: varchar('category', { length: 12 }).notNull(),
+    description: vc('description', 200),
+    amount: money('amount'),
+    vat: money('vat'),
+    km: dec2('km'),
+    status: varchar('status', { length: 10 }).notNull().default('SUBMETIDA'),
+    receiptName: vc('receipt_name', 200),
+    receiptMime: vc('receipt_mime', 100),
+    receipt: bytea('receipt'),
+    decisionNotes: vc('decision_notes', 300),
+    decidedBy: uuid('decided_by'),
+    paidAt: day('paid_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('hr_expenses_number_uq').on(t.companyId, t.number)],
+);
+
+/** Equipamentos e viaturas atribuídos. status: DISPONIVEL, ATRIBUIDO, REPARACAO, ABATIDO */
+export const hrAssets = pgTable(
+  'hr_assets',
+  {
+    id: id(),
+    companyId: companyRef(),
+    /** VIATURA, PORTATIL, TELEMOVEL, TABLET, CARTAO, FARDAMENTO, EPI, CHAVE, OUTRO */
+    kind: varchar('kind', { length: 12 }).notNull(),
+    description: varchar('description', { length: 150 }).notNull(),
+    serial: vc('serial', 60),
+    plate: vc('plate', 20),
+    vehicleId: uuid('vehicle_id').references(() => vehicles.id, { onDelete: 'set null' }),
+    value: money('value'),
+    employeeId: empOpt(),
+    assignedAt: day('assigned_at'),
+    returnedAt: day('returned_at'),
+    privateUse: boolean('private_use').notNull().default(false),
+    status: varchar('status', { length: 10 }).notNull().default('DISPONIVEL'),
+    notes: txt('notes'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_assets_idx').on(t.companyId, t.kind)],
+);
+
+/** Deslocações em serviço: ajudas de custo e quilómetros em viatura própria. status: PEDIDO, APROVADO, PAGO, REJEITADO */
+export const hrTravel = pgTable(
+  'hr_travel',
+  {
+    id: id(),
+    companyId: companyRef(),
+    number: integer('number').notNull(),
+    employeeId: empRef(),
+    purpose: vc('purpose', 200),
+    destination: vc('destination', 150),
+    international: boolean('international').notNull().default(false),
+    startDate: day('start_date').notNull(),
+    endDate: day('end_date').notNull(),
+    days: dec2('days'),
+    dailyRate: dec2('daily_rate'),
+    allowance: money('allowance'),
+    km: dec2('km'),
+    kmRate: numeric('km_rate', { precision: 6, scale: 3 }).notNull().default('0'),
+    kmAmount: money('km_amount'),
+    status: varchar('status', { length: 10 }).notNull().default('PEDIDO'),
+    payrollRunId: uuid('payroll_run_id').references(() => payrollRuns.id, { onDelete: 'set null' }),
+    notes: txt('notes'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('hr_travel_number_uq').on(t.companyId, t.number)],
+);
+
+/** Políticas internas (regulamento interno, teletrabalho, assédio, proteção de dados…) */
+export const hrPolicies = pgTable('hr_policies', {
+  id: id(),
+  companyId: companyRef(),
+  title: varchar('title', { length: 200 }).notNull(),
+  category: vc('category', 40),
+  version: vc('version', 10),
+  effective: day('effective'),
+  body: txt('body'),
+  requiresAck: boolean('requires_ack').notNull().default(true),
+  active: boolean('active').notNull().default(true),
+  createdAt: createdAt(),
+});
+
+export const hrPolicyAcks = pgTable(
+  'hr_policy_acks',
+  {
+    companyId: companyRef(),
+    policyId: uuid('policy_id')
+      .notNull()
+      .references(() => hrPolicies.id, { onDelete: 'cascade' }),
+    employeeId: empRef(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.policyId, t.employeeId] })],
+);
+
+/** Orçamento de pessoal por ano (e centro de custo / departamento) */
+export const hrBudget = pgTable(
+  'hr_budget',
+  {
+    id: id(),
+    companyId: companyRef(),
+    year: integer('year').notNull(),
+    costCenterId: uuid('cost_center_id').references(() => hrCostCenters.id, { onDelete: 'cascade' }),
+    department: vc('department', 100),
+    headcount: dec2('headcount'),
+    amount: money('amount'),
+    notes: vc('notes', 300),
+  },
+  (t) => [index('hr_budget_idx').on(t.companyId, t.year)],
+);
+
+/** Obrigações legais já cumpridas (chave: código:período, ex.: DMR:2026-11) */
+export const hrObligationsDone = pgTable(
+  'hr_obligations_done',
+  {
+    companyId: companyRef(),
+    key: varchar('key', { length: 40 }).notNull(),
+    doneAt: timestamp('done_at', { withTimezone: true }).notNull().defaultNow(),
+    userId: uuid('user_id'),
+  },
+  (t) => [primaryKey({ columns: [t.companyId, t.key] })],
+);
+
+/** Regras e automatismos de RH (People) */
+export const hrPeopleSettings = pgTable('hr_people_settings', {
+  companyId: uuid('company_id')
+    .primaryKey()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  rules: jsonb('rules').$type<Record<string, unknown>>().notNull().default({}),
+  automations: jsonb('automations').$type<Record<string, unknown>>().notNull().default({}),
   updatedAt: updatedAt(),
 });

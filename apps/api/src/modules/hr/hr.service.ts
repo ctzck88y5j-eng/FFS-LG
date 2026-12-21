@@ -9,7 +9,7 @@ import { bad, notFound } from '../../common/errors';
 import { dec, likePattern, s2, todayIso } from '../../common/util';
 import { config } from '../../config';
 import { type Database, InjectDb, type Tx } from '../../database/database.module';
-import { absences, commissionStatements, companies, employees, hrSettings, irsBrackets, payrollRuns, payslips } from '../../database/schema';
+import { absences, commissionStatements, companies, employees, hrContracts, hrSalaryChanges, hrSettings, irsBrackets, payrollRuns, payslips } from '../../database/schema';
 import { parseCsv, parseNumber } from '../master-data/import';
 import { isValidTaxId } from '../sales/fiscal/nif';
 import { TreasuryService } from '../treasury/treasury.service';
@@ -118,7 +118,7 @@ export class HrService {
   async saveEmployee(ctx: CompanyContext, user: AuthUser, id: string | null, dto: EmployeeInput) {
     const values = this.normalizeEmployee(dto);
     if (id) {
-      await this.getEmployee(ctx.companyId, id);
+      const before = await this.getEmployee(ctx.companyId, id);
       return this.db.transaction(async (tx) => {
         const [e] = await tx
           .update(employees)
@@ -126,6 +126,18 @@ export class HrService {
           .where(eq(employees.id, id))
           .returning();
         await syncSalesperson(tx, e);
+        // histórico de remunerações
+        if (values.baseSalary !== undefined && !new Decimal(before.baseSalary).eq(e.baseSalary))
+          await tx.insert(hrSalaryChanges).values({
+            companyId: ctx.companyId,
+            employeeId: id,
+            date: todayIso(),
+            oldSalary: before.baseSalary,
+            newSalary: e.baseSalary,
+            reason: 'REVISAO',
+            notes: 'Alterado na ficha do colaborador',
+            createdBy: user.id,
+          });
         await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'employee', entityId: id }, tx);
         return e;
       });
@@ -141,6 +153,23 @@ export class HrService {
         .values({ ...values, number, companyId: ctx.companyId })
         .returning();
       await syncSalesperson(tx, e);
+      // admissão: contrato e remuneração inicial
+      await tx.insert(hrContracts).values({
+        companyId: ctx.companyId,
+        employeeId: e.id,
+        kind: e.contractType,
+        startDate: e.hireDate,
+        endDate: e.contractEndDate,
+        trialDays: e.contractType === 'SEM_TERMO' ? 90 : 30,
+        jobTitle: e.jobTitle,
+        department: e.department,
+        baseSalary: e.baseSalary,
+        weeklyHours: e.weeklyHours,
+        reason: 'Admissão',
+      });
+      await tx
+        .insert(hrSalaryChanges)
+        .values({ companyId: ctx.companyId, employeeId: e.id, date: e.hireDate, oldSalary: '0', newSalary: e.baseSalary, reason: 'ADMISSAO', createdBy: user.id });
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'CREATE', entity: 'employee', entityId: e.id }, tx);
       return e;
     });

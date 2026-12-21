@@ -2,6 +2,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { type ModuleKey, useAuth } from '../lib/auth';
 import { FINANCE_MENU } from '../pages/finance';
+import { HR_MENU } from '../pages/hr';
 import { LOGISTICS_MENU } from '../pages/logistics';
 import { PURCHASING_MENU } from '../pages/purchasing';
 import { SALES_MENU } from '../pages/sales';
@@ -16,17 +17,7 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
   { title: 'Vendas', items: SALES_MENU },
   { title: 'Compras', items: PURCHASING_MENU },
   { title: 'Logística', items: LOGISTICS_MENU },
-  {
-    title: 'Recursos humanos',
-    items: [
-      { to: '/rh?tab=processamento', label: '💰 Processamento salarial', role: 'MANAGER' },
-      { to: '/rh?tab=colaboradores', label: '👥 Colaboradores', role: 'MANAGER' },
-      { to: '/rh?tab=ausencias', label: '🏖️ Férias e ausências', role: 'MANAGER' },
-      { to: '/rh?tab=comissoes', label: '💶 Comissões', role: 'MANAGER' },
-      { to: '/rh?tab=parametros', label: '⚙️ Parâmetros e tabelas IRS', role: 'MANAGER' },
-      { to: '/rh?tab=simulador', label: '🧮 Simulador salarial', role: 'MANAGER' },
-    ],
-  },
+  { title: 'Recursos humanos', items: HR_MENU },
   { title: 'Financeiro', items: FINANCE_MENU },
   {
     title: 'Análise',

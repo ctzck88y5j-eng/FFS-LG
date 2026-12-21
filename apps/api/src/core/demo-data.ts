@@ -16,6 +16,11 @@ import { WmsStockService } from '../modules/wms/stock';
 import { WmsYardService } from '../modules/wms/yard';
 import { seedWms } from './demo-wms';
 import { seedTms } from './demo-tms';
+import { seedPeople } from './demo-people';
+import { HrService } from '../modules/hr/hr.service';
+import { PeopleCore } from '../modules/people/core';
+import { PeopleCrudService } from '../modules/people/crud';
+import { PeopleWorkflowService } from '../modules/people/workflows';
 import { TmsCarriersService } from '../modules/tms/carriers';
 import { TmsCore } from '../modules/tms/core';
 import { TmsFleetService } from '../modules/tms/fleet';
@@ -278,6 +283,10 @@ export class DemoDataService {
     private readonly wmsResources: WmsResourcesService,
     private readonly wmsYard: WmsYardService,
     private readonly wmsInbound: WmsInboundService,
+    private readonly peopleCore: PeopleCore,
+    private readonly peopleCrud: PeopleCrudService,
+    private readonly peopleWf: PeopleWorkflowService,
+    private readonly hrSvc: HrService,
     private readonly tmsCore: TmsCore,
     private readonly tmsOrders: TmsOrdersService,
     private readonly tmsPlanning: TmsPlanningService,
@@ -1470,6 +1479,12 @@ export class DemoDataService {
 
       // ── recursos humanos ──
       const exEmp = await tx.select().from(employees).where(eq(employees.companyId, companyId));
+      // vendedores criados sem remuneração (fichas de vendedor): vencimento base realista, acima do salário mínimo
+      for (const [i, e] of exEmp.entries())
+        if (!Number(e.baseSalary)) {
+          e.baseSalary = f2(980 + ((i * 37) % 6) * 25);
+          await tx.update(employees).set({ baseSalary: e.baseSalary }).where(eq(employees.id, e.id));
+        }
       const newEmp = [
         {
           name: 'Diana Lopes (demo)',
@@ -1898,6 +1913,7 @@ export class DemoDataService {
       user,
       today,
     );
+    await seedPeople({ core: this.peopleCore, crud: this.peopleCrud, wf: this.peopleWf, hr: this.hrSvc }, companyId, user, today);
     return res;
   }
 }

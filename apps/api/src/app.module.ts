@@ -14,6 +14,7 @@ import { InventoryModule } from './modules/inventory/inventory.module';
 import { SimulationModule } from './modules/simulation/simulation.service';
 import { MasterDataModule } from './modules/master-data/master-data.module';
 import { HrModule } from './modules/hr/hr.module';
+import { PeopleModule } from './modules/people/people.module';
 import { OpenItemsModule } from './modules/open-items/open-items';
 import { PurchasesModule } from './modules/purchases/purchases.module';
 import { SalesModule } from './modules/sales/sales.module';
@@ -43,6 +44,7 @@ import { TmsModule } from './modules/tms/tms.module';
     CrmModule,
     PurchasesModule,
     HrModule,
+    PeopleModule,
     OpenItemsModule,
     CorrectionsModule,
     AnalyticsModule,
