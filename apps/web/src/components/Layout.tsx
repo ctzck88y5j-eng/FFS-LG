@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { type ModuleKey, useAuth } from '../lib/auth';
 import { FINANCE_MENU } from '../pages/finance';
 import { PURCHASING_MENU } from '../pages/purchasing';
 import { SALES_MENU } from '../pages/sales';
+import { Loading } from './ui';
 
 /** Mapa de módulos do ERP. Os que ainda não existem aparecem como "brevemente". */
 type MenuItem = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; children?: MenuItem[] };
@@ -238,7 +239,10 @@ export function Layout() {
           </div>
         )}
         <main className="content">
-          <Outlet />
+          {/* as páginas carregam a pedido; a chave reinicia o fallback ao mudar de página */}
+          <Suspense key={pathname} fallback={<Loading />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

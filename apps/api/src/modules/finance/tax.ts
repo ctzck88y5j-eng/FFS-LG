@@ -168,14 +168,20 @@ export class TaxService {
 
   /** Calendário fiscal do ano (obrigações com prazo nesse ano) */
   async calendar(companyId: string, year: number) {
-    const s = await this.ledger.settings(companyId);
-    const done = await this.doneMap(companyId);
     const today = todayIso();
     const out: Obligation[] = [];
-    const [{ staff }] = await this.ledger.rows(sql`select count(*)::int staff from employees where company_id = ${companyId} and active`);
-    // amounts: ano anterior (para prazos em janeiro/fevereiro) e ano corrente
-    const vat = { [year - 1]: await this.vatByMonth(companyId, year - 1), [year]: await this.vatByMonth(companyId, year) };
-    const pay = { [year - 1]: await this.payrollByMonth(companyId, year - 1), [year]: await this.payrollByMonth(companyId, year) };
+    // valores: ano anterior (para prazos em janeiro/fevereiro) e ano corrente — consultas independentes em paralelo
+    const [s, done, [{ staff }], vatPrev, vatCur, payPrev, payCur] = await Promise.all([
+      this.ledger.settings(companyId),
+      this.doneMap(companyId),
+      this.ledger.rows(sql`select count(*)::int staff from employees where company_id = ${companyId} and active`),
+      this.vatByMonth(companyId, year - 1),
+      this.vatByMonth(companyId, year),
+      this.payrollByMonth(companyId, year - 1),
+      this.payrollByMonth(companyId, year),
+    ]);
+    const vat = { [year - 1]: vatPrev, [year]: vatCur };
+    const pay = { [year - 1]: payPrev, [year]: payCur };
     for (const [py, pm] of Array.from({ length: 13 }, (_, i) => (i === 0 ? [year - 1, 12] : [year, i]))) {
       const period = `${py}-${pad(pm)}`;
       const label = `${MONTHS[pm - 1]} ${py}`;
@@ -281,7 +287,8 @@ export class TaxService {
     const today = todayIso();
     const y = Number(today.slice(0, 4));
     const lim = new Date(Date.parse(today) + 90 * 86400000).toISOString().slice(0, 10);
-    const all = [...(await this.calendar(companyId, y - 1)), ...(await this.calendar(companyId, y)), ...(Number(lim.slice(0, 4)) > y ? await this.calendar(companyId, y + 1) : [])];
+    const years = Number(lim.slice(0, 4)) > y ? [y - 1, y, y + 1] : [y - 1, y];
+    const all = (await Promise.all(years.map((yy) => this.calendar(companyId, yy)))).flat();
     const items = all.filter((o) => o.kind !== 'DECL' && !o.done && (o.amount ?? 0) > 0 && o.due <= lim && o.due >= `${y - 1}-07-01`);
     const total = r2(items.reduce((a, o) => a + (o.amount ?? 0), 0));
     const overdue = r2(items.filter((o) => o.overdue).reduce((a, o) => a + (o.amount ?? 0), 0));

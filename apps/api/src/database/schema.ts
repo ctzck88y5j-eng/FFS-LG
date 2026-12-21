@@ -720,6 +720,10 @@ export const documents = pgTable(
     uniqueIndex('documents_number_uq').on(t.seriesId, t.number),
     index('documents_company_date_idx').on(t.companyId, t.date),
     index('documents_customer_idx').on(t.companyId, t.customerId),
+    // ligações entre documentos (faturas de encomendas, notas de crédito, devoluções) e vendas por tipo/vendedor
+    index('documents_origin_idx').on(t.originDocumentId),
+    index('documents_type_date_idx').on(t.companyId, t.documentType, t.date),
+    index('documents_salesperson_idx').on(t.salespersonId),
   ],
 );
 
@@ -757,7 +761,7 @@ export const documentLines = pgTable(
     isOffer: boolean('is_offer').notNull().default(false),
     unitCost: numeric('unit_cost', { precision: 14, scale: 6 }).notNull().default('0'),
   },
-  (t) => [index('doc_lines_doc_idx').on(t.documentId), index('doc_lines_product_idx').on(t.productId)],
+  (t) => [index('doc_lines_doc_idx').on(t.documentId), index('doc_lines_product_idx').on(t.productId), index('doc_lines_origin_idx').on(t.originLineId)],
 );
 
 /**

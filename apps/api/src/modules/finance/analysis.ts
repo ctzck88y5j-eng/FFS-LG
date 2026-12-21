@@ -41,10 +41,12 @@ export class AnalysisService {
   /** Inventário: saldo contabilístico (32) vs. valorização do stock (quantidade × custo médio) */
   async inventoryCheck(companyId: string) {
     const today = todayIso();
-    const bal = await this.ledger.balances(companyId, { to: today });
+    const [bal, [{ v }]] = await Promise.all([
+      this.ledger.balances(companyId, { to: today }),
+      this.ledger.rows(sql`select coalesce(sum(s.quantity * coalesce(p.average_cost, 0)), 0)::float v
+      from stock_levels s join products p on p.id = s.product_id where s.company_id = ${companyId} and p.type = 'P'`),
+    ]);
     const ledger = r2(LedgerService.net(bal, '32'));
-    const [{ v }] = await this.ledger.rows(sql`select coalesce(sum(s.quantity * coalesce(p.average_cost, 0)), 0)::float v
-      from stock_levels s join products p on p.id = s.product_id where s.company_id = ${companyId} and p.type = 'P'`);
     const stock = r2(n(v));
     return { ledger, stock, difference: r2(stock - ledger) };
   }
@@ -70,11 +72,21 @@ export class AnalysisService {
     const today = todayIso();
     const mStart = `${today.slice(0, 7)}-01`;
     const yStart = `${today.slice(0, 4)}-01-01`;
-    const [month, monthPrev, ytd, ytdPrev] = await Promise.all([
+    const yr = Number(today.slice(0, 4));
+    // tudo o que o painel precisa é independente: corre em paralelo
+    const [month, monthPrev, ytd, ytdPrev, bal, overdue, risk, cal30, taxes, inv, vat, cal] = await Promise.all([
       this.accounting.incomeStatementFor(companyId, mStart, today),
       this.accounting.incomeStatementFor(companyId, prevYear(mStart), prevYear(today)),
       this.accounting.incomeStatementFor(companyId, yStart, today),
       this.accounting.incomeStatementFor(companyId, prevYear(yStart), prevYear(today)),
+      this.ledger.balances(companyId, { to: today }),
+      this.ops.overdue(companyId),
+      this.ops.creditRisk(companyId),
+      this.ops.paymentCalendar(companyId, today, addDays(today, 30)),
+      this.tax.payable(companyId),
+      this.inventoryCheck(companyId),
+      this.tax.vat(companyId, yr),
+      this.tax.calendar(companyId, yr),
     ]);
     const kpi = (k: 'sales' | 'gross' | 'ebitda' | 'result') => ({
       month: month[k],
@@ -84,19 +96,9 @@ export class AnalysisService {
       ytdPrev: ytdPrev[k],
       ytdChange: pctChange(ytd[k], ytdPrev[k]),
     });
-    const bal = await this.ledger.balances(companyId, { to: today });
     const cash = r2(LedgerService.net(bal, '11', '12', '13'));
     const receivables = r2(LedgerService.net(bal, '21'));
     const payables = r2(-LedgerService.net(bal, '22'));
-    const [overdue, risk, cal30, taxes, inv, vat, cal] = await Promise.all([
-      this.ops.overdue(companyId),
-      this.ops.creditRisk(companyId),
-      this.ops.paymentCalendar(companyId, today, addDays(today, 30)),
-      this.tax.payable(companyId),
-      this.inventoryCheck(companyId),
-      this.tax.vat(companyId, Number(today.slice(0, 4))),
-      this.tax.calendar(companyId, Number(today.slice(0, 4))),
-    ]);
     const vatOpen = vat.periods.find((p) => p.paymentDue >= today && !p.paid) ?? null;
     // recebimentos esperados a 30 dias: faturas em aberto não vencidas que vencem no período (as vencidas contam metade)
     const [{ due30 }] = await this.ledger.rows(sql`

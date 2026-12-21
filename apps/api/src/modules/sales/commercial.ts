@@ -365,8 +365,11 @@ export class CommercialService {
         coalesce(p.net, 0) prev_net, coalesce(o.open, 0) open
       from customers c
       left join (select d.customer_id id, sum(${SG} * d.net_total) net, count(*) filter (where d.document_type <> 'NC') docs, max(d.date) last, min(d.date) first,
-          sum(${SG} * (select coalesce(sum(l.quantity * coalesce(l.unit_cost, 0)), 0) from document_lines l where l.document_id = d.id)) cost
-        from documents d where d.company_id = ${companyId} and ${SALE} and d.date > (${today}::date - 365) group by 1) s on s.id = c.id
+          sum(${SG} * coalesce(lc.cost, 0)) cost
+        from documents d
+        left join (select l.document_id, sum(l.quantity * coalesce(l.unit_cost, 0)) cost from document_lines l join documents d2 on d2.id = l.document_id
+          where d2.company_id = ${companyId} and d2.date > (${today}::date - 365) group by 1) lc on lc.document_id = d.id
+        where d.company_id = ${companyId} and ${SALE} and d.date > (${today}::date - 365) group by 1) s on s.id = c.id
       left join (select d.customer_id id, sum(${SG} * d.net_total) net from documents d where d.company_id = ${companyId} and ${SALE}
         and d.date > (${today}::date - 730) and d.date <= (${today}::date - 365) group by 1) p on p.id = c.id
       left join (select customer_id id, sum(open_amount) open from documents where company_id = ${companyId} and status = 'N' and open_amount <> 0 group by 1) o on o.id = c.id
@@ -1880,18 +1883,16 @@ export class CommercialService {
       .forEach((r) =>
         out.push({ priority: r.score, kind: 'Reter cliente', title: `Contactar ${r.name}`, detail: r.reasons.join(' · '), value: r.sales12, link: `/clientes/${r.id}` }),
       );
-    (await this.growth(companyId))
-      .slice(0, 6)
-      .forEach((g) =>
-        out.push({
-          priority: 45,
-          kind: 'Venda cruzada',
-          title: `Propor ${g.family} a ${g.customer}`,
-          detail: `${g.peerShare}% dos clientes ${g.group} compram esta família`,
-          value: g.potential,
-          link: `/clientes/${g.customerId}`,
-        }),
-      );
+    (await this.growth(companyId)).slice(0, 6).forEach((g) =>
+      out.push({
+        priority: 45,
+        kind: 'Venda cruzada',
+        title: `Propor ${g.family} a ${g.customer}`,
+        detail: `${g.peerShare}% dos clientes ${g.group} compram esta família`,
+        value: g.potential,
+        link: `/clientes/${g.customerId}`,
+      }),
+    );
     (await this.rappel(companyId))
       .filter((k) => k.nextTier && k.nextTier.missing <= k.sales * 0.15 && k.state !== 'Expirado')
       .forEach((k) =>
