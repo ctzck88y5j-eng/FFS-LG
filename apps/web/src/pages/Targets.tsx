@@ -39,24 +39,26 @@ function Progress({ pct }: { pct: number | null }) {
 }
 
 /** Objetivos de compra (Compras) ou de vendas (Vendas): por fornecedor, família/subfamília, marca/sub-marca e artigo */
-export function Targets({ kind }: { kind: Kind }) {
+export function Targets({ kind, individual, title, sub }: { kind: Kind; individual?: boolean; title?: string; sub?: string }) {
   const { can } = useAuth();
   const thisYear = new Date().getFullYear();
   const [year, setYear] = useState(thisYear);
   const [edit, setEdit] = useState<any | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const { data: rows } = useQuery({ queryKey: ['targets', kind, year], queryFn: () => get<any[]>(BASE[kind] + qs({ year })) });
+  const { data: all } = useQuery({ queryKey: ['targets', kind, year], queryFn: () => get<any[]>(BASE[kind] + qs({ year })) });
+  const rows = individual ? all?.filter((r) => r.salespersonIds?.length) : all;
   const isP = kind === 'PURCHASE';
   const tot = (rows ?? []).filter((r) => r.measure === 'VALUE');
   const sum = (k: string) => tot.reduce((a, r) => a + Number(r[k] || 0), 0);
   return (
     <>
       <PageHead
-        title={isP ? '💶 Orçamento e objetivos de compra' : '🎯 Objetivos de vendas'}
+        title={title ?? (isP ? '💶 Orçamento e objetivos de compra' : '🎯 Objetivos de vendas')}
         sub={
-          isP
+          sub ??
+          (isP
             ? 'Orçamento de compras do ano: um objetivo global (sem filtros) é o orçamento da empresa e aparece no dashboard de compras. Defina objetivos por um ou mais fornecedores, famílias e subfamílias, marcas e sub-marcas, até ao artigo. Depois pode transportá-los para as vendas, com ou sem incremento.'
-            : 'Objetivos de vendas por fornecedor, família, marca ou artigo. Podem ser criados aqui ou transportados de um objetivo de compra.'
+            : 'Orçamento de vendas: um objetivo global é o orçamento da empresa. Defina também objetivos por vendedor, fornecedor, família, marca ou artigo, ou transporte-os de um objetivo de compra.')
         }
       >
         <select value={year} onChange={(e) => setYear(Number(e.target.value))}>
@@ -79,6 +81,7 @@ export function Targets({ kind }: { kind: Kind }) {
                 familyIds: [],
                 brandIds: [],
                 productIds: [],
+                salespersonIds: [],
                 notes: '',
                 refs: {},
               })
@@ -315,7 +318,7 @@ function ToSales({ target, onClose }: { target: any; onClose: () => void }) {
   );
 }
 
-function Chips({ items, onRemove }: { items: Array<{ id: string; label: string }>; onRemove: (id: string) => void }) {
+export function Chips({ items, onRemove }: { items: Array<{ id: string; label: string }>; onRemove: (id: string) => void }) {
   if (!items.length) return <span className="muted small">Todos</span>;
   return (
     <div className="chips">
@@ -338,6 +341,8 @@ function TargetForm({ kind, initial, onClose }: { kind: Kind; initial: any; onCl
   const [sup, setSup] = useState<Array<{ id: string; label: string }>>((initial.refs?.suppliers ?? []).map((s: any) => ({ id: s.id, label: s.name })));
   const [prods, setProds] = useState<Array<{ id: string; label: string }>>((initial.refs?.products ?? []).map((p: any) => ({ id: p.id, label: `${p.code} · ${p.description}` })));
   const [fam, setFam] = useState('');
+  const [sps, setSps] = useState<string[]>(initial.salespersonIds ?? []);
+  const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get<any[]>('/salespeople'), enabled: kind === 'SALES' });
   const { data: families = [] } = useFamilies();
   const { data: brands = [] } = useQuery({ queryKey: ['/brands'], queryFn: () => get<any[]>('/brands') });
   const set = (k: string, v: any) => setT((o: any) => ({ ...o, [k]: v }));
@@ -380,6 +385,7 @@ function TargetForm({ kind, initial, onClose }: { kind: Kind; initial: any; onCl
         familyIds: t.familyIds,
         brandIds: t.brandIds,
         productIds: prods.map((p) => p.id),
+        ...(kind === 'SALES' ? { salespersonIds: sps } : {}),
         notes: t.notes,
       };
       if (t.id) await put(`${BASE[kind]}/${t.id}`, body);
@@ -453,6 +459,19 @@ function TargetForm({ kind, initial, onClose }: { kind: Kind; initial: any; onCl
         Os critérios combinam-se (ex.: Família Vinhos › Tintos + Marca Mateus). Uma família inclui as subfamílias e uma marca inclui as sub-marcas. Sem critérios, conta tudo.
       </p>
       <div className="target-scope">
+        {kind === 'SALES' && (
+          <Field label="Vendedores (objetivo individual)">
+            <select value="" onChange={(e) => e.target.value && !sps.includes(e.target.value) && setSps([...sps, e.target.value])}>
+              <option value="">Adicionar vendedor…</option>
+              {salespeople.map((s: any) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <Chips items={sps.map((id) => ({ id, label: salespeople.find((s: any) => s.id === id)?.name ?? '…' }))} onRemove={(id) => setSps(sps.filter((x) => x !== id))} />
+          </Field>
+        )}
         <Field label="Fornecedores">
           <SupplierPicker
             value={null}

@@ -220,6 +220,16 @@ export const customers = pgTable(
     defaultDiscountPct: numeric('default_discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
     creditLimit: money('credit_limit'),
     salespersonId: uuid('salesperson_id').references(() => salespeople.id),
+    /** Grupo de clientes (condições comuns) */
+    groupId: uuid('group_id'),
+    /** Tabela de preços atribuída ao cliente (sobrepõe-se à do grupo) */
+    priceListId: uuid('price_list_id'),
+    /** Território comercial */
+    territoryId: uuid('territory_id'),
+    /** Canal de venda: HORECA, RETALHO, DISTRIBUICAO, ONLINE, EXPORTACAO… */
+    channel: varchar('channel', { length: 20 }).notNull().default(''),
+    /** Cliente bloqueado por crédito (só gestor desbloqueia) */
+    creditBlocked: boolean('credit_blocked').notNull().default(false),
     // CRM / comercial
     segment: varchar('segment', { length: 60 }).notNull().default(''),
     subsegment: varchar('subsegment', { length: 60 }).notNull().default(''),
@@ -693,6 +703,11 @@ export const documents = pgTable(
     deliveryStatus: varchar('delivery_status', { length: 12 }),
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
     deliveryNotes: text('delivery_notes').notNull().default(''),
+    /** Comprovativo de entrega: quem recebeu e assinatura (data URL PNG) */
+    receivedBy: varchar('received_by', { length: 120 }).notNull().default(''),
+    deliverySignature: text('delivery_signature'),
+    /** Estado de preparação da encomenda (NE): '', PREP (em preparação), READY (pronta) */
+    prepStatus: varchar('prep_status', { length: 8 }).notNull().default(''),
     /** Armazém de destino (GA — transferência entre armazéns próprios) */
     toWarehouseId: uuid('to_warehouse_id').references(() => warehouses.id),
     cancelReason: varchar('cancel_reason', { length: 200 }),
@@ -1777,6 +1792,8 @@ export const targets = pgTable(
     familyIds: jsonb('family_ids').$type<string[]>().notNull().default([]),
     brandIds: jsonb('brand_ids').$type<string[]>().notNull().default([]),
     productIds: jsonb('product_ids').$type<string[]>().notNull().default([]),
+    /** Objetivos individuais: vendedores (só vendas) */
+    salespersonIds: jsonb('salesperson_ids').$type<string[]>().notNull().default([]),
     sourceTargetId: uuid('source_target_id'),
     incrementPct: numeric('increment_pct', { precision: 7, scale: 2 }),
     notes: text('notes').notNull().default(''),
@@ -2195,4 +2212,243 @@ export const supplierEvaluations = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('supplier_evaluations_idx').on(t.companyId, t.supplierId)],
+);
+
+// ═══════════════════════════ VENDAS ═══════════════════════════
+
+/** Grupos de clientes */
+export const customerGroups = pgTable(
+  'customer_groups',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 120 }).notNull(),
+    priceListId: uuid('price_list_id'),
+    discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+    paymentTermsDays: integer('payment_terms_days'),
+    notes: text('notes').notNull().default(''),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('customer_groups_uq').on(t.companyId, t.code)],
+);
+
+/** Tabelas de preços de venda */
+export const priceLists = pgTable(
+  'price_lists',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 120 }).notNull(),
+    /** Preços indicados com IVA incluído? (informativo: o ERP trabalha sem IVA) */
+    validFrom: date('valid_from'),
+    validTo: date('valid_to'),
+    /** Ajuste global sobre o PVP do artigo quando o artigo não tem linha (ex.: -5) */
+    adjustPct: numeric('adjust_pct', { precision: 7, scale: 2 }).notNull().default('0'),
+    notes: text('notes').notNull().default(''),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('price_lists_uq').on(t.companyId, t.code)],
+);
+
+export const priceListItems = pgTable(
+  'price_list_items',
+  {
+    id: id(),
+    companyId: companyRef(),
+    priceListId: uuid('price_list_id')
+      .notNull()
+      .references(() => priceLists.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    price: numeric('price', { precision: 18, scale: 6 }).notNull(),
+    discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+    minQty: qty('min_qty'),
+  },
+  (t) => [uniqueIndex('price_list_items_uq').on(t.priceListId, t.productId, t.minQty)],
+);
+
+/** Campanhas e promoções */
+export const salesPromotions = pgTable(
+  'sales_promotions',
+  {
+    id: id(),
+    companyId: companyRef(),
+    name: varchar('name', { length: 160 }).notNull(),
+    /** PERCENT (desconto %), PRICE (preço fixo), OFFER (leve X ofereça Y) */
+    kind: varchar('kind', { length: 8 }).notNull().default('PERCENT'),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date').notNull(),
+    productIds: jsonb('product_ids').$type<string[]>().notNull().default([]),
+    familyIds: jsonb('family_ids').$type<string[]>().notNull().default([]),
+    brandIds: jsonb('brand_ids').$type<string[]>().notNull().default([]),
+    groupIds: jsonb('group_ids').$type<string[]>().notNull().default([]),
+    channels: jsonb('channels').$type<string[]>().notNull().default([]),
+    discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+    price: numeric('price', { precision: 18, scale: 6 }),
+    buyQty: qty('buy_qty'),
+    freeQty: qty('free_qty'),
+    budget: money('budget'),
+    notes: text('notes').notNull().default(''),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('sales_promotions_idx').on(t.companyId, t.startDate)],
+);
+
+/** Contratos comerciais, acordos e rappel com clientes */
+export const customerContracts = pgTable(
+  'customer_contracts',
+  {
+    id: id(),
+    companyId: companyRef(),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id),
+    reference: varchar('reference', { length: 60 }).notNull().default(''),
+    title: varchar('title', { length: 200 }).notNull(),
+    /** CONTRACT, AGREEMENT, RAPPEL */
+    kind: varchar('kind', { length: 10 }).notNull().default('AGREEMENT'),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date'),
+    paymentTermsDays: integer('payment_terms_days'),
+    discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+    /** Compromisso de compra do cliente no período */
+    minValue: money('min_value'),
+    rappelTiers: jsonb('rappel_tiers').$type<Array<{ from: string; pct: string }>>().notNull().default([]),
+    familyId: uuid('family_id').references(() => productFamilies.id, { onDelete: 'set null' }),
+    brandId: uuid('brand_id').references(() => brands.id, { onDelete: 'set null' }),
+    rappelPaid: money('rappel_paid'),
+    autoRenew: boolean('auto_renew').notNull().default(false),
+    active: boolean('active').notNull().default(true),
+    notes: text('notes').notNull().default(''),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('customer_contracts_customer_idx').on(t.companyId, t.customerId)],
+);
+
+/** Devoluções (RET), reclamações (CLAIM) e não conformidades (NC) de clientes */
+export const salesIssues = pgTable(
+  'sales_issues',
+  {
+    id: id(),
+    companyId: companyRef(),
+    kind: varchar('kind', { length: 5 }).notNull().default('CLAIM'),
+    year: integer('year').notNull(),
+    number: integer('number').notNull(),
+    date: date('date').notNull(),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id),
+    documentId: uuid('document_id').references(() => documents.id, { onDelete: 'set null' }),
+    productId: uuid('product_id').references(() => products.id, { onDelete: 'set null' }),
+    reason: varchar('reason', { length: 40 }).notNull().default(''),
+    description: text('description').notNull().default(''),
+    quantity: qty('quantity'),
+    value: money('value'),
+    /** OPEN, PROGRESS, RESOLVED, REJECTED */
+    status: varchar('status', { length: 10 }).notNull().default('OPEN'),
+    /** CREDIT, REPLACE, DISCOUNT, NONE */
+    resolutionType: varchar('resolution_type', { length: 10 }).notNull().default(''),
+    resolution: text('resolution').notNull().default(''),
+    creditDocumentId: uuid('credit_document_id').references(() => documents.id, { onDelete: 'set null' }),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('sales_issues_uq').on(t.companyId, t.kind, t.year, t.number), index('sales_issues_customer_idx').on(t.companyId, t.customerId)],
+);
+
+/** Oportunidades de negócio (pipeline) */
+export const opportunities = pgTable(
+  'opportunities',
+  {
+    id: id(),
+    companyId: companyRef(),
+    title: varchar('title', { length: 200 }).notNull(),
+    customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'set null' }),
+    leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'set null' }),
+    salespersonId: uuid('salesperson_id').references(() => salespeople.id, { onDelete: 'set null' }),
+    /** QUALIFY, PROPOSAL, NEGOTIATION, WON, LOST */
+    stage: varchar('stage', { length: 12 }).notNull().default('QUALIFY'),
+    value: money('value'),
+    probability: integer('probability').notNull().default(20),
+    expectedClose: date('expected_close'),
+    proposalId: uuid('proposal_id').references(() => proposals.id, { onDelete: 'set null' }),
+    source: varchar('source', { length: 40 }).notNull().default(''),
+    lostReason: varchar('lost_reason', { length: 200 }).notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('opportunities_idx').on(t.companyId, t.stage)],
+);
+
+/** Territórios comerciais */
+export const territories = pgTable(
+  'territories',
+  {
+    id: id(),
+    companyId: companyRef(),
+    code: varchar('code', { length: 20 }).notNull(),
+    name: varchar('name', { length: 120 }).notNull(),
+    salespersonId: uuid('salesperson_id').references(() => salespeople.id, { onDelete: 'set null' }),
+    /** Localidades e prefixos de código postal abrangidos */
+    cities: jsonb('cities').$type<string[]>().notNull().default([]),
+    postalPrefixes: jsonb('postal_prefixes').$type<string[]>().notNull().default([]),
+    notes: text('notes').notNull().default(''),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('territories_uq').on(t.companyId, t.code)],
+);
+
+/** Configurações comerciais (políticas, automatismos, tipos de documento, plano de crescimento) */
+export const salesSettings = pgTable('sales_settings', {
+  companyId: uuid('company_id')
+    .primaryKey()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  policies: jsonb('policies').$type<Record<string, unknown>>().notNull().default({}),
+  automations: jsonb('automations').$type<Record<string, unknown>>().notNull().default({}),
+  types: jsonb('types').$type<Record<string, { enabled?: boolean }>>().notNull().default({}),
+  growthPlan: jsonb('growth_plan').$type<Array<Record<string, unknown>>>().notNull().default([]),
+  updatedAt: updatedAt(),
+});
+
+/** Aprovações comerciais: descontos excecionais, margens abaixo do mínimo, limites de crédito */
+export const salesApprovals = pgTable(
+  'sales_approvals',
+  {
+    id: id(),
+    companyId: companyRef(),
+    /** DISCOUNT, MARGIN, CREDIT */
+    kind: varchar('kind', { length: 8 }).notNull(),
+    customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id').references(() => documents.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id').references(() => products.id, { onDelete: 'set null' }),
+    /** Valor pedido (desconto %, margem %, novo limite €) e referência (máximo permitido / mínimo) */
+    requested: numeric('requested', { precision: 18, scale: 2 }).notNull().default('0'),
+    reference: numeric('reference', { precision: 18, scale: 2 }).notNull().default('0'),
+    reason: text('reason').notNull().default(''),
+    /** P (pendente), A (aprovado), R (recusado) */
+    status: varchar('status', { length: 1 }).notNull().default('P'),
+    requestedBy: uuid('requested_by'),
+    decidedBy: uuid('decided_by'),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    decisionNote: text('decision_note').notNull().default(''),
+    createdAt: createdAt(),
+  },
+  (t) => [index('sales_approvals_idx').on(t.companyId, t.status)],
 );

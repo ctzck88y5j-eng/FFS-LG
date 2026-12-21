@@ -3,34 +3,18 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { type ModuleKey, useAuth } from '../lib/auth';
 import { FINANCE_MENU } from '../pages/finance';
 import { PURCHASING_MENU } from '../pages/purchasing';
+import { SALES_MENU } from '../pages/sales';
 
 /** Mapa de módulos do ERP. Os que ainda não existem aparecem como "brevemente". */
 type MenuItem = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; children?: MenuItem[] };
 const MODULES: Array<{ title: string; items: MenuItem[] }> = [
   { title: 'Geral', items: [{ to: '/', label: 'Painel' }] },
-  {
-    title: 'Vendas',
-    items: [
-      { to: '/vendas/documentos', label: '🧾 Documentos' },
-      { to: '/vendas/novo', label: '➕ Novo documento' },
-      { to: '/vendas/recibos', label: '💳 Recibos' },
-      { to: '/vendas/objetivos', label: '🎯 Objetivos de vendas' },
-      { to: '/clientes', label: '🧑‍💼 Clientes' },
-    ],
-  },
+  { title: 'Vendas', items: SALES_MENU },
   {
     title: 'Stocks',
     items: [
       { to: '/artigos', label: '🏷️ Artigos' },
       { to: '/stocks', label: '📦 Stocks e movimentos' },
-    ],
-  },
-  {
-    title: 'CRM',
-    items: [
-      { to: '/crm/agenda', label: '📅 Agenda de visitas' },
-      { to: '/crm/prospetos', label: '🎯 Prospetos' },
-      { to: '/crm/pendentes', label: '📌 Pendentes' },
     ],
   },
   { title: 'Compras', items: PURCHASING_MENU },
@@ -60,7 +44,7 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
     title: 'Análise',
     items: [
       { to: '/analise/painel', label: '🎯 Painel executivo' },
-      { to: '/vendas/analise', label: '📊 Análise de vendas' },
+      { to: '/vendas/inteligencia/vendas', label: '📊 Análise de vendas' },
       { to: '/compras/analise', label: '🛍️ Análise de compras' },
       { to: '/analise/stocks', label: '📦 Análise de stocks' },
       { to: '/analise/crm', label: '🤝 Análise comercial (CRM)' },
@@ -81,7 +65,7 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
 
 /** Módulo de permissões a que pertence cada endereço do menu */
 const PATH_MODULE: Array<[string, ModuleKey]> = [
-  ['/vendas/analise', 'analises'],
+  ['/vendas/inteligencia', 'analises'],
   ['/compras/analise', 'analises'],
   ['/compras/analises', 'analises'],
   ['/analise', 'analises'],
@@ -105,7 +89,7 @@ const moduleOf = (to: string) => PATH_MODULE.find(([p]) => to === p || to.starts
 /** O endereço atual pertence a este item? (compara caminho e, se o item tiver, o separador ?tab=) */
 function isActive(to: string, path: string, search: string) {
   const [p, q] = to.split('?');
-  if (p === '/' || p === '/financeiro' || p === '/compras') return path === p;
+  if (p === '/' || p === '/financeiro' || p === '/compras' || p === '/vendas') return path === p;
   if (!(path === p || path.startsWith(p + '/'))) return false;
   return q ? new URLSearchParams(search).get('tab') === new URLSearchParams(q).get('tab') : true;
 }

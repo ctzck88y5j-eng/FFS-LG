@@ -55,19 +55,31 @@ const DIMS: Array<{ k: string; label: string; key: Key }> = [
   { k: 'site', label: 'Estabelecimentos', key: 'siteId' },
   { k: 'siteType', label: 'Tipos de estabelecimento', key: 'siteType' },
 ];
-type Tab = 'geral' | 'rankings' | 'evolucao' | 'clientes' | 'artigos' | 'previsao';
+export type Tab = 'geral' | 'rankings' | 'evolucao' | 'clientes' | 'artigos' | 'previsao';
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
-export function SalesAnalytics() {
+const TABS: Array<[Tab, string]> = [
+  ['geral', 'Visão geral'],
+  ['rankings', 'Rankings'],
+  ['evolucao', 'Evolução'],
+  ['clientes', 'Clientes (RFM e retenção)'],
+  ['artigos', 'Artigos, margem e ABC'],
+  ['previsao', 'Previsão'],
+];
+
+/** Análise de vendas; `only` limita os separadores (o primeiro é o predefinido) */
+export function SalesAnalytics({ only, title = 'Análise de vendas', sub }: { only?: Tab[]; title?: string; sub?: string } = {}) {
   const a = useAnalyticsParams(KEYS);
-  const tab = (a.tab || 'geral') as Tab;
+  const tabs = only ? TABS.filter(([k]) => only.includes(k)) : TABS;
+  const first = tabs[0][0];
+  const tab = (tabs.some(([k]) => k === a.tab) ? a.tab : first) as Tab;
   const { data: opts } = useQuery({ queryKey: ['an-options'], queryFn: () => get('/analytics/options') });
   const { data, isFetching } = useQuery({ queryKey: ['an-sales', a.query], queryFn: () => get('/analytics/sales' + qs(a.query)), placeholderData: (p) => p });
   const cmp = CMP_LABEL[a.compare];
   return (
     <>
-      <PageHead title="Análise de vendas" sub={`Indicadores, tendências e rankings com filtro cruzado · comparação com o ${cmp}${isFetching ? ' · a atualizar…' : ''}`} />
-      <PeriodBar a={a} names={NAMES} title="Análise de vendas">
+      <PageHead title={title} sub={`${sub ?? 'Indicadores, tendências e rankings com filtro cruzado'} · comparação com o ${cmp}${isFetching ? ' · a atualizar…' : ''}`} />
+      <PeriodBar a={a} names={NAMES} title={title}>
         {opts && (
           <>
             <div className="an-cust">
@@ -113,18 +125,7 @@ export function SalesAnalytics() {
           </>
         )}
       </PeriodBar>
-      <Tabs<Tab>
-        value={tab}
-        onChange={(t) => a.update({ tab: t === 'geral' ? null : t })}
-        tabs={[
-          ['geral', 'Visão geral'],
-          ['rankings', 'Rankings'],
-          ['evolucao', 'Evolução'],
-          ['clientes', 'Clientes (RFM e retenção)'],
-          ['artigos', 'Artigos, margem e ABC'],
-          ['previsao', 'Previsão'],
-        ]}
-      />
+      {tabs.length > 1 && <Tabs<Tab> value={tab} onChange={(t) => a.update({ tab: t === first ? null : t })} tabs={tabs} />}
       {tab === 'evolucao' ? (
         <Evolution a={a} />
       ) : !data ? (

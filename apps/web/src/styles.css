@@ -1358,14 +1358,14 @@ input.num {
 
 /* Árvore de famílias */
 .family-tree {
-  border-top: 1px solid var(--border, #e3e7ec);
+  border-top: 1px solid var(--line);
 }
 .family-row {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--border, #eef1f4);
+  border-bottom: 1px solid var(--line);
   min-height: 40px;
 }
 .family-row:hover {
@@ -2392,4 +2392,66 @@ tr.selected td {
 }
 .submenu-children a {
   white-space: normal;
+}
+
+/* ───── Vendas: pipeline (kanban) e tabelas chave/valor ───── */
+.kanban {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(230px, 1fr);
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  -webkit-overflow-scrolling: touch;
+}
+.kanban-col {
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px;
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kanban-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 4px 6px;
+  border-bottom: 2px solid var(--primary-l);
+  font-weight: 600;
+}
+.kanban-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--primary);
+  border-radius: 6px;
+  padding: 8px 10px;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  font-size: 13px;
+}
+.kanban-card:hover {
+  border-color: var(--primary-l);
+}
+.kanban-card.warn {
+  border-left-color: var(--orange);
+}
+table.kv {
+  width: 100%;
+  border-collapse: collapse;
+}
+table.kv th,
+table.kv td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+table.kv th {
+  width: 38%;
+  color: var(--text-2);
+  font-weight: 500;
 }

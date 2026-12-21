@@ -4,6 +4,8 @@ import { and, desc, eq, getTableColumns, gte, ilike, inArray, lte, ne, or, sql, 
 import { AuditService } from '../../common/audit.service';
 import type { AuthUser, CompanyContext } from '../../common/auth.decorators';
 import { bad, forbidden, notFound } from '../../common/errors';
+import { resolvePrices, type ResolvedPrice } from './pricing';
+import { loadSalesSettings } from './sales-settings';
 import { addDays, dec, likePattern, s2, s4, s6, todayIso } from '../../common/util';
 import { lineUnit } from '../../common/units';
 import { config } from '../../config';
@@ -367,15 +369,8 @@ export class DocumentsService {
       const rateMap = new Map(rates.map((r) => [r.id, r]));
       const exemptions = new Map((await tx.select().from(exemptionReasons)).map((e) => [e.code, e]));
 
-      // Preços contratados (para validar alteração de preços pelo perfil)
-      const contracted = new Map<string, { price: string; discountPct: string | null }>();
-      if (rules && customer && !rights?.prices) {
-        const cps = await tx
-          .select()
-          .from(customerPrices)
-          .where(and(eq(customerPrices.customerId, customer.id), inArray(customerPrices.productId, productIds)));
-        cps.forEach((c) => contracted.set(c.productId, { price: c.price, discountPct: c.discountPct }));
-      }
+      // Preços e descontos das condições comerciais (para validar alteração de preços e descontos pelo perfil)
+      const contracted = rules && rights ? await resolvePrices(tx, ctx.companyId, customer?.id, productIds, date) : new Map<string, ResolvedPrice>();
 
       const prepared = input.lines.map((l, i) => {
         const p = prodMap.get(l.productId);
@@ -454,6 +449,26 @@ export class DocumentsService {
       if (totals.grossTotal.lt(0)) throw bad('Total negativo');
 
       if (input.documentType === 'FS' && totals.grossTotal.gt(FS_LIMIT)) throw bad(`Fatura simplificada limitada a ${FS_LIMIT} €`);
+      // Controlo de crédito (política comercial): bloqueio manual, dívida vencida e limite de crédito
+      if (customer && ['FT', 'ND', 'NE'].includes(input.documentType)) {
+        const { policies } = await loadSalesSettings(tx, ctx.companyId);
+        if (policies.creditControl === 'BLOCK') {
+          if (customer.creditBlocked) throw bad(`Cliente ${customer.name} bloqueado por crédito: peça o desbloqueio em Vendas › Aprovações › Limites de crédito`);
+          const [bal] = await tx
+            .execute(
+              sql`select coalesce(sum(open_amount), 0) open,
+              coalesce(sum(open_amount) filter (where open_amount > 0 and due_date < ${date}::date - ${Number(policies.overdueBlockDays) || 100000}::int), 0) late
+            from documents where company_id = ${ctx.companyId} and customer_id = ${customer.id} and status = 'N' and open_amount <> 0`,
+            )
+            .then((r) => r.rows as Array<{ open: string; late: string }>);
+          if (Number(policies.overdueBlockDays) > 0 && dec(bal.late).gt(0))
+            throw bad(`Cliente com ${dec(bal.late).toFixed(2)} € vencidos há mais de ${policies.overdueBlockDays} dias: regularize ou peça aprovação`);
+          if (dec(customer.creditLimit).gt(0) && dec(bal.open).plus(totals.grossTotal).gt(customer.creditLimit))
+            throw bad(
+              `Excede o limite de crédito do cliente (${dec(customer.creditLimit).toFixed(2)} €; em dívida ${dec(bal.open).toFixed(2)} €). Peça aprovação em Vendas › Aprovações`,
+            );
+        }
+      }
 
       // Nota de crédito: não pode exceder o valor por creditar do documento de origem
       let creditApplied = new Decimal(0);

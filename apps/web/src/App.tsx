@@ -2,7 +2,6 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { Loading } from './components/ui';
 import { useAuth } from './lib/auth';
-import { Agenda, Leads, Tasks } from './pages/Crm';
 import { CustomerList, CustomerView } from './pages/Customers';
 import { Dashboard } from './pages/Dashboard';
 import { Corrections } from './pages/Corrections';
@@ -13,17 +12,16 @@ import { Rebates } from './pages/analytics/Rebates';
 import { financeRoutes } from './pages/finance';
 import { CrmAnalytics, ExecutiveAnalytics, HrAnalytics, LogisticsAnalytics, StockAnalytics } from './pages/analytics/ModuleAnalytics';
 import { PurchasesAnalytics } from './pages/analytics/PurchasesAnalytics';
-import { SalesAnalytics } from './pages/analytics/SalesAnalytics';
 import { Deliveries, Guides, Picking, PickingView } from './pages/Logistics';
 import { DeliveryRoutes, DeliveryRouteView } from './pages/DeliveryRoutes';
 import { CarrierOperator } from './pages/CarrierOperator';
 import { Login } from './pages/Login';
 import { PurchaseForm, PurchaseView, SupplierView } from './pages/Purchases';
 import { purchasingRoutes } from './pages/purchasing';
+import { salesRoutes } from './pages/sales';
 import { Reports } from './pages/Reports';
 import { DocumentForm, DocumentList, DocumentView, Receipts } from './pages/Sales';
 import { Settings } from './pages/Settings';
-import { Targets } from './pages/Targets';
 
 export function App() {
   const { user, loading, company } = useAuth();
@@ -38,9 +36,7 @@ export function App() {
         <Route path="vendas/documentos/:id" element={<DocumentView />} />
         <Route path="vendas/novo" element={<DocumentForm key={location.search} />} />
         <Route path="vendas/recibos" element={<Receipts />} />
-        <Route path="vendas/analise" element={<SalesAnalytics />} />
         <Route path="compras/analise" element={<PurchasesAnalytics />} />
-        <Route path="vendas/objetivos" element={<Targets key="s" kind="SALES" />} />
         <Route path="analise/reposicoes" element={<Rebates />} />
         <Route path="analise/painel" element={<ExecutiveAnalytics />} />
         <Route path="analise/stocks" element={<StockAnalytics />} />
@@ -52,9 +48,6 @@ export function App() {
         <Route path="artigos" element={<Products />} />
         <Route path="stocks" element={<Stock />} />
         <Route path="stocks/inventario/:id" element={<StockCountView />} />
-        <Route path="crm/agenda" element={<Agenda />} />
-        <Route path="crm/prospetos" element={<Leads />} />
-        <Route path="crm/pendentes" element={<Tasks />} />
         <Route path="compras/documentos/:id" element={<PurchaseView />} />
         <Route path="compras/novo" element={<PurchaseForm key={location.search} />} />
         <Route path="compras/fornecedores/:id" element={<SupplierView />} />
@@ -68,6 +61,7 @@ export function App() {
         <Route path="rh" element={<Hr />} />
         {financeRoutes()}
         {purchasingRoutes()}
+        {salesRoutes()}
         <Route path="correcoes" element={<Corrections />} />
         <Route path="relatorios" element={<Reports />} />
         <Route path="configuracao" element={<Settings />} />

@@ -1,7 +1,7 @@
 import { portfolioOf } from '../../common/permissions';
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Length, Min, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Length, MaxLength, Min, ValidateNested } from 'class-validator';
 import { and, asc, eq, ilike, or, sql } from 'drizzle-orm';
 import { AuditService } from '../../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../common/auth.decorators';
@@ -36,6 +36,10 @@ export class CustomerDto {
   @IsOptional() @IsUUID() salespersonId?: string | null;
   @IsOptional() @IsString() segment?: string;
   @IsOptional() @IsString() subsegment?: string;
+  @IsOptional() @IsUUID() groupId?: string | null;
+  @IsOptional() @IsUUID() priceListId?: string | null;
+  @IsOptional() @IsUUID() territoryId?: string | null;
+  @IsOptional() @IsString() @MaxLength(20) channel?: string;
   @IsOptional() @IsString() visitDay?: string;
   @IsOptional() @IsInt() visitOrder?: number | null;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ContactDto) contacts?: ContactDto[];

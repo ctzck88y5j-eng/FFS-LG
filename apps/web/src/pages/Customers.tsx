@@ -7,6 +7,9 @@ import { Attachments, Proposals } from '../components/ClientFiles';
 import { CustomerSites, useSites } from '../components/CustomerSites';
 import { Badge, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, Tabs, useAction, useForm } from '../components/ui';
 
+import { CHANNELS, RefSelect, useSalesRefs } from './sales/common';
+import { Customer360, CustomerHistory } from './sales/Customers';
+
 const blank = {
   code: '',
   name: '',
@@ -23,6 +26,10 @@ const blank = {
   salespersonId: '',
   segment: '',
   subsegment: '',
+  channel: '',
+  groupId: '',
+  priceListId: '',
+  territoryId: '',
   visitDay: '',
   visitOrder: '',
   notes: '',
@@ -41,7 +48,7 @@ export function CustomerForm({ initial, onClose, onSaved }: { initial?: any; onC
     salespersonId: initial?.salespersonId ?? '',
     taxId: initial?.taxId === '999999990' ? '' : (initial?.taxId ?? ''),
   });
-  const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get('/salespeople') });
+  const { salespeople, groups, priceLists, territories } = useSalesRefs();
   const contacts = f.values.contacts as typeof blank.contacts;
   const setContact = (i: number, k: string, v: string) =>
     f.set(
@@ -56,9 +63,12 @@ export function CustomerForm({ initial, onClose, onSaved }: { initial?: any; onC
         paymentTermsDays: Number(v.paymentTermsDays || 0),
         visitOrder: v.visitOrder ? Number(v.visitOrder) : null,
         salespersonId: v.salespersonId || null,
+        groupId: v.groupId || null,
+        priceListId: v.priceListId || null,
+        territoryId: v.territoryId || null,
         code: v.code || undefined,
       };
-      ['id', 'companyId', 'createdAt', 'updatedAt'].forEach((k) => delete (body as any)[k]);
+      ['id', 'companyId', 'createdAt', 'updatedAt', 'creditBlocked', 'siteCount'].forEach((k) => delete (body as any)[k]);
       const c = initial?.id ? await put(`/customers/${initial.id}`, body) : await post('/customers', body);
       qc.invalidateQueries({ queryKey: ['customers'] });
       qc.invalidateQueries({ queryKey: ['customer', c.id] });
@@ -126,6 +136,25 @@ export function CustomerForm({ initial, onClose, onSaved }: { initial?: any; onC
               </option>
             ))}
           </select>
+        </Field>
+        <Field label="Canal de venda">
+          <select {...f.bind('channel')}>
+            <option value="">—</option>
+            {CHANNELS.map(([k, l]) => (
+              <option key={k} value={k}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Grupo de clientes">
+          <RefSelect items={groups} value={f.values.groupId} onChange={(v) => f.set('groupId', v)} />
+        </Field>
+        <Field label="Tabela de preços (vazio = a do grupo)">
+          <RefSelect items={priceLists} value={f.values.priceListId} onChange={(v) => f.set('priceListId', v)} />
+        </Field>
+        <Field label="Território">
+          <RefSelect items={territories} value={f.values.territoryId} onChange={(v) => f.set('territoryId', v)} />
         </Field>
         <Field label="Tipo de espaço">
           <select {...f.bind('segment')}>
@@ -243,11 +272,11 @@ export function CustomerList() {
   );
 }
 
-type Tab = 'resumo' | 'estabelecimentos' | 'conta' | 'artigos' | 'visitas' | 'pendentes' | 'precos' | 'documentos' | 'propostas';
+type Tab = '360' | 'historico' | 'resumo' | 'estabelecimentos' | 'conta' | 'artigos' | 'visitas' | 'pendentes' | 'precos' | 'documentos' | 'propostas';
 
 export function CustomerView() {
   const { id } = useParams();
-  const [tab, setTab] = useState<Tab>('resumo');
+  const [tab, setTab] = useState<Tab>('360');
   const [edit, setEdit] = useState(false);
   const { data: c } = useQuery({ queryKey: ['customer', id], queryFn: () => get(`/customers/${id}`) });
   const { data: st } = useQuery({ queryKey: ['statement', id], queryFn: () => get(`/documents/statement/${id}`) });
@@ -300,7 +329,9 @@ export function CustomerView() {
           value={tab}
           onChange={setTab}
           tabs={[
+            ['360', '360°'],
             ['resumo', 'Resumo'],
+            ['historico', 'Histórico comercial'],
             ['estabelecimentos', '🏪 Estabelecimentos'],
             ['conta', 'Conta corrente'],
             ['artigos', 'Artigos comprados'],
@@ -312,6 +343,8 @@ export function CustomerView() {
           ]}
         />
       </div>
+      {tab === '360' && <Customer360 id={c.id} />}
+      {tab === 'historico' && <CustomerHistory id={c.id} />}
       {tab === 'resumo' && (
         <div className="grid grid-2">
           <div className="card">

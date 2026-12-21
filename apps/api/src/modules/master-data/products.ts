@@ -5,7 +5,8 @@ import { and, asc, desc, eq, ilike, inArray, or, sql, type SQLWrapper } from 'dr
 import { AuditService } from '../../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
-import { likePattern } from '../../common/util';
+import { likePattern, todayIso } from '../../common/util';
+import { resolvePrices } from '../sales/pricing';
 import { normalizeUnits } from '../../common/units';
 import { type Database, InjectDb } from '../../database/database.module';
 import { FamiliesService } from './families';
@@ -296,16 +297,10 @@ export class ProductsService {
   }
 
   /** Preço a aplicar a um cliente: preço especial > preço base com desconto habitual do cliente. */
-  async priceFor(companyId: string, productId: string, customerId?: string) {
-    const p = await this.get(companyId, productId);
-    if (customerId) {
-      const [cp] = await this.db
-        .select()
-        .from(customerPrices)
-        .where(and(eq(customerPrices.customerId, customerId), eq(customerPrices.productId, productId)));
-      if (cp) return { price: cp.price, discountPct: cp.discountPct, special: true };
-    }
-    return { price: p.price, discountPct: null, special: false };
+  async priceFor(companyId: string, productId: string, customerId?: string, date?: string) {
+    await this.get(companyId, productId);
+    const r = (await resolvePrices(this.db, companyId, customerId, [productId], date || todayIso())).get(productId)!;
+    return r;
   }
 }
 
@@ -321,8 +316,8 @@ export class ProductsController {
   @Get(':id') get(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.detail(c.companyId, id);
   }
-  @Get(':id/price') price(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Query('customerId') customerId?: string) {
-    return this.svc.priceFor(c.companyId, id, customerId || undefined);
+  @Get(':id/price') price(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Query('customerId') customerId?: string, @Query('date') date?: string) {
+    return this.svc.priceFor(c.companyId, id, isUuid(customerId) ? customerId : undefined, /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') ? date : undefined);
   }
   @Roles('MANAGER') @Post() create(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: ProductDto) {
     return this.svc.create(c, u, dto);

@@ -8,7 +8,7 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from 
 import { bad, notFound } from '../../common/errors';
 import { todayIso } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { brands, productFamilies, products, suppliers, targets } from '../../database/schema';
+import { brands, salespeople, productFamilies, products, suppliers, targets } from '../../database/schema';
 import { inList } from '../analytics/common';
 import { buildTree, subtreeIds } from '../master-data/families';
 
@@ -30,6 +30,7 @@ export class TargetDto {
   @IsOptional() @IsArray() @IsUUID('all', { each: true }) familyIds?: string[];
   @IsOptional() @IsArray() @IsUUID('all', { each: true }) brandIds?: string[];
   @IsOptional() @IsArray() @IsUUID('all', { each: true }) productIds?: string[];
+  @IsOptional() @IsArray() @IsUUID('all', { each: true }) salespersonIds?: string[];
   @IsOptional() @IsString() notes?: string;
 }
 
@@ -40,7 +41,7 @@ export class ToSalesDto {
 }
 
 /** Âmbito de um objetivo, já expandido (subfamílias, sub-marcas) */
-type Scope = { supplierIds: string[]; familyIds: string[]; brandIds: string[]; productIds: string[] };
+type Scope = { supplierIds: string[]; familyIds: string[]; brandIds: string[]; productIds: string[]; salespersonIds: string[] };
 
 @Injectable()
 export class TargetsService {
@@ -49,7 +50,7 @@ export class TargetsService {
     private readonly audit: AuditService,
   ) {}
 
-  private async expand(companyId: string, t: Pick<Target, 'supplierIds' | 'familyIds' | 'brandIds' | 'productIds'>): Promise<Scope> {
+  private async expand(companyId: string, t: Pick<Target, 'supplierIds' | 'familyIds' | 'brandIds' | 'productIds'> & { salespersonIds?: string[] }): Promise<Scope> {
     let familyIds: string[] = [];
     if (t.familyIds.length) {
       const tree = buildTree(await this.db.select().from(productFamilies).where(eq(productFamilies.companyId, companyId)));
@@ -61,7 +62,7 @@ export class TargetsService {
       brandIds = [...t.brandIds];
       for (let i = 0; i < brandIds.length; i++) for (const b of all) if (b.parentId === brandIds[i] && !brandIds.includes(b.id)) brandIds.push(b.id);
     }
-    return { supplierIds: t.supplierIds, familyIds, brandIds, productIds: t.productIds };
+    return { supplierIds: t.supplierIds, familyIds, brandIds, productIds: t.productIds, salespersonIds: t.salespersonIds ?? [] };
   }
 
   /** Condições sobre o artigo (p) e, nas compras, o fornecedor do documento (d) */
@@ -70,6 +71,7 @@ export class TargetsService {
     if (s.productIds.length) c.push(sql`l.product_id in (${inList(s.productIds)})`);
     if (s.familyIds.length) c.push(sql`p.family_id in (${inList(s.familyIds)})`);
     if (s.brandIds.length) c.push(sql`p.brand_id in (${inList(s.brandIds)})`);
+    if (kind === 'SALES' && s.salespersonIds.length) c.push(sql`d.salesperson_id in (${inList(s.salespersonIds)})`);
     if (s.supplierIds.length) {
       if (kind === 'PURCHASE') c.push(sql`d.supplier_id in (${inList(s.supplierIds)})`);
       // vendas: artigos desses fornecedores (referência de compra ou já comprados a eles)
@@ -192,6 +194,8 @@ export class TargetsService {
     const fam = await names(productFamilies, t.familyIds, productFamilies.name);
     const br = await names(brands, t.brandIds, brands.name);
     const pr = await names(products, t.productIds, products.description);
+    const sp = await names(salespeople, t.salespersonIds ?? [], salespeople.name);
+    if (sp.length) parts.push(`Vendedor: ${sp.join(', ')}`);
     if (sup.length) parts.push(`Fornecedor: ${sup.join(', ')}`);
     if (fam.length) parts.push(`Família: ${fam.join(', ')}`);
     if (br.length) parts.push(`Marca: ${br.join(', ')}`);
@@ -281,6 +285,7 @@ export class TargetsService {
       familyIds: dto.familyIds ?? [],
       brandIds: dto.brandIds ?? [],
       productIds: dto.productIds ?? [],
+      salespersonIds: kind === 'SALES' ? (dto.salespersonIds ?? []) : [],
     };
     const monthly = await this.monthly(companyId, kind, dto, await this.expand(companyId, base));
     const amount = dto.split === 'MANUAL' ? monthly.reduce((a, b) => a.plus(b), new Decimal(0)).toFixed(2) : r2(dto.amount).toFixed(2);

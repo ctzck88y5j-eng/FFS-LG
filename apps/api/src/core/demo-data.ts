@@ -6,6 +6,7 @@ import { PlanningService } from '../modules/finance/planning';
 import { ensureSalesEmployees } from '../modules/hr/sales-staff';
 import { TreasuryService } from '../modules/treasury/treasury.service';
 import { ProcurementService } from '../modules/purchases/procurement';
+import { CommercialService } from '../modules/sales/commercial';
 import { PurchasesService } from '../modules/purchases/purchases.service';
 import { randomUUID } from 'node:crypto';
 import { Controller, Injectable, Post } from '@nestjs/common';
@@ -256,7 +257,183 @@ export class DemoDataService {
     private readonly treasury: TreasuryService,
     private readonly purchases: PurchasesService,
     private readonly procurement: ProcurementService,
+    private readonly commercial: CommercialService,
   ) {}
+
+  /** Exemplos das Vendas: canais, grupos e tabelas de preços, campanha, contratos e rappel, territórios, oportunidades, devoluções e reclamações */
+  private async seedSales(companyId: string, user: AuthUser, end: string) {
+    const ctx = { companyId, role: 'ADMIN' as Role, salespersonId: null } as CompanyContext;
+    const cs = await this.db
+      .select({ id: customers.id, segment: customers.segment, city: customers.city, salespersonId: customers.salespersonId })
+      .from(customers)
+      .where(and(eq(customers.companyId, companyId), eq(customers.active, true)));
+    const CH: Record<string, string> = { Restauração: 'HORECA', Hotelaria: 'HORECA', Bar: 'HORECA', Garrafeira: 'RETALHO', Supermercado: 'DISTRIBUICAO' };
+    for (const [seg, ch] of Object.entries(CH))
+      await this.db
+        .update(customers)
+        .set({ channel: ch })
+        .where(and(eq(customers.companyId, companyId), eq(customers.segment, seg)));
+    const prods = await this.db
+      .select({ id: products.id, code: products.code, price: products.price, familyId: products.familyId, brandId: products.brandId })
+      .from(products)
+      .where(and(eq(products.companyId, companyId), eq(products.active, true)))
+      .orderBy(products.code);
+    const y = end.slice(0, 4);
+    // tabelas de preços e grupos
+    const horeca = await this.commercial.savePriceList(ctx, user, null, { code: 'HOR', name: 'Horeca', adjustPct: '-3', active: true });
+    const dist = await this.commercial.savePriceList(ctx, user, null, { code: 'DIST', name: 'Distribuição', adjustPct: '-8', active: true });
+    for (const p of prods.slice(0, 6)) await this.commercial.saveListItem(ctx, user, horeca.id, { productId: p.id, price: (Number(p.price) * 0.95).toFixed(4) });
+    for (const p of prods.slice(0, 4)) await this.commercial.saveListItem(ctx, user, dist.id, { productId: p.id, price: (Number(p.price) * 0.88).toFixed(4), minQty: '0' });
+    const gHor = await this.commercial.saveGroup(ctx, user, null, { code: 'HORECA', name: 'Horeca', priceListId: horeca.id, discountPct: '0' });
+    const gDist = await this.commercial.saveGroup(ctx, user, null, { code: 'GRANDES', name: 'Grandes contas', priceListId: dist.id, discountPct: '2', paymentTermsDays: 60 });
+    const by = (segs: string[]) => cs.filter((c) => segs.includes(String(c.segment))).map((c) => c.id);
+    await this.commercial.assign(ctx, user, 'groupId', gHor.id, by(['Restauração', 'Hotelaria', 'Bar']));
+    await this.commercial.assign(ctx, user, 'groupId', gDist.id, by(['Supermercado']));
+    // campanha em curso e outra agendada
+    const fam = prods.find((p) => p.familyId)?.familyId;
+    const brand = prods.find((p) => p.brandId)?.brandId;
+    if (fam)
+      await this.commercial.savePromotion(ctx, user, null, {
+        name: 'Campanha de inverno',
+        kind: 'PERCENT',
+        startDate: addDays(end, -20),
+        endDate: addDays(end, 25),
+        familyIds: [fam],
+        discountPct: '8',
+        budget: '1500',
+      });
+    if (brand)
+      await this.commercial.savePromotion(ctx, user, null, {
+        name: 'Leve 6 pague 5',
+        kind: 'OFFER',
+        startDate: addDays(end, 10),
+        endDate: addDays(end, 40),
+        brandIds: [brand],
+        buyQty: '5',
+        freeQty: '1',
+        groupIds: [gHor.id],
+      });
+    // contratos e rappel nos maiores clientes
+    const top = await this.db.execute(sql`select d.customer_id id from documents d where d.company_id = ${companyId} and d.status <> 'A' and d.document_type in ('FT','FS','FR')
+      and d.date >= ${`${y}-01-01`} group by 1 order by sum(d.net_total) desc limit 4`);
+    const tops = (top.rows as Array<{ id: string }>).map((r) => r.id);
+    if (tops[0])
+      await this.commercial.saveContract(ctx, user, null, {
+        customerId: tops[0],
+        kind: 'RAPPEL',
+        title: `Rappel anual ${y}`,
+        reference: `RAPC-${y}-01`,
+        startDate: `${y}-01-01`,
+        endDate: `${y}-12-31`,
+        rappelTiers: [
+          { from: '40000', pct: '1' },
+          { from: '75000', pct: '2' },
+          { from: '120000', pct: '3' },
+        ],
+      });
+    if (tops[1])
+      await this.commercial.saveContract(ctx, user, null, {
+        customerId: tops[1],
+        kind: 'AGREEMENT',
+        title: 'Acordo de fornecimento',
+        startDate: `${y}-01-01`,
+        endDate: addDays(end, 20),
+        discountPct: '4',
+        paymentTermsDays: 45,
+        minValue: '20000',
+      });
+    if (tops[2])
+      await this.commercial.saveContract(ctx, user, null, {
+        customerId: tops[2],
+        kind: 'CONTRACT',
+        title: 'Contrato de exclusividade',
+        startDate: addDays(end, -200),
+        endDate: addDays(end, 165),
+        discountPct: '3',
+        autoRenew: true,
+      });
+    // territórios
+    const sps = await this.db
+      .select({ id: salespeople.id })
+      .from(salespeople)
+      .where(and(eq(salespeople.companyId, companyId), eq(salespeople.active, true)));
+    const tLx = await this.commercial.saveTerritory(ctx, user, null, {
+      code: 'LX',
+      name: 'Grande Lisboa',
+      salespersonId: sps[0]?.id,
+      cities: ['Lisboa', 'Oeiras', 'Cascais', 'Sintra', 'Almada'],
+      postalPrefixes: ['1', '26', '27'],
+    });
+    const tN = await this.commercial.saveTerritory(ctx, user, null, {
+      code: 'NORTE',
+      name: 'Norte',
+      salespersonId: sps[1]?.id ?? sps[0]?.id,
+      cities: ['Porto', 'Braga', 'Gaia', 'Matosinhos'],
+      postalPrefixes: ['4'],
+    });
+    await this.commercial.saveTerritory(ctx, user, null, { code: 'CENTRO', name: 'Centro e Sul', cities: ['Coimbra', 'Leiria', 'Évora', 'Faro'], postalPrefixes: ['3', '7', '8'] });
+    await this.commercial.applyTerritory(ctx, user, tLx.id, false);
+    await this.commercial.applyTerritory(ctx, user, tN.id, false);
+    // oportunidades em várias fases
+    const lds = await this.db.select({ id: leads.id }).from(leads).where(eq(leads.companyId, companyId)).limit(4);
+    const opp = [
+      ['Novo restaurante — carta de vinhos', 'QUALIFY', '4500', 40],
+      ['Hotel — renovação do bar', 'PROPOSAL', '12000', 20],
+      ['Cadeia de garrafeiras — gama própria', 'NEGOTIATION', '28000', 15],
+      ['Supermercado — espaço de vinhos', 'PROPOSAL', '9000', -5],
+      ['Evento de fim de ano', 'WON', '3200', -10],
+      ['Catering de casamentos', 'LOST', '6000', -30],
+    ] as const;
+    for (const [i, [title, stage, value, days]] of opp.entries()) {
+      const lead = i % 2 === 0 ? lds[i / 2] : undefined;
+      await this.commercial.saveOpportunity(ctx, user, null, {
+        title,
+        stage,
+        value,
+        expectedClose: addDays(end, days),
+        leadId: lead?.id,
+        customerId: lead ? undefined : (tops[(i + 1) % Math.max(1, tops.length)] ?? cs[i]?.id),
+        salespersonId: sps[i % Math.max(1, sps.length)]?.id,
+        source: i % 2 ? 'Cliente atual' : 'Visita',
+        lostReason: stage === 'LOST' ? 'Preço' : undefined,
+      });
+    }
+    // devoluções, reclamações e não conformidades
+    const fts = await this.db.execute(sql`select d.id, d.customer_id, l.product_id, l.net_amount from documents d join document_lines l on l.document_id = d.id
+      where d.company_id = ${companyId} and d.status <> 'A' and d.document_type = 'FT' and l.product_id is not null order by d.date desc limit 6`);
+    const rows = fts.rows as Array<{ id: string; customer_id: string; product_id: string; net_amount: string }>;
+    const issues = [
+      ['RET', 'Produto danificado', 'Duas garrafas partidas na entrega'],
+      ['RET', 'Artigo trocado', 'Entregue colheita diferente da encomendada'],
+      ['CLAIM', 'Atraso na entrega', 'A entrega chegou um dia depois do combinado'],
+      ['CLAIM', 'Preço ou desconto errado', 'Fatura sem o desconto do acordo'],
+      ['NC', 'Qualidade', 'Rolhas com defeito num lote'],
+    ] as const;
+    for (const [i, [kind, reason, description]] of issues.entries()) {
+      const r = rows[i];
+      if (!r) break;
+      await this.commercial.createIssue(ctx, user, {
+        kind,
+        date: addDays(end, -i * 3),
+        customerId: r.customer_id,
+        documentId: r.id,
+        productId: r.product_id,
+        reason,
+        description,
+        quantity: kind === 'RET' ? '2' : '0',
+        value: (Math.min(Number(r.net_amount), 120) || 30).toFixed(2),
+      });
+    }
+    // pedido de aumento de crédito
+    if (tops[3])
+      await this.commercial.requestApproval(ctx, user, {
+        kind: 'CREDIT',
+        customerId: tops[3],
+        requested: '15000',
+        reference: '10000',
+        reason: 'Cliente com crescimento e pagamentos em dia',
+      });
+  }
 
   /** Exemplos das Compras: condições, catálogo, contratos e rappel, avaliações, cotação, encomendas por aprovar e em trânsito, receção com diferenças, devolução, fatura-recibo e nota de débito */
   private async seedPurchasing(companyId: string, user: AuthUser, end: string) {
@@ -1682,6 +1859,7 @@ export class DemoDataService {
     });
     await this.seedFinance(companyId, user, historyStart, end);
     await this.seedPurchasing(companyId, user, end);
+    await this.seedSales(companyId, user, end);
     return res;
   }
 }

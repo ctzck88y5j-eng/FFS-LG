@@ -29,10 +29,14 @@ import {
 const TYPES = ['FT', 'FR', 'FS', 'NC', 'ND', 'OR', 'NE', 'GT', 'GR', 'GA', 'GD'];
 
 // ───────────────────────── Lista de documentos ─────────────────────────
-export function DocumentList() {
+/** Lista de documentos de venda. Com `fixedType` mostra só esse(s) tipo(s) (páginas do menu de vendas). */
+export function DocumentList({ fixedType, title, sub, newLabel }: { fixedType?: string; title?: string; sub?: string; newLabel?: string } = {}) {
   const nav = useNavigate();
   const [f, setF] = useState({ type: '', q: '', from: '', to: '', status: '', open: '' });
-  const { data } = useQuery({ queryKey: ['documents', f], queryFn: () => get('/documents' + qs(f)) });
+  const query = { ...f, type: fixedType ?? f.type };
+  const { data } = useQuery({ queryKey: ['documents', query], queryFn: () => get('/documents' + qs(query)) });
+  const single = fixedType && !fixedType.includes(',') ? fixedType : null;
+  const fromOrigin = single === 'NC' || single === 'ND';
   const totals = useMemo(() => {
     const ok = (data ?? []).filter((d: any) => d.status !== 'A');
     const sign = (d: any) => (d.documentType === 'NC' ? -1 : ['OR', 'NE'].includes(d.documentType) ? 0 : 1);
@@ -44,27 +48,36 @@ export function DocumentList() {
   }, [data]);
   return (
     <>
-      <PageHead title="Documentos de venda" sub="Faturas, notas de crédito/débito, orçamentos e encomendas">
-        <Link className="btn primary" to="/vendas/novo">
-          + Novo documento
+      <PageHead title={title ?? 'Documentos de venda'} sub={sub ?? 'Faturas, notas de crédito/débito, orçamentos e encomendas'}>
+        <Link className="btn primary" to={single ? `/vendas/novo?type=${single}` : '/vendas/novo'}>
+          + {newLabel ?? (single ? DOC_NAMES[single] : 'Novo documento')}
         </Link>
       </PageHead>
+      {fromOrigin && (
+        <div className="card muted small" style={{ marginBottom: 12 }}>
+          {single === 'NC'
+            ? 'A nota de crédito refere sempre a fatura de origem — escolha-a ao criar, ou abra a fatura e use «Nota de crédito».'
+            : 'A nota de débito refere sempre a fatura de origem — escolha-a ao criar, ou abra a fatura e use «Nota de débito».'}
+        </div>
+      )}
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="form-grid">
           <Field label="Pesquisar">
             <input placeholder="Número, cliente ou NIF" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
           </Field>
-          <Field label="Tipo">
-            <select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
-              <option value="">Todos</option>
-              <option value="FT,FS,FR,ND,NC">Só faturação</option>
-              {TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t} · {DOC_NAMES[t]}
-                </option>
-              ))}
-            </select>
-          </Field>
+          {!fixedType && (
+            <Field label="Tipo">
+              <select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
+                <option value="">Todos</option>
+                <option value="FT,FS,FR,ND,NC">Só faturação</option>
+                {TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t} · {DOC_NAMES[t]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
           <Field label="De">
             <input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />
           </Field>

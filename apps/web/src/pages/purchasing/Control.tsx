@@ -223,7 +223,7 @@ export function PurchasePolicies() {
       </PageHead>
       <div className="card">
         {POLICIES.map(({ k, label, hint, type }) => (
-          <div key={k} className="row" style={{ gap: 12, padding: '10px 0', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
+          <div key={k} className="row" style={{ gap: 12, padding: '10px 0', borderBottom: '1px solid var(--line)', alignItems: 'center' }}>
             <div style={{ flex: 1 }}>
               <strong>{label}</strong>
               <div className="muted small">{hint}</div>
@@ -266,7 +266,7 @@ export function PurchaseAutomations() {
       </PageHead>
       <div className="card">
         {AUTOMATIONS.map(([k, label, hint]) => (
-          <label key={k} className="row" style={{ gap: 12, padding: '10px 0', borderBottom: '1px solid var(--border)', alignItems: 'center', cursor: 'pointer' }}>
+          <label key={k} className="row" style={{ gap: 12, padding: '10px 0', borderBottom: '1px solid var(--line)', alignItems: 'center', cursor: 'pointer' }}>
             <input type="checkbox" checked={!!a[k]} disabled={!can('MANAGER')} onChange={(e) => setA({ ...a, [k]: e.target.checked })} />
             <div style={{ flex: 1 }}>
               <strong>{label}</strong>
