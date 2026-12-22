@@ -103,7 +103,7 @@ type Item = { path: string; label: string; element?: ReactNode; to?: string; rol
 type Group = { label: string; items: Item[] };
 const M = 'MANAGER' as const;
 
-/** Menu EXECUTIVE — Enterprise Performance Management: 14 áreas */
+/** Menu Executive — Enterprise Performance Management: 14 áreas */
 export const EXEC: Group[] = [
   {
     label: '🗼 Executive Dashboard',

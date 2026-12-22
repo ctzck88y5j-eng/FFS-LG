@@ -14,8 +14,8 @@ import { DOC_NAMES } from '../lib/format';
 /** Mapa de módulos do ERP. Os que ainda não existem aparecem como "brevemente". */
 type MenuItem = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; children?: MenuItem[] };
 const MODULES: Array<{ title: string; items: MenuItem[] }> = [
-  // EXECUTIVE — Enterprise Performance Management (substitui o antigo "Painel", que fica em Executive › Painel operacional)
-  { title: 'EXECUTIVE', items: EXEC_MENU },
+  // Executive — Enterprise Performance Management (substitui o antigo "Painel", que fica em Executive › Painel operacional)
+  { title: 'Executive', items: EXEC_MENU },
   { title: 'Vendas', items: SALES_MENU },
   { title: 'Compras', items: PURCHASING_MENU },
   { title: 'Logística', items: LOGISTICS_MENU },
@@ -228,7 +228,7 @@ export function Layout() {
               const i = g.items[0];
               return i.to ? (
                 <NavLink key={g.title} to={i.to} end={i.to === '/'} className={`menu-top${active ? ' active' : ''}`}>
-                  {g.title === 'EXECUTIVE' ? 'Painel' : g.title}
+                  {g.title === 'Executive' ? 'Painel' : g.title}
                 </NavLink>
               ) : (
                 <span key={g.title} className="menu-top soon" title="Brevemente">
@@ -249,7 +249,7 @@ export function Layout() {
                     setAlignRight(e.currentTarget.getBoundingClientRect().left + 250 > window.innerWidth);
                     setOpen(isOpen ? null : g.title);
                   }}
-                  title={g.title === 'EXECUTIVE' ? 'Enterprise Performance Management' : undefined}
+                  title={g.title === 'Executive' ? 'Enterprise Performance Management' : undefined}
                 >
                   {g.title}{' '}
                   <span className="caret" aria-hidden>
