@@ -969,6 +969,10 @@ export const receipts = pgTable(
     customerTaxId: varchar('customer_tax_id', { length: 20 }).notNull(),
     paymentMethod: varchar('payment_method', { length: 2 }).notNull().default('NU'),
     amount: money('amount'),
+    /** Valor recebido a mais (fica como crédito do cliente em conta corrente, sem IVA) */
+    excessAmount: money('excess_amount'),
+    /** Parte do recibo paga por compensação com créditos anteriores do cliente */
+    creditUsed: money('credit_used'),
     notes: text('notes').notNull().default(''),
     cancelReason: varchar('cancel_reason', { length: 200 }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
@@ -978,6 +982,57 @@ export const receipts = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('receipts_number_uq').on(t.seriesId, t.number)],
+);
+
+/** Créditos do cliente: valores recebidos a mais, à espera de compensação ou devolução */
+export const customerCredits = pgTable(
+  'customer_credits',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id),
+    receiptId: uuid('receipt_id').references(() => receipts.id),
+    date: date('date').notNull(),
+    amount: money('amount'),
+    openAmount: money('open_amount'),
+    status: varchar('status', { length: 1 }).notNull().default('N'),
+    notes: text('notes').notNull().default(''),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('customer_credits_customer_idx').on(t.companyId, t.customerId)],
+);
+
+/** Utilização (USE, num recibo por compensação) ou devolução (REFUND) de um crédito do cliente */
+export const customerCreditMoves = pgTable(
+  'customer_credit_moves',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    creditId: uuid('credit_id')
+      .notNull()
+      .references(() => customerCredits.id),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id),
+    kind: varchar('kind', { length: 10 }).notNull(),
+    receiptId: uuid('receipt_id').references(() => receipts.id),
+    date: date('date').notNull(),
+    amount: money('amount'),
+    paymentMethod: varchar('payment_method', { length: 2 }),
+    accountId: uuid('account_id'),
+    notes: text('notes').notNull().default(''),
+    status: varchar('status', { length: 1 }).notNull().default('N'),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('customer_credit_moves_credit_idx').on(t.creditId)],
 );
 
 export const receiptLines = pgTable('receipt_lines', {

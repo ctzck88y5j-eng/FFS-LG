@@ -89,6 +89,22 @@ class IssueReceiptDto {
   @IsOptional() @IsUUID() accountId?: string | null;
   @IsOptional() @IsString() notes?: string;
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => ReceiptLineDto) lines: ReceiptLineDto[];
+  /** Valor recebido a mais: fica como crédito do cliente */
+  @IsOptional() @IsNumberString() excessAmount?: string;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ReceiptCreditDto) credits?: ReceiptCreditDto[];
+}
+
+class ReceiptCreditDto {
+  @IsUUID() creditId: string;
+  @IsNumberString() amount: string;
+}
+
+class RefundDto {
+  @IsNumberString() amount: string;
+  @IsOptional() @IsDateString() date?: string;
+  @IsIn(Object.keys(PAYMENT_METHODS)) paymentMethod: string;
+  @IsOptional() @IsUUID() accountId?: string | null;
+  @IsOptional() @IsString() notes?: string;
 }
 
 @Controller('documents')
@@ -212,6 +228,16 @@ export class ReceiptsController {
   }
   @Get('open/:customerId') open(@Company() c: CompanyContext, @Param('customerId', ParseUUIDPipe) customerId: string) {
     return this.svc.openDocuments(c.companyId, customerId);
+  }
+  /** Créditos de clientes (valores recebidos a mais) */
+  @Get('credits') credits(@Company() c: CompanyContext, @Query('customerId') customerId?: string, @Query('open') open?: string) {
+    return this.svc.credits(c.companyId, customerId || undefined, open === '1');
+  }
+  @Roles('MANAGER') @Post('credits/:id/refund') refund(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RefundDto) {
+    return this.svc.refund(c, u, id, dto);
+  }
+  @Roles('MANAGER') @Post('credit-moves/:id/cancel') cancelRefund(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.cancelRefund(c, u, id);
   }
   @Get(':id') get(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.get(c.companyId, id);

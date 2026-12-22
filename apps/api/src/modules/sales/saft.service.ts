@@ -319,17 +319,28 @@ export class SaftService {
         p.ele('ATCUD').txt(r.atcud);
         p.ele('Period').txt(String(Number(r.date.slice(5, 7))));
         p.ele('TransactionDate').txt(r.date);
-        p.ele('PaymentType').txt('RC');
+        // RC só no regime de IVA de caixa (CashVATSchemeIndicator = 0): os restantes recibos são RG
+        p.ele('PaymentType').txt('RG');
         const st = p.ele('DocumentStatus');
         st.ele('PaymentStatus').txt(r.status);
         st.ele('PaymentStatusDate').txt(dt(r.cancelledAt ?? r.systemEntryDate));
         if (r.status === 'A' && r.cancelReason) st.ele('Reason').txt(r.cancelReason.slice(0, 50));
         st.ele('SourceID').txt(sourceId(r.createdBy));
         st.ele('SourcePayment').txt('P');
-        const meth = p.ele('PaymentMethod');
-        meth.ele('PaymentMechanism').txt(r.paymentMethod);
-        meth.ele('PaymentAmount').txt(a2(r.amount));
-        meth.ele('PaymentDate').txt(r.date);
+        // meios de pagamento do valor liquidado: dinheiro e, se houver, compensação com créditos anteriores (CS).
+        // O valor recebido a mais não liquida nenhum documento: fica como crédito do cliente, fora do recibo fiscal.
+        const used = dec(r.creditUsed ?? 0);
+        const paid = dec(r.amount).minus(used);
+        const methods: Array<[string, Decimal]> = [];
+        if (paid.gt(0)) methods.push([r.paymentMethod === 'CS' && used.gt(0) ? 'OU' : r.paymentMethod, paid]);
+        if (used.gt(0)) methods.push(['CS', used]);
+        if (!methods.length) methods.push([r.paymentMethod, dec(r.amount)]);
+        for (const [mech, val] of methods) {
+          const meth = p.ele('PaymentMethod');
+          meth.ele('PaymentMechanism').txt(mech);
+          meth.ele('PaymentAmount').txt(a2(val));
+          meth.ele('PaymentDate').txt(r.date);
+        }
         p.ele('SourceID').txt(sourceId(r.createdBy));
         p.ele('SystemEntryDate').txt(dt(r.systemEntryDate));
         p.ele('CustomerID').txt(customerIdOf(r.customerId));

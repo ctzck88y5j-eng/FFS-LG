@@ -397,13 +397,41 @@ export class PdfService {
         y += 15;
       }
       y += 10;
+      const x = r as Receipt & { excessAmount?: string; creditUsed?: string; received?: string };
+      const excess = Number(x.excessAmount ?? 0);
+      const used = Number(x.creditUsed ?? 0);
+      if (excess > 0 || used > 0) {
+        // valor liquidado, compensações e valor recebido a mais
+        const rows: Array<[string, string]> = [['Total liquidado', eur(r.amount)]];
+        if (used > 0) rows.push(['Compensado com crédito anterior', `− ${eur(used)}`]);
+        if (excess > 0) rows.push(['Valor recebido a mais (a crédito)', eur(excess)]);
+        doc.font('Helvetica').fontSize(9).fillColor('#222');
+        for (const [k, v] of rows) {
+          doc.text(k, 300, y, { width: 150 }).text(v, 430, y, { width: 120, align: 'right' });
+          y += 14;
+        }
+        y += 4;
+      }
       doc.rect(355, y, 200, 22).fill(BLUE);
       doc
         .fillColor('#fff')
         .font('Helvetica-Bold')
         .fontSize(11)
-        .text('Total recebido', 362, y + 5)
-        .text(eur(r.amount), 420, y + 5, { width: 128, align: 'right' });
+        .text(excess > 0 || used > 0 ? 'Valor recebido' : 'Total recebido', 362, y + 5)
+        .text(eur(x.received ?? r.amount), 420, y + 5, { width: 128, align: 'right' });
+      if (excess > 0) {
+        doc
+          .fillColor('#222')
+          .font('Helvetica')
+          .fontSize(8.5)
+          .text(
+            `O valor de ${eur(excess)} recebido a mais não liquida nenhuma fatura: fica como crédito do cliente na conta corrente (sem IVA), para dedução em faturas futuras ou devolução.`,
+            40,
+            y + 30,
+            { width: 515 },
+          );
+        y += 22;
+      }
       if (r.status === 'A')
         doc
           .fillColor('#e3066a')

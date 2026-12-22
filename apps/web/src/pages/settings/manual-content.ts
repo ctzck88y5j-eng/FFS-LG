@@ -166,6 +166,9 @@ export const MANUAL: ManualModule[] = [
             tip: 'Moradas nos documentos: no cabeçalho da fatura, nota de crédito e nota de débito aparece a morada fiscal da sede do cliente (a do NIF) e, logo por baixo, o estabelecimento com a morada de entrega.',
           },
           {
+            tip: 'Cliente que paga a mais (ex.: fatura de 64 € paga com transferência de 80 €): no recibo, deixe «A liquidar» 64 € e escreva 80 € em «Valor recebido». O recibo liquida a fatura de 64 € e os 16 € a mais ficam como crédito do cliente na conta corrente (saldo credor, sem IVA, porque não correspondem a nenhuma venda). A tesouraria regista a entrada de 80 € e o recibo impresso mostra o valor recebido e o valor a crédito. Esse crédito é descontado no recibo seguinte do cliente (compensação de saldos, «CS» no SAF-T) ou devolvido em Conta corrente › Valores recebidos a mais › Devolver. Se o cliente pagou antecipadamente uma encomenda concreta, emita antes uma fatura de adiantamento, com IVA (art. 8.º, n.º 2, do CIVA). O consumidor final sem NIF não pode ficar com valores a crédito.',
+          },
+          {
             tip: 'Para vendas a consumidor final sem NIF use o cliente «Consumidor final». O NIF do particular é colocado sempre que ele o pedir; acima de 1000 € a fatura tem de identificar o cliente (nome, morada e NIF). A fatura simplificada só pode ser usada até 1000 € em vendas a particulares e até 100 € nas restantes.',
           },
         ],

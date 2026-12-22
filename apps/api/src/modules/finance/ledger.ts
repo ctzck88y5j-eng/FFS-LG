@@ -239,7 +239,7 @@ export class LedgerService {
       union all
       -- Tesouraria: contrapartida (cliente, fornecedor, pessoal, ou pela categoria)
       select m.date, 'CXB', coalesce(nullif(m.reference, ''), a.code), 'TREASURY', m.id,
-        case m.origin_type when 'RECEIPT' then '211' when 'SALE' then '211' when 'SUPPLIER_PAYMENT' then '221' when 'PAYROLL' then '231'
+        case m.origin_type when 'RECEIPT' then '211' when 'CUSTOMER_CREDIT' then '211' when 'SALE' then '211' when 'SUPPLIER_PAYMENT' then '221' when 'PAYROLL' then '231'
           when 'TRANSFER' then '118' when 'LOAN' then '251' else coalesce(cm.acc, '278') end,
         greatest(-m.amount, 0), greatest(m.amount, 0), m.description, ${NUL}
       from treasury_movements m join treasury_accounts a on a.id = m.account_id left join (values ${catValues}) cm(cat, acc) on cm.cat = m.category

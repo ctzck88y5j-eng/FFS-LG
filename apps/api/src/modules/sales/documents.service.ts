@@ -14,6 +14,8 @@ import { type Database, InjectDb, type Tx, withTx } from '../../database/databas
 import {
   companies,
   customers,
+  customerCreditMoves,
+  customerCredits,
   customerSites,
   customerPrices,
   carriers,
@@ -957,6 +959,11 @@ export class DocumentsService {
           from documents where company_id = ${companyId} and status = 'N' and document_type in ('FT','ND','NC','FR','FS') and customer_id is not null
         union all
         select customer_id, date, -amount from receipts where company_id = ${companyId} and status = 'N'
+        union all
+        -- valores recebidos a mais (crédito do cliente) e a sua utilização ou devolução
+        select customer_id, date, -amount from customer_credits where company_id = ${companyId} and status = 'N'
+        union all
+        select customer_id, date, amount from customer_credit_moves where company_id = ${companyId} and status = 'N'
       ), agg as (
         select cid,
           coalesce(sum(v) filter (where date < ${from}), 0) as opening,
@@ -1018,6 +1025,41 @@ export class DocumentsService {
     }
     for (const r of rcs)
       movs.push({ id: r.id, date: r.date, fullNumber: r.fullNumber, type: 'RC', debit: '0.00', credit: dec(r.amount).toFixed(2), dueDate: null, openAmount: null, entry: r.entry });
+    // valores recebidos a mais: crédito do cliente (sem IVA), depois compensado num recibo ou devolvido
+    const crs = await this.db
+      .select({ c: customerCredits, rc: receipts.fullNumber, rcEntry: receipts.systemEntryDate })
+      .from(customerCredits)
+      .leftJoin(receipts, eq(receipts.id, customerCredits.receiptId))
+      .where(and(eq(customerCredits.companyId, companyId), eq(customerCredits.customerId, customerId), eq(customerCredits.status, 'N')));
+    for (const { c, rc, rcEntry } of crs)
+      movs.push({
+        id: c.receiptId ?? c.id,
+        date: c.date,
+        fullNumber: `Valor recebido a mais${rc ? ` (${rc})` : ''}`,
+        type: 'CR',
+        debit: '0.00',
+        credit: dec(c.amount).toFixed(2),
+        dueDate: null,
+        openAmount: dec(c.openAmount).neg().toFixed(2),
+        entry: new Date((rcEntry ?? c.createdAt).getTime() + 1),
+      });
+    const cms = await this.db
+      .select({ m: customerCreditMoves, rc: receipts.fullNumber, rcEntry: receipts.systemEntryDate })
+      .from(customerCreditMoves)
+      .leftJoin(receipts, eq(receipts.id, customerCreditMoves.receiptId))
+      .where(and(eq(customerCreditMoves.companyId, companyId), eq(customerCreditMoves.customerId, customerId), eq(customerCreditMoves.status, 'N')));
+    for (const { m, rc, rcEntry } of cms)
+      movs.push({
+        id: m.receiptId ?? m.id,
+        date: m.date,
+        fullNumber: m.kind === 'USE' ? `Crédito compensado${rc ? ` no ${rc}` : ''}` : 'Devolução ao cliente',
+        type: m.kind === 'USE' ? 'CS' : 'DV',
+        debit: dec(m.amount).toFixed(2),
+        credit: '0.00',
+        dueDate: null,
+        openAmount: null,
+        entry: new Date((rcEntry ?? m.createdAt).getTime() + 1),
+      });
     movs.sort((a, b) => a.date.localeCompare(b.date) || a.entry.getTime() - b.entry.getTime());
 
     let balance = new Decimal(0);
@@ -1036,7 +1078,8 @@ export class DocumentsService {
     const today = todayIso();
     const openDocs = docs.filter((d) => !dec(d.open).isZero());
     const overdue = openDocs.filter((d) => d.due && d.due < today && dec(d.open).gt(0)).reduce((s, d) => s.plus(d.open), new Decimal(0));
-    return { openingBalance: opening.toFixed(2), balance: balance.toFixed(2), overdue: overdue.toFixed(2), movements: out };
+    const creditAvailable = crs.reduce((a, x) => a.plus(x.c.openAmount), new Decimal(0));
+    return { openingBalance: opening.toFixed(2), balance: balance.toFixed(2), overdue: overdue.toFixed(2), creditAvailable: creditAvailable.toFixed(2), movements: out };
   }
 }
 

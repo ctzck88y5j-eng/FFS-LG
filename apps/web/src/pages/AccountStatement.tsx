@@ -6,6 +6,7 @@ import { DOC_NAMES, dmy, eur, today } from '../lib/format';
 import { CustomerPicker, DataTable, Field, PageHead, SupplierPicker } from '../components/ui';
 import { PRESETS, presetRange } from '../components/analytics';
 import { useDebounced } from '../components/charts';
+import { CustomerCredits } from '../components/CustomerCredits';
 
 type Kind = 'customer' | 'supplier';
 
@@ -16,12 +17,13 @@ const CFG = {
     who: 'Cliente',
     balances: '/documents/balances',
     statement: (id: string) => `/documents/statement/${id}`,
-    docLink: (m: any) => (m.type === 'RC' ? null : `/vendas/documentos/${m.id}`),
+    docLink: (m: any) => (['RC', 'CR', 'CS', 'DV'].includes(m.type) ? null : `/vendas/documentos/${m.id}`),
     profile: (id: string) => `/clientes/${id}`,
     debit: 'Débito',
     credit: 'Crédito',
     balanceHint: 'Saldo a receber (positivo = o cliente deve)',
-    typeName: (t: string) => (t === 'RC' ? 'Recibo' : (DOC_NAMES[t] ?? t)),
+    typeName: (t: string) =>
+      (({ RC: 'Recibo', CR: 'Crédito do cliente', CS: 'Compensação de crédito', DV: 'Devolução ao cliente' }) as Record<string, string>)[t] ?? DOC_NAMES[t] ?? t,
   },
   supplier: {
     title: 'Conta corrente de fornecedores',
@@ -256,6 +258,7 @@ function Statement({ kind, id, from, to }: { kind: Kind; id: string; from: strin
           <div className={`delta ${Number(st.overdue) > 0 ? 'down' : ''}`}>{eur(st.overdue)} vencido hoje</div>
         </div>
       </div>
+      {kind === 'customer' && !isJoint && <CustomerCredits customerId={id} />}
       <div className="card flush mt">
         <div className="muted small" style={{ padding: '10px 14px' }}>
           {movs.length} movimentos · {cfg.balanceHint}

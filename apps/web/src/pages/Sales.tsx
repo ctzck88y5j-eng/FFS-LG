@@ -1318,6 +1318,30 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
     const d = docs?.find((x: any) => x.id === id);
     return s + (d?.documentType === 'NC' ? -Math.abs(Number(v)) : Number(v || 0));
   }, 0);
+  // créditos do cliente (valores recebidos a mais em recibos anteriores)
+  const { data: credits = [] } = useQuery<any[]>({
+    queryKey: ['credits', customer?.id],
+    queryFn: () => get(`/receipts/credits?open=1&customerId=${customer!.id}`),
+    enabled: !!customer,
+  });
+  const creditAvail = credits.reduce((a, c) => a + Number(c.openAmount), 0);
+  const [useCredit, setUseCredit] = useState(true);
+  const creditUse = useCredit ? Math.min(creditAvail, Math.max(total, 0)) : 0;
+  const due = Math.round((total - creditUse) * 100) / 100;
+  // valor efetivamente recebido (por omissão, o que falta pagar)
+  const [received, setReceived] = useState<string | null>(null);
+  const got = received === null ? due : Number(received.replace(',', '.')) || 0;
+  const excess = Math.round((got - due) * 100) / 100;
+  const allocCredits = () => {
+    let left = creditUse;
+    return credits
+      .map((c) => {
+        const a = Math.min(left, Number(c.openAmount));
+        left = Math.round((left - a) * 100) / 100;
+        return { creditId: c.id, amount: a.toFixed(2) };
+      })
+      .filter((c) => Number(c.amount) > 0);
+  };
   return (
     <Modal
       wide
@@ -1326,7 +1350,7 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
       footer={
         <button
           className="btn primary"
-          disabled={busy || !customer || total <= 0}
+          disabled={busy || !customer || total <= 0 || excess < 0}
           onClick={() =>
             run(async () => {
               await post('/receipts', {
@@ -1336,6 +1360,8 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
                 lines: Object.entries(amounts)
                   .filter(([, v]) => Number(v) !== 0)
                   .map(([documentId, amount]) => ({ documentId, amount: String(Math.abs(Number(amount))) })),
+                excessAmount: excess > 0 ? excess.toFixed(2) : undefined,
+                credits: creditUse > 0 ? allocCredits() : undefined,
               });
               qc.invalidateQueries();
               onClose();
@@ -1343,6 +1369,7 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
           }
         >
           Emitir recibo de {eur(total)}
+          {excess > 0 ? ` (recebido ${eur(got)})` : ''}
         </button>
       }
     >
@@ -1362,7 +1389,31 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
             ))}
           </select>
         </Field>
+        <Field label="Valor recebido €">
+          <input inputMode="decimal" value={received ?? due.toFixed(2)} onChange={(e) => setReceived(e.target.value)} onFocus={(e) => e.target.select()} />
+        </Field>
       </div>
+      {creditAvail > 0 && (
+        <label className="row mt" style={{ gap: 8 }}>
+          <input type="checkbox" checked={useCredit} onChange={(e) => setUseCredit(e.target.checked)} />
+          Descontar o crédito do cliente ({eur(creditAvail)} recebidos a mais em recibos anteriores) — compensação de saldos
+        </label>
+      )}
+      {excess > 0 && customer?.taxId === '999999990' && (
+        <div className="alert error mt">O consumidor final não identificado não pode ficar com valor a crédito: devolva o troco ou identifique o cliente com NIF.</div>
+      )}
+      {excess > 0 && customer?.taxId !== '999999990' && (
+        <div className="alert info mt">
+          O cliente pagou <strong>{eur(got)}</strong> e o recibo liquida <strong>{eur(due)}</strong>. Os <strong>{eur(excess)}</strong> a mais não liquidam nenhuma fatura: ficam
+          como <strong>crédito do cliente na conta corrente</strong> (sem IVA), para descontar numa próxima fatura ou devolver. A tesouraria regista a entrada de {eur(got)}.
+          {creditUse > 0 ? ' Para deixar novo crédito, desligue o desconto do crédito anterior.' : ''}
+        </div>
+      )}
+      {excess < 0 && (
+        <div className="alert error mt">
+          O valor recebido ({eur(got)}) é inferior ao valor a liquidar ({eur(due)}). Reduza o valor «A liquidar» das faturas (pagamento parcial).
+        </div>
+      )}
       {customer && (
         <div className="mt">
           <DataTable

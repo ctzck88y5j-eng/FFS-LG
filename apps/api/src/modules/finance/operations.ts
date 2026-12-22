@@ -287,7 +287,7 @@ export class OperationsService {
     const [{ opening }] = await this.q(sql`select coalesce((select sum(opening_balance) from treasury_accounts where company_id = ${companyId}), 0)
         + coalesce((select sum(amount) from treasury_movements where company_id = ${companyId} and date < make_date(${year}, 1, 1)), 0) opening`);
     const groupOf = (r: any): [string, string] => {
-      if (r.origin_type === 'RECEIPT' || r.origin_type === 'SALE') return ['OP', 'Recebimentos de clientes'];
+      if (r.origin_type === 'RECEIPT' || r.origin_type === 'SALE' || r.origin_type === 'CUSTOMER_CREDIT') return ['OP', 'Recebimentos de clientes'];
       if (r.origin_type === 'SUPPLIER_PAYMENT') return ['OP', 'Pagamentos a fornecedores'];
       if (r.origin_type === 'PAYROLL') return ['OP', 'Pagamentos ao pessoal'];
       if (r.origin_type === 'LOAN') return ['FIN', n(r.inflow) > 0 ? 'Financiamentos obtidos' : 'Reembolsos e juros de financiamentos'];

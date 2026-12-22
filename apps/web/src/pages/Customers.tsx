@@ -6,6 +6,7 @@ import { del, get, post, put, qs } from '../lib/api';
 import { DOC_NAMES, dmy, eur, n2, SEGMENTS, today, WEEK_DAYS } from '../lib/format';
 import { Attachments, Proposals } from '../components/ClientFiles';
 import { CustomerSites, useSites } from '../components/CustomerSites';
+import { CustomerCredits } from '../components/CustomerCredits';
 import { NifField } from '../components/NifField';
 import { Badge, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, Tabs, useAction, useForm } from '../components/ui';
 
@@ -307,6 +308,7 @@ export function CustomerView() {
           <div className="label">Saldo</div>
           <div className="value">{eur(st?.balance)}</div>
           <div className={`delta ${Number(st?.overdue) > 0 ? 'down' : ''}`}>{eur(st?.overdue)} vencido</div>
+          {Number(st?.creditAvailable) > 0 && <div className="delta up">{eur(st.creditAvailable)} a crédito (recebido a mais)</div>}
         </div>
         <div className="card kpi">
           <div className="label">Vendas 12 meses</div>
@@ -386,14 +388,22 @@ export function CustomerView() {
           </div>
         </div>
       )}
+      {tab === 'conta' && <CustomerCredits customerId={c.id} />}
       {tab === 'conta' && (
-        <div className="card flush">
+        <div className="card flush mt">
           <DataTable
             rows={st?.movements}
             columns={[
               { h: 'Data', r: (m: any) => dmy(m.date) },
-              { h: 'Documento', r: (m: any) => (m.type === 'RC' ? m.fullNumber : <Link to={`/vendas/documentos/${m.id}`}>{m.fullNumber}</Link>) },
-              { h: 'Tipo', r: (m: any) => DOC_NAMES[m.type] },
+              {
+                h: 'Documento',
+                r: (m: any) => (['RC', 'CR', 'CS', 'DV'].includes(m.type) ? m.fullNumber : <Link to={`/vendas/documentos/${m.id}`}>{m.fullNumber}</Link>),
+              },
+              {
+                h: 'Tipo',
+                r: (m: any) =>
+                  (({ RC: 'Recibo', CR: 'Crédito do cliente', CS: 'Compensação de crédito', DV: 'Devolução ao cliente' }) as Record<string, string>)[m.type] ?? DOC_NAMES[m.type],
+              },
               {
                 h: 'Vencimento',
                 r: (m: any) => (m.dueDate ? <span style={{ color: m.dueDate < today() && Number(m.openAmount) > 0 ? 'var(--red)' : undefined }}>{dmy(m.dueDate)}</span> : ''),
