@@ -86,7 +86,15 @@ export class ImportHistoryService {
       (
         await c.tx
           .insert(documentSeries)
-          .values({ companyId: c.companyId, documentType: type, code, description: `${type} ${code} (importada de outro programa)`, active: false, external: true })
+          .values({
+            companyId: c.companyId,
+            documentType: type,
+            code,
+            description: `${type} ${code} (importada de outro programa)`,
+            active: false,
+            external: true,
+            atStatus: 'EXTERNA',
+          })
           .returning()
       )[0].id;
     c.seriesCache.set(key, id);

@@ -246,8 +246,10 @@ export function requirement(method: string, path: string, body: any): { any: Mod
       return R('analises');
     case 'at':
       return parts[1] === 'documents' ? R('vendas', 'logistica') : R('configuracao');
-    case 'company':
     case 'series':
+      // séries e ATCUD: Financeiro › Fiscalidade › Gestão Documental Fiscal
+      return R('financeiro', 'configuracao');
+    case 'company':
     case 'taxes':
     case 'salespeople':
     case 'import':

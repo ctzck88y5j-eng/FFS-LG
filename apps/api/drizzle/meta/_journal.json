@@ -253,6 +253,13 @@
       "when": 1797902568865,
       "tag": "0035_fleet_fields",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797903865104,
+      "tag": "0036_series_at",
+      "breakpoints": true
     }
   ]
 }

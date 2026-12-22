@@ -639,9 +639,46 @@ export const documentSeries = pgTable(
     active: boolean('active').notNull().default(true),
     /** Série de outro programa (documentos importados): não serve para emitir */
     external: boolean('external').notNull().default(false),
+    /** Tipo de série na AT: N normal, F formação, R recuperação */
+    seriesKind: varchar('series_kind', { length: 1 }).notNull().default('N'),
+    /** Primeiro número da série e data prevista de início de utilização (comunicados à AT) */
+    startNumber: integer('start_number').notNull().default(1),
+    startDate: date('start_date', { mode: 'string' }),
+    /** Estado na AT: POR_COMUNICAR, ATIVA, FINALIZADA, ANULADA, EXTERNA (série de outro programa) */
+    atStatus: varchar('at_status', { length: 14 }).notNull().default('POR_COMUNICAR'),
+    /** Como foi obtido o código de validação: WS (webservice), PORTAL (introduzido à mão), SIMULACAO */
+    communicatedVia: varchar('communicated_via', { length: 10 }),
+    communicatedAt: timestamp('communicated_at', { withTimezone: true }),
+    finalizedAt: timestamp('finalized_at', { withTimezone: true }),
+    finalLastNumber: integer('final_last_number'),
+    finalJustification: text('final_justification'),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('series_uq').on(t.companyId, t.documentType, t.code)],
+);
+
+/** Histórico das comunicações de séries à AT (registo, finalização, anulação, consulta, código manual) */
+export const atSeriesEvents = pgTable(
+  'at_series_events',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    seriesId: uuid('series_id').references(() => documentSeries.id, { onDelete: 'cascade' }),
+    /** REGISTAR, FINALIZAR, ANULAR, CONSULTAR, MANUAL */
+    action: varchar('action', { length: 10 }).notNull(),
+    environment: varchar('environment', { length: 12 }).notNull(),
+    /** OK, ERRO, SIMULADO */
+    status: varchar('status', { length: 10 }).notNull(),
+    code: varchar('code', { length: 40 }).notNull().default(''),
+    message: text('message').notNull().default(''),
+    request: text('request').notNull().default(''),
+    response: text('response').notNull().default(''),
+    userId: uuid('user_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('at_series_events_idx').on(t.companyId, t.createdAt)],
 );
 
 /**

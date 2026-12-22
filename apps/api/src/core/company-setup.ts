@@ -29,6 +29,7 @@ export async function setupCompany(tx: Tx, companyId: string, year = new Date().
       code: `${year}A`,
       description: `${SERIES_TYPES[t]} ${year}`,
       isDefault: true,
+      startDate: `${year}-01-01`,
     })),
   );
 }

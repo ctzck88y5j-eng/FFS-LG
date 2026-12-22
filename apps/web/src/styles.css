@@ -3002,3 +3002,14 @@ table.vac-map .we {
     grid-column: 2;
   }
 }
+
+pre.xml {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 12px;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--bg-soft, #f5f6f8);
+  padding: 10px;
+  border-radius: 6px;
+}

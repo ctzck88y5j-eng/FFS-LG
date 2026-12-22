@@ -1,3 +1,4 @@
+import { simulatedCode } from '../modules/sales/at/at-series-soap';
 import { addMonths } from '../modules/finance/calc';
 import { AnalysisService } from '../modules/finance/analysis';
 import { AssetsService } from '../modules/finance/assets';
@@ -1107,6 +1108,19 @@ export class DemoDataService {
         { id: ncSeries, companyId, documentType: 'NC', code: 'HIST', description: 'Histórico de demonstração', isDefault: false },
         { id: rcSeries, companyId, documentType: 'RC', code: 'HIST', description: 'Histórico de demonstração', isDefault: false },
       ]);
+      // empresa de testes: séries comunicadas à AT em simulação (código de validação para o ATCUD)
+      for (const s of await tx.select().from(documentSeries).where(eq(documentSeries.companyId, companyId)))
+        if (!s.validationCode && !s.external)
+          await tx
+            .update(documentSeries)
+            .set({
+              validationCode: simulatedCode(`${companyId}|${s.documentType}|${s.code}`),
+              atStatus: 'ATIVA',
+              communicatedVia: 'SIMULACAO',
+              communicatedAt: new Date(),
+              startDate: s.code === 'HIST' ? historyStart : (s.startDate ?? `${today.slice(0, 4)}-01-01`),
+            })
+            .where(eq(documentSeries.id, s.id));
 
       // ── vendas ──
       const docs: any[] = [];
@@ -1694,6 +1708,10 @@ export class DemoDataService {
           if (nc.documentType === 'NC' && Number(nc.openAmount) < 0) await tx.update(documents).set({ openAmount: nc.openAmount }).where(eq(documents.id, nc.id));
         await this.insert(tx, receipts, rcRows);
         await this.insert(tx, receiptLines, rcLines);
+        await tx
+          .update(documentSeries)
+          .set({ nextNumber: rcN + 1 })
+          .where(eq(documentSeries.id, rcSeries));
         const payRows: any[] = [];
         const payLines: any[] = [];
         const payN = new Map<number, number>(

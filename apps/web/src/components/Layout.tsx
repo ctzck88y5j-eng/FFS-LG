@@ -48,6 +48,10 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
 const MENU_KEYS: Record<string, string> = {
   '/logistica/familias': 'familias subfamilia categoria artigos',
   '/compras/fornecedores/parceiros': 'parceiros fornecedor casa representada prefixo',
+  '/financeiro/fiscal/series/gestao': 'series atcud numeracao documento gestao documental fiscal',
+  '/financeiro/fiscal/series/comunicacao': 'comunicar series at webservice',
+  '/financeiro/fiscal/series/codigos': 'codigo validacao atcud',
+  '/financeiro/fiscal/series/finalizacao': 'finalizar series fecho ano',
   '/logistica/marcas': 'marcas sub-marca brand artigos',
   '/logistica/tms/frota': 'viaturas matricula camiao carrinha frota',
 };
@@ -55,7 +59,6 @@ const MENU_KEYS: Record<string, string> = {
 const SETTINGS: Array<[string, string, string?]> = [
   ['empresa', '🏢 Dados da empresa', 'nif morada logotipo'],
   ['aparencia', '🎨 Aparência', 'cor tema'],
-  ['series', '🔢 Séries e ATCUD', 'numeracao documento'],
   ['iva', '💯 Taxas de IVA', 'imposto isencao'],
   ['at', '🏛️ Comunicação AT', 'autoridade tributaria financas webservice'],
   ['utilizadores', '👤 Utilizadores', 'senha password acesso'],

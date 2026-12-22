@@ -325,6 +325,14 @@ export class AtService implements OnModuleInit, OnModuleDestroy {
     if (s.transportMode === 'REALTIME') await add('TRANSPORT', TRANSPORT_TYPES, s.transportSince);
   }
 
+  /** Ambiente e credenciais para outros webservices da AT (ex.: comunicação de séries) */
+  async connection(companyId: string) {
+    const env = (await this.settings(companyId)).environment as 'SIMULATION' | 'TEST' | 'PRODUCTION';
+    const s = await this.row(companyId);
+    if (env === 'SIMULATION' || !s) return { env: 'SIMULATION' as const, cred: null };
+    return { env, cred: await this.credentials(s) };
+  }
+
   private async credentials(s: typeof atSettings.$inferSelect): Promise<AtCredentials> {
     if (!s.username || !s.passwordEnc || !s.atPublicKey || !s.clientCertEnc) throw new Error('Configuração da AT incompleta (utilizador, senha, chave pública ou certificado)');
     return {

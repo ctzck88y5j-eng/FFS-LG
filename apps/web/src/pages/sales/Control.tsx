@@ -532,8 +532,11 @@ export function SalesDocTypes() {
   if (!s || !t) return <Loading />;
   return (
     <>
-      <PageHead title="🗂️ Tipos de documentos" sub="Documentos de venda disponíveis. As séries e o ATCUD de cada tipo configuram-se em Configuração › Séries.">
-        <button className="btn" onClick={() => nav('/configuracao?tab=series')}>
+      <PageHead
+        title="🗂️ Tipos de documentos"
+        sub="Documentos de venda disponíveis. As séries e o ATCUD de cada tipo configuram-se em Financeiro › Fiscalidade › Séries documentais e ATCUD."
+      >
+        <button className="btn" onClick={() => nav('/financeiro/fiscal/series/gestao')}>
           Séries e ATCUD
         </button>
         {can('MANAGER') && (

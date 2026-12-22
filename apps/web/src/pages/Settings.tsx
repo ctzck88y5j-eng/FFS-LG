@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, openFile, post, put } from '../lib/api';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
-import { DOC_NAMES, n2 } from '../lib/format';
+import { n2 } from '../lib/format';
 import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction, useForm } from '../components/ui';
 import { ProfilesTab, UsersTab } from './settings/Users';
 import { currentTheme, setTheme, THEMES, type ThemeId } from '../lib/theme';
@@ -31,6 +31,7 @@ export function Settings() {
   const tab = (params.get('tab') as Tab) || 'empresa';
   if ((tab as string) === 'vendedores') return <Navigate to="/rh?tab=colaboradores" replace />;
   if (tab === 'familias') return <Navigate to="/logistica/familias" replace />;
+  if (tab === 'series') return <Navigate to="/financeiro/fiscal/series/gestao" replace />;
   if (tab === 'parceiros') return <Navigate to="/compras/fornecedores/parceiros" replace />;
   if (tab === 'marcas') return <Navigate to="/logistica/marcas" replace />;
   if (tab === 'viaturas') return <Navigate to="/logistica/tms/frota" replace />;
@@ -45,7 +46,6 @@ export function Settings() {
         tabs={[
           ['empresa', 'Empresa'],
           ['aparencia', 'Aparência'],
-          ['series', 'Séries e ATCUD'],
           ['iva', 'Taxas de IVA'],
           ['at', 'Comunicação AT'],
           ['utilizadores', 'Utilizadores'],
@@ -59,7 +59,6 @@ export function Settings() {
       {tab === 'empresa' && <CompanyTab />}
       {tab === 'aparencia' && <AppearanceTab />}
       {tab === 'testes' && <SandboxTab />}
-      {tab === 'series' && <SeriesTab />}
       {tab === 'iva' && <TaxesTab />}
       {tab === 'at' && <AtTab />}
       {tab === 'utilizadores' && <UsersTab />}
@@ -138,112 +137,6 @@ function CompanyForm({ data, onSave, busy, readOnly }: { data: any; onSave: (v: 
         </button>
       )}
     </div>
-  );
-}
-
-function SeriesTab() {
-  const qc = useQueryClient();
-  const { can } = useAuth();
-  const { run, busy } = useAction();
-  const { data } = useQuery({ queryKey: ['series'], queryFn: () => get('/series') });
-  const [edit, setEdit] = useState<any>(null);
-  return (
-    <>
-      <div className="alert info" style={{ marginBottom: 12 }}>
-        Cada série tem de ser comunicada à AT antes de ser usada (Portal das Finanças → Faturas e Recibos → Séries). O código de validação devolvido pela AT forma o ATCUD impresso
-        em cada documento (código-número). Depois do primeiro documento, a série não pode ser alterada.
-      </div>
-      <div className="card flush">
-        <div className="row" style={{ padding: 12 }}>
-          {can('ADMIN') && (
-            <button
-              className="btn primary"
-              onClick={() => setEdit({ documentType: 'FT', code: `${new Date().getFullYear()}B`, description: '', validationCode: '', isDefault: false, active: true })}
-            >
-              + Nova série
-            </button>
-          )}
-        </div>
-        <DataTable
-          rows={data}
-          onRow={can('ADMIN') ? (s: any) => setEdit({ ...s, validationCode: s.validationCode ?? '' }) : undefined}
-          columns={[
-            { h: 'Tipo', r: (s: any) => `${s.documentType} · ${DOC_NAMES[s.documentType]}` },
-            { h: 'Série', r: (s: any) => <strong>{s.code}</strong> },
-            { h: 'Código AT (ATCUD)', r: (s: any) => s.validationCode ?? <Badge color="orange" label="Por comunicar" /> },
-            { h: 'Próximo n.º', num: true, r: (s: any) => s.nextNumber },
-            { h: 'Último doc.', r: (s: any) => s.lastDate ?? '' },
-            {
-              h: '',
-              r: (s: any) => (
-                <>
-                  {s.isDefault && <Badge color="blue" label="Por omissão" />} {!s.active && <Badge label="Inativa" />}
-                </>
-              ),
-            },
-          ]}
-        />
-      </div>
-      {edit && (
-        <Modal
-          title={edit.id ? `Série ${edit.documentType} ${edit.code}` : 'Nova série'}
-          onClose={() => setEdit(null)}
-          footer={
-            <button
-              className="btn primary"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  const body = {
-                    documentType: edit.documentType,
-                    code: edit.code,
-                    description: edit.description,
-                    validationCode: edit.validationCode || null,
-                    isDefault: edit.isDefault,
-                    active: edit.active,
-                  };
-                  if (edit.id) await put(`/series/${edit.id}`, body);
-                  else await post('/series', body);
-                  qc.invalidateQueries({ queryKey: ['series'] });
-                  setEdit(null);
-                }, 'Série guardada')
-              }
-            >
-              Guardar
-            </button>
-          }
-        >
-          <div className="form-grid">
-            <Field label="Tipo de documento">
-              <select disabled={edit.nextNumber > 1} value={edit.documentType} onChange={(e) => setEdit({ ...edit, documentType: e.target.value })}>
-                {Object.entries(DOC_NAMES).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {k} · {v}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Identificador da série">
-              <input disabled={edit.nextNumber > 1} value={edit.code} onChange={(e) => setEdit({ ...edit, code: e.target.value })} />
-            </Field>
-            <Field label="Código de validação AT">
-              <input disabled={edit.nextNumber > 1} value={edit.validationCode} onChange={(e) => setEdit({ ...edit, validationCode: e.target.value.toUpperCase() })} />
-            </Field>
-            <Field label="Descrição">
-              <input value={edit.description} onChange={(e) => setEdit({ ...edit, description: e.target.value })} />
-            </Field>
-          </div>
-          <div className="row mt">
-            <label className="field check">
-              <input type="checkbox" checked={edit.isDefault} onChange={(e) => setEdit({ ...edit, isDefault: e.target.checked })} /> Série por omissão
-            </label>
-            <label className="field check">
-              <input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Ativa
-            </label>
-          </div>
-        </Modal>
-      )}
-    </>
   );
 }
 

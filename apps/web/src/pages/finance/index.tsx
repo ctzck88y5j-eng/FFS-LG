@@ -3,6 +3,15 @@ import { Navigate, Route, useLocation } from 'react-router-dom';
 import { FinHead, usePeriod } from './common';
 import { lazyNamed } from '../../lib/lazy';
 
+const mSeries = () => import('./Series');
+const SeriesManagement = lazyNamed(mSeries, 'SeriesManagement');
+const SeriesCommunication = lazyNamed(mSeries, 'SeriesCommunication');
+const ValidationCodes = lazyNamed(mSeries, 'ValidationCodes');
+const DocumentNumbering = lazyNamed(mSeries, 'DocumentNumbering');
+const SeriesFinalization = lazyNamed(mSeries, 'SeriesFinalization');
+const SeriesHistory = lazyNamed(mSeries, 'SeriesHistory');
+type MenuEntry = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; children?: MenuEntry[] };
+
 const mAccountStatement = () => import('../AccountStatement');
 const AccountStatement = lazyNamed(mAccountStatement, 'AccountStatement');
 const mModuleAnalytics = () => import('../analytics/ModuleAnalytics');
@@ -84,7 +93,8 @@ function WithPeriod({ title, sub, render }: { title: string; sub?: string; rende
   );
 }
 
-type Item = { path: string; label: string; element: ReactNode; role?: 'MANAGER' | 'ADMIN' };
+/** sub: agrupa o item num submenu dentro do grupo (ex.: Fiscalidade › Gestão Documental Fiscal) */
+type Item = { path: string; label: string; element: ReactNode; role?: 'MANAGER' | 'ADMIN'; sub?: string };
 type Group = { label: string; items: Item[] };
 
 const M = 'MANAGER' as const;
@@ -166,6 +176,12 @@ export const FINANCE: Group[] = [
       { path: 'fiscal/impostos', label: '💶 Impostos a pagar', element: <TaxesPayable /> },
       { path: 'fiscal/calendario', label: '📅 Calendário fiscal', element: <FiscalCalendar key="c" /> },
       { path: 'fiscal/obrigacoes', label: '📤 Obrigações declarativas', element: <FiscalCalendar declarations key="d" /> },
+      { path: 'fiscal/series/gestao', label: '🗃️ Gestão de séries', sub: '🔢 Séries documentais e ATCUD', element: <SeriesManagement /> },
+      { path: 'fiscal/series/comunicacao', label: '📡 Comunicação de séries à AT', sub: '🔢 Séries documentais e ATCUD', element: <SeriesCommunication /> },
+      { path: 'fiscal/series/codigos', label: '🔐 Códigos de validação', sub: '🔢 Séries documentais e ATCUD', element: <ValidationCodes /> },
+      { path: 'fiscal/series/numeracao', label: '#️⃣ Numeração documental', sub: '🔢 Séries documentais e ATCUD', element: <DocumentNumbering /> },
+      { path: 'fiscal/series/finalizacao', label: '🏁 Finalização de séries', sub: '🔢 Séries documentais e ATCUD', element: <SeriesFinalization /> },
+      { path: 'fiscal/series/historico', label: '🗂️ Histórico de comunicações', sub: '🔢 Séries documentais e ATCUD', element: <SeriesHistory /> },
     ],
   },
   {
@@ -207,7 +223,19 @@ export const FINANCE: Group[] = [
 /** Entradas do menu "Financeiro" */
 export const FINANCE_MENU = [
   { to: '/financeiro', label: '📊 Dashboard financeiro', role: M },
-  ...FINANCE.map((g) => ({ label: g.label, children: g.items.map((i) => ({ to: `/financeiro/${i.path}`, label: i.label, role: i.role })) })),
+  ...FINANCE.map((g) => {
+    const children: MenuEntry[] = [];
+    for (const i of g.items) {
+      const e = { to: `/financeiro/${i.path}`, label: i.label, role: i.role };
+      if (!i.sub) children.push(e);
+      else {
+        const s = children.find((c) => c.label === i.sub && c.children);
+        if (s) s.children!.push(e);
+        else children.push({ label: i.sub, children: [e] });
+      }
+    }
+    return { label: g.label, children };
+  }),
 ];
 
 /** Endereços antigos → novos (mantém os filtros do endereço) */
@@ -220,6 +248,7 @@ const OLD: Record<string, string> = {
   '/compras/encontro-contas': '/financeiro/pagar/encontro-contas',
   '/compras/pagamentos': '/financeiro/pagar/pagamentos',
   '/analise/tesouraria': '/financeiro/tesouraria/analise',
+  '/financeiro/fiscal/documental/series': '/financeiro/fiscal/series/gestao',
 };
 const TREASURY_TAB: Record<string, string> = { contas: 'contas', movimentos: 'movimentos', conciliacao: 'conciliacao', previsao: 'previsao' };
 
