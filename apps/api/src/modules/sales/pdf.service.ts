@@ -168,24 +168,29 @@ export class PdfService {
     return this.toBuffer((doc) => {
       this.header(doc, company, info?.name ?? d.documentType, d.fullNumber, copy, d.atcud || '—', d.status);
       const isMov = info?.category === 'movement';
-      this.customerBox(doc, 130, { ...d, label: d.supplierId ? 'FORNECEDOR' : isMov ? 'DESTINATÁRIO' : 'CLIENTE' });
+      this.customerBox(doc, 130, { ...d, label: d.supplierId ? 'FORNECEDOR' : isMov ? 'DESTINATÁRIO' : d.siteName ? 'CLIENTE · SEDE' : 'CLIENTE' });
       const meta: Array<[string, string]> = [['Data', dmy(d.date)]];
       if (d.dueDate) meta.push(['Vencimento', dmy(d.dueDate)]);
       if (d.paymentMethod) meta.push(['Pagamento', PAYMENT_METHODS[d.paymentMethod] ?? d.paymentMethod]);
       if (d.origin) meta.push(['Referência', d.origin.fullNumber]);
       this.meta(doc, 140, meta);
       if (d.reason) doc.fillColor(GREY).font('Helvetica').fontSize(8.5).text(`Motivo: ${d.reason}`, 40, 175, { width: 280, height: 22, ellipsis: true });
+      // Estabelecimento (ponto de venda / local de entrega) por baixo dos dados fiscais da sede
+      let shift = 0;
       if (d.siteName) {
-        const ship = (d.site ?? {}) as { address?: string; postalCode?: string; city?: string };
-        const where = isMov ? '' : [ship.address, [ship.postalCode, ship.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+        const ship = (d.site ?? {}) as { code?: string; address?: string; postalCode?: string; city?: string; country?: string; phone?: string };
+        const where = [ship.address, [ship.postalCode, ship.city].filter(Boolean).join(' '), ship.country && ship.country !== 'PT' ? ship.country : ''].filter(Boolean).join('\n');
+        doc.roundedRect(330, 213, 225, 50, 4).lineWidth(0.6).strokeColor('#d8dde6').stroke();
         doc
-          .fillColor('#222')
-          .font('Helvetica-Bold')
-          .fontSize(8.5)
-          .text(`Estabelecimento: ${d.siteName}`, 40, d.reason ? 198 : 178, { width: 280, continued: !!where, lineBreak: false, height: 11, ellipsis: true });
-        if (where) doc.font('Helvetica').text(`  ${where}`, { lineBreak: false });
+          .fillColor(GREY)
+          .font('Helvetica')
+          .fontSize(7.5)
+          .text(isMov ? 'ESTABELECIMENTO' : 'LOCAL DE ENTREGA · ESTABELECIMENTO', 340, 219, { width: 205, lineBreak: false });
+        doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(9).text(d.siteName, 340, 229, { width: 205, height: 11, ellipsis: true, lineBreak: false });
+        if (where) doc.fillColor('#222').font('Helvetica').fontSize(8).text(where, 340, 241, { width: 205, height: 20, ellipsis: true });
+        shift = 50;
       }
-      let tableTop = 220;
+      let tableTop = 220 + shift;
       if (isMov) {
         // Dados do transporte (art. 4.º do Regime de Bens em Circulação)
         const fmtAddr = (a: unknown) => {
@@ -194,7 +199,7 @@ export class PdfService {
         };
         const start = d.movementStartTime ? new Date(d.movementStartTime) : null;
         const startTxt = start ? new Intl.DateTimeFormat('pt-PT', { timeZone: 'Europe/Lisbon', dateStyle: 'short', timeStyle: 'short' }).format(start) : '—';
-        const y0 = 220;
+        const y0 = 220 + shift;
         doc.roundedRect(40, y0, 515, 54, 4).lineWidth(0.6).strokeColor('#d8dde6').stroke();
         const cell = (k: string, v: string, x: number, yy: number, w: number) => {
           doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text(k.toUpperCase(), x, yy, { width: w });

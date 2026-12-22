@@ -1,4 +1,5 @@
 import { portfolioOf } from '../../common/permissions';
+import { customerInPortfolio } from '../../common/portfolio';
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Length, MaxLength, Min, ValidateNested } from 'class-validator';
@@ -63,7 +64,7 @@ export class CustomersService {
   list(companyId: string, q?: string, includeInactive = false, salespersonId?: string) {
     const conds = [eq(customers.companyId, companyId)];
     if (!includeInactive) conds.push(eq(customers.active, true));
-    if (salespersonId) conds.push(eq(customers.salespersonId, salespersonId));
+    if (salespersonId) conds.push(customerInPortfolio(salespersonId, sql`${customers.id}`, sql`${customers.salespersonId}`));
     if (q) {
       const p = likePattern(q);
       conds.push(

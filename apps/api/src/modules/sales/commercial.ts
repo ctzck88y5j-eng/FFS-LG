@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { customerInPortfolio, customerSalespeopleNames, documentSalesperson } from '../../common/portfolio';
 import Decimal from 'decimal.js';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { AuditService } from '../../common/audit.service';
@@ -9,6 +10,7 @@ import { type Database, InjectDb } from '../../database/database.module';
 import {
   customerContracts,
   customerGroups,
+  customerSites,
   customers,
   documents,
   opportunities,
@@ -525,6 +527,14 @@ export class CommercialService {
       (select count(*) from customer_contracts where company_id = ${companyId} and customer_id = ${customerId} and active and (end_date is null or end_date >= ${today})) contracts,
       (select count(*) from customer_prices where customer_id = ${customerId}) prices,
       (select max(date) from visits where company_id = ${companyId} and customer_id = ${customerId}) last_visit`);
+    // vendas e vendedor por estabelecimento (cada um pode ter vendedor próprio)
+    const sitesSales = await this.rows(sql`select s.id, s.code, s.name, s.city, sp.name salesperson, (s.salesperson_id is not null) own,
+        coalesce((select sum(${SG} * d.net_total) from documents d where d.customer_id = s.customer_id and ${SALE} and d.date > ${today}::date - 365
+          and (d.site_id = s.id or (d.site_id is null and s.is_default))), 0) net,
+        coalesce((select sum(d.open_amount) from documents d where d.customer_id = s.customer_id and d.status = 'N' and d.open_amount <> 0
+          and d.document_type in ('FT','ND','NC') and (d.site_id = s.id or (d.site_id is null and s.is_default))), 0) open
+      from customer_sites s join customers c on c.id = s.customer_id left join salespeople sp on sp.id = coalesce(s.salesperson_id, c.salesperson_id)
+      where s.company_id = ${companyId} and s.customer_id = ${customerId} and s.active order by s.is_default desc, s.code`);
     const risk = (await this.risk(companyId)).find((r) => r.id === customerId) ?? null;
     const next = (await this.nextOrders(companyId)).find((r) => r.id === customerId) ?? null;
     const sugg = (await this.suggestions(companyId, customerId)).slice(0, 5);
@@ -538,10 +548,21 @@ export class CommercialService {
         priceList: c.price_list_name,
         territory: c.territory_name,
         salesperson: c.salesperson_name,
+        salespeople: [...new Set([c.salesperson_name, ...sitesSales.map((x) => x.salesperson)].filter(Boolean))],
         channel: c.channel,
         segment: c.segment,
         creditBlocked: c.credit_blocked,
       },
+      sites: sitesSales.map((x) => ({
+        id: x.id,
+        code: x.code,
+        name: x.name,
+        city: x.city,
+        salesperson: x.salesperson ?? null,
+        ownSalesperson: !!x.own,
+        sales12: r2(num(x.net)),
+        open: r2(num(x.open)),
+      })),
       sales12: r2(num(s.y1)),
       salesPrev12: r2(num(s.y0)),
       growth: change(num(s.y1), num(s.y0)),
@@ -623,15 +644,29 @@ export class CommercialService {
   }
 
   /** Atribui clientes a um grupo, vendedor ou território (null retira) */
-  async assign(ctx: CompanyContext, user: AuthUser, field: 'groupId' | 'salespersonId' | 'territoryId', value: string | null, customerIds: string[]) {
-    if (!customerIds.length) return { updated: 0 };
-    const r = await this.db
-      .update(customers)
-      .set({ [field]: value, updatedAt: new Date() })
-      .where(and(eq(customers.companyId, ctx.companyId), inArray(customers.id, customerIds)))
-      .returning({ id: customers.id });
-    await this.log(ctx, user, 'UPDATE', 'customer', 'bulk', { field, value, count: r.length });
-    return { updated: r.length };
+  async assign(ctx: CompanyContext, user: AuthUser, field: 'groupId' | 'salespersonId' | 'territoryId', value: string | null, customerIds: string[], siteIds: string[] = []) {
+    if (!customerIds.length && !siteIds.length) return { updated: 0 };
+    let updated = 0;
+    if (customerIds.length) {
+      const r = await this.db
+        .update(customers)
+        .set({ [field]: value, updatedAt: new Date() })
+        .where(and(eq(customers.companyId, ctx.companyId), inArray(customers.id, customerIds)))
+        .returning({ id: customers.id });
+      updated += r.length;
+      await this.log(ctx, user, 'UPDATE', 'customer', 'bulk', { field, value, count: r.length });
+    }
+    if (siteIds.length) {
+      if (field !== 'salespersonId') throw bad('Nos estabelecimentos só se atribui o vendedor');
+      const r = await this.db
+        .update(customerSites)
+        .set({ salespersonId: value })
+        .where(and(eq(customerSites.companyId, ctx.companyId), inArray(customerSites.id, siteIds)))
+        .returning({ id: customerSites.id });
+      updated += r.length;
+      await this.log(ctx, user, 'UPDATE', 'customer_site', 'bulk', { field, value, count: r.length });
+    }
+    return { updated };
   }
 
   // ═════════════ CRM e oportunidades ═════════════
@@ -1437,7 +1472,8 @@ export class CommercialService {
     const pt = this.prevYear(to);
     const today = todayIso();
     const r = await this.rows(sql`select sp.id, sp.code, sp.name, sp.email, sp.phone, sp.active,
-        (select count(*) from customers c where c.salesperson_id = sp.id and c.active) portfolio,
+        (select count(*) from customers c where c.active and (c.salesperson_id = sp.id or exists (select 1 from customer_sites cs where cs.customer_id = c.id and cs.active and cs.salesperson_id = sp.id))) portfolio,
+        (select count(*) from customer_sites cs join customers c on c.id = cs.customer_id where cs.active and c.active and coalesce(cs.salesperson_id, c.salesperson_id) = sp.id) sites,
         (select coalesce(sum(${SG} * d.net_total), 0) from documents d where d.salesperson_id = sp.id and ${SALE} and d.date between ${from} and ${to}) net,
         (select coalesce(sum(${SG} * d.net_total), 0) from documents d where d.salesperson_id = sp.id and ${SALE} and d.date between ${pf} and ${pt}) prev,
         (select coalesce(sum(${SG} * l.quantity * coalesce(l.unit_cost, 0)), 0) from documents d join document_lines l on l.document_id = d.id where d.salesperson_id = sp.id and ${SALE} and d.date between ${from} and ${to}) cost,
@@ -1447,7 +1483,7 @@ export class CommercialService {
         (select count(*) from visits v where v.salesperson_id = sp.id and v.date between ${from} and ${to} and v.ordered) visits_ok,
         (select count(*) from opportunities o where o.salesperson_id = sp.id and o.stage not in ('WON','LOST')) opps,
         (select coalesce(sum(o.value * o.probability / 100.0), 0) from opportunities o where o.salesperson_id = sp.id and o.stage not in ('WON','LOST')) pipeline,
-        (select coalesce(sum(d.open_amount), 0) from documents d join customers c on c.id = d.customer_id where c.salesperson_id = sp.id and d.status = 'N' and d.open_amount > 0 and d.due_date < ${today}) overdue,
+        (select coalesce(sum(d.open_amount), 0) from documents d join customers c on c.id = d.customer_id where ${documentSalesperson()} = sp.id and d.status = 'N' and d.open_amount > 0 and d.due_date < ${today}) overdue,
         (select count(*) from leads l where l.salesperson_id = sp.id and l.status not in ('Convertido','Perdido')) leads
       from salespeople sp where sp.company_id = ${companyId} order by sp.active desc, sp.name`);
     return r.map((x) => {
@@ -1460,6 +1496,7 @@ export class CommercialService {
         phone: x.phone,
         active: x.active,
         portfolio: num(x.portfolio),
+        sites: num(x.sites),
         net: r2(net),
         prev: r2(num(x.prev)),
         growth: change(net, num(x.prev)),
@@ -1479,27 +1516,66 @@ export class CommercialService {
     });
   }
 
+  /**
+   * Carteiras: uma linha por estabelecimento (cada um pode ter vendedor próprio) e uma linha por cliente sem estabelecimentos.
+   * As vendas e o valor em aberto contam para o estabelecimento do documento (documentos sem estabelecimento contam para o principal).
+   */
   async portfolios(companyId: string) {
     const today = todayIso();
-    const stats = (await this.customerStats(companyId)).filter((c) => c.active);
+    const units = await this.rows(sql`with u as (
+        select c.id customer_id, s.id site_id, c.code, c.name, s.name site_name, coalesce(nullif(s.city, ''), c.city) city, c.channel,
+          coalesce(s.salesperson_id, c.salesperson_id) sp, s.salesperson_id site_sp, c.salesperson_id customer_sp,
+          (s.is_default or not exists (select 1 from customer_sites s2 where s2.customer_id = c.id and s2.active and s2.is_default)
+            and s.id = (select s3.id from customer_sites s3 where s3.customer_id = c.id and s3.active order by s3.code limit 1)) main
+        from customers c join customer_sites s on s.customer_id = c.id and s.active
+        where c.company_id = ${companyId} and c.active
+        union all
+        select c.id, null, c.code, c.name, null, c.city, c.channel, c.salesperson_id, null, c.salesperson_id, true
+        from customers c where c.company_id = ${companyId} and c.active and not exists (select 1 from customer_sites s where s.customer_id = c.id and s.active)
+      ), d12 as (
+        select d.customer_id, d.site_id, sum(${SG} * d.net_total) net, max(d.date) last
+        from documents d where d.company_id = ${companyId} and ${SALE} and d.date > ${today}::date - 365 group by 1, 2
+      ), op as (
+        select d.customer_id, d.site_id, sum(d.open_amount) open
+        from documents d where d.company_id = ${companyId} and d.status = 'N' and d.open_amount <> 0 and d.document_type in ('FT','ND','NC') group by 1, 2
+      )
+      select u.*,
+        coalesce((select sum(x.net) from d12 x where x.customer_id = u.customer_id and (x.site_id is not distinct from u.site_id or (u.main and (x.site_id is null or u.site_id is null)))), 0) net,
+        (select max(x.last) from d12 x where x.customer_id = u.customer_id and (x.site_id is not distinct from u.site_id or (u.main and (x.site_id is null or u.site_id is null)))) last,
+        coalesce((select sum(x.open) from op x where x.customer_id = u.customer_id and (x.site_id is not distinct from u.site_id or (u.main and (x.site_id is null or u.site_id is null)))), 0) open
+      from u`);
+    const rows = units
+      .map((u) => ({
+        key: u.site_id ? `s:${u.site_id}` : `c:${u.customer_id}`,
+        id: u.customer_id,
+        siteId: u.site_id ?? null,
+        code: u.code,
+        name: u.name,
+        siteName: u.site_name ?? null,
+        city: u.city,
+        channel: u.channel,
+        salespersonId: u.sp ?? null,
+        /** O vendedor vem do estabelecimento (true) ou do cliente (false) */
+        ownSalesperson: !!u.site_sp,
+        sales12: r2(num(u.net)),
+        last: u.last ? iso(u.last) : null,
+        open: r2(num(u.open)),
+      }))
+      .sort((a, b) => b.sales12 - a.sales12);
     const sps = await this.rows(sql`select id, name from salespeople where company_id = ${companyId} and active order by name`);
     const summary = [...sps, { id: null, name: 'Sem vendedor' }].map((s) => {
-      const cs = stats.filter((c) => (c.salespersonId ?? null) === s.id);
+      const cs = rows.filter((c) => c.salespersonId === s.id);
       return {
         id: s.id,
         name: s.name,
-        customers: cs.length,
-        active: cs.filter((c) => c.last && daysBetween(iso(c.last), today) <= 90).length,
-        sales12: r2(cs.reduce((a, c) => a + num(c.net), 0)),
-        open: r2(cs.reduce((a, c) => a + num(c.open), 0)),
+        customers: new Set(cs.map((c) => c.id)).size,
+        sites: cs.length,
+        active: cs.filter((c) => c.last && daysBetween(c.last, today) <= 90).length,
+        sales12: r2(cs.reduce((a, c) => a + c.sales12, 0)),
+        open: r2(cs.reduce((a, c) => a + c.open, 0)),
       };
     });
-    return {
-      summary,
-      customers: stats
-        .map((c) => ({ ...this.pickCustomer(c), sales12: r2(num(c.net)), last: c.last ? iso(c.last) : null, open: r2(num(c.open)) }))
-        .sort((a, b) => b.sales12 - a.sales12),
-    };
+    return { summary, customers: rows };
   }
 
   async territoriesList(companyId: string) {
@@ -1954,11 +2030,11 @@ export class CommercialService {
   private async creditRows(companyId: string) {
     const today = todayIso();
     const { policies } = await loadSalesSettings(this.db, companyId);
-    const r = await this.rows(sql`select c.id, c.code, c.name, c.credit_limit lim, c.credit_blocked blocked, sp.name salesperson,
+    const r = await this.rows(sql`select c.id, c.code, c.name, c.credit_limit lim, c.credit_blocked blocked, ${customerSalespeopleNames()} salesperson,
         coalesce(sum(d.open_amount), 0) open, coalesce(sum(d.open_amount) filter (where d.due_date < ${today} and d.open_amount > 0), 0) overdue,
         min(d.due_date) filter (where d.due_date < ${today} and d.open_amount > 0) oldest
       from customers c left join documents d on d.customer_id = c.id and d.status = 'N' and d.open_amount <> 0 left join salespeople sp on sp.id = c.salesperson_id
-      where c.company_id = ${companyId} and c.active group by c.id, sp.name
+      where c.company_id = ${companyId} and c.active group by c.id
       having c.credit_blocked or (c.credit_limit > 0 and coalesce(sum(d.open_amount), 0) >= c.credit_limit * ${num(policies.creditAlertPct) / 100})
         or (coalesce(sum(d.open_amount) filter (where d.due_date < ${today}::date - ${Number(policies.overdueBlockDays) || 9999}::int and d.open_amount > 0), 0) > 0)`);
     return r

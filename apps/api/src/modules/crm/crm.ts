@@ -202,11 +202,13 @@ export class CrmService {
         (select coalesce(sum(d.open_amount), 0) from documents d where d.customer_id = c.id and d.status = 'N' and d.due_date < ${today} and d.open_amount > 0) as overdue,
         (select count(*) from tasks t where t.customer_id = c.id and not t.done) as open_tasks
       from customers c where c.company_id = ${companyId} and c.active and c.visit_day = ${day} ${spFilter}
+        and not exists (select 1 from customer_sites s0 where s0.customer_id = c.id and s0.active and s0.visit_day = ${day})
       union all
       select 'site', c.id, s.name, s.city, coalesce(nullif(s.type, ''), c.segment), s.visit_order, coalesce(nullif(s.phone, ''), c.phone), s.id, c.name,
         (select max(v.date) from visits v where v.site_id = s.id),
         (select max(d.date) from documents d where d.site_id = s.id and d.status <> 'A' and d.document_type in ('FT','FR','FS')),
-        (select coalesce(sum(d.open_amount), 0) from documents d where d.customer_id = c.id and d.status = 'N' and d.due_date < ${today} and d.open_amount > 0),
+        (select coalesce(sum(d.open_amount), 0) from documents d where d.customer_id = c.id and (d.site_id = s.id or (d.site_id is null and s.is_default))
+          and d.status = 'N' and d.due_date < ${today} and d.open_amount > 0),
         (select count(*) from tasks t where t.customer_id = c.id and not t.done)
       from customer_sites s join customers c on c.id = s.customer_id
       where s.company_id = ${companyId} and s.active and c.active and s.visit_day = ${day} ${spFilterS}

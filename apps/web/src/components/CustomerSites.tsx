@@ -151,7 +151,7 @@ function SiteForm({ customer, initial, onClose }: { customer: any; initial?: Sit
         <Field label="Email">
           <input type="email" {...f.bind('email')} />
         </Field>
-        <Field label="Vendedor">
+        <Field label="Vendedor deste estabelecimento">
           <select {...f.bind('salespersonId')}>
             <option value="">— o do cliente —</option>
             {salespeople.map((s: any) => (

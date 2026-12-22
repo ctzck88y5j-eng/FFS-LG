@@ -160,6 +160,12 @@ export const MANUAL: ManualModule[] = [
             ],
           },
           {
+            tip: 'Estabelecimentos e vendedores: um cliente (um NIF) pode ter vários estabelecimentos, cada um com o seu vendedor (por exemplo, a loja de Lisboa com o vendedor X e a de Setúbal com o vendedor Y). O vendedor da ficha do cliente é o vendedor por omissão; no separador Estabelecimentos escolha o vendedor de cada um. Ao faturar para um estabelecimento, o documento fica com o vendedor desse estabelecimento, e é por ele que contam as comissões, os objetivos, as carteiras (Vendas › Equipa comercial › Carteiras, uma linha por estabelecimento), a agenda de visitas, os pendentes e as análises de vendas.',
+          },
+          {
+            tip: 'Moradas nos documentos: no cabeçalho da fatura, nota de crédito e nota de débito aparece a morada fiscal da sede do cliente (a do NIF) e, logo por baixo, o estabelecimento com a morada de entrega.',
+          },
+          {
             tip: 'Para vendas a consumidor final sem NIF use o cliente «Consumidor final». O NIF do particular é colocado sempre que ele o pedir; acima de 1000 € a fatura tem de identificar o cliente (nome, morada e NIF). A fatura simplificada só pode ser usada até 1000 € em vendas a particulares e até 100 € nas restantes.',
           },
         ],

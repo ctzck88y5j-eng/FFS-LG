@@ -24,7 +24,7 @@ interface AuthState {
   /** Nível de acesso do perfil ao módulo (0 sem acesso, 1 consultar, 2 criar/alterar, 3 total) */
   perm: (module: ModuleKey, level?: number) => boolean;
   rights: Rights;
-  access: { profile: { id: string; name: string } | null; jobTitle: string; salesperson: string | null } | null;
+  access: { profile: { id: string; name: string } | null; jobTitle: string; salesperson: string | null; salespersonId: string | null } | null;
 }
 
 export type ModuleKey = 'vendas' | 'clientes' | 'crm' | 'stocks' | 'compras' | 'logistica' | 'financeiro' | 'rh' | 'analises' | 'configuracao';
@@ -109,7 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     can: (role) => !!company && rank[company.role] >= rank[role],
     perm: (module, level = 1) => (me?.perms ? (me.perms.modules?.[module] ?? 0) >= level : true),
     rights: me?.perms?.rights ?? ALL_RIGHTS,
-    access: me ? { profile: me.profile, jobTitle: me.jobTitle, salesperson: me.salesperson } : null,
+    access: me ? { profile: me.profile, jobTitle: me.jobTitle, salesperson: me.salesperson, salespersonId: me.salespersonId ?? null } : null,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

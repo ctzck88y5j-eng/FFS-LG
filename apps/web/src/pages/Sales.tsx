@@ -176,6 +176,7 @@ export function DocumentForm() {
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const { run, busy } = useAction();
+  const { rights, access } = useAuth();
   const [type, setType] = useState(params.get('type') ?? 'FT');
   const [customer, setCustomer] = useState<CustomerRef | null>(null);
   const [date, setDate] = useState(today());
@@ -203,14 +204,17 @@ export function DocumentForm() {
   // estabelecimento do cliente (local de entrega)
   const [siteId, setSiteId] = useState<string | null>(null);
   const { data: sites = [] } = useSites(customer?.id);
+  // vendedor com carteira restrita: só os estabelecimentos que acompanha (o vendedor do estabelecimento ou, sem ele, o do cliente)
+  const mySp = rights.portfolio ? (access?.salespersonId ?? null) : null;
+  const siteOwner = (x: { salespersonId: string | null }) => x.salespersonId ?? customer?.salespersonId ?? null;
   useEffect(() => {
     if (siteId !== null || !sites.length) return;
-    const def = sites.find((s) => s.isDefault);
+    const def = (mySp && sites.find((x) => siteOwner(x) === mySp)) || sites.find((x) => x.isDefault);
     if (def) {
       setSiteId(def.id);
-      if (def.salespersonId) setSalespersonId(def.salespersonId);
+      setSalespersonId(def.salespersonId ?? customer?.salespersonId ?? '');
     }
-  }, [sites, siteId]);
+  }, [sites, siteId]); // eslint-disable-line
   const site = sites.find((s) => s.id === siteId) ?? null;
   const { data: vehicles = [] } = useQuery<any[]>({ queryKey: ['vehicles'], queryFn: () => get('/vehicles') });
   const vehicle = vehicles.find((v) => v.id === vehicleId) ?? null;
@@ -524,7 +528,7 @@ export function DocumentForm() {
               >
                 <option value="">— sede do cliente —</option>
                 {sites.map((s) => (
-                  <option key={s.id} value={s.id}>
+                  <option key={s.id} value={s.id} disabled={!!mySp && siteOwner(s) !== mySp}>
                     {s.code} · {s.name} {s.type ? `· ${s.type}` : ''} {s.city ? `(${s.city})` : ''}
                   </option>
                 ))}

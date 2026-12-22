@@ -1,9 +1,9 @@
 import { Controller, Get, Injectable, Module, Query } from '@nestjs/common';
-import { and, eq, inArray, isNull, ne, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { Company, type CompanyContext } from '../../common/auth.decorators';
 import { todayIso } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { customers, documents, purchaseDocuments, salespeople, suppliers } from '../../database/schema';
+import { customerSites, customers, documents, purchaseDocuments, salespeople, suppliers } from '../../database/schema';
 
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to + 'T12:00:00Z') - Date.parse(from + 'T12:00:00Z')) / 86400000);
 
@@ -15,9 +15,11 @@ export class OpenItemsService {
   async customers(companyId: string, f: { customerId?: string; salespersonId?: string; visitDay?: string }) {
     const conds: SQL[] = [eq(documents.companyId, companyId), eq(documents.status, 'N'), inArray(documents.documentType, ['FT', 'ND', 'NC']), ne(documents.openAmount, '0')];
     if (f.customerId) conds.push(eq(documents.customerId, f.customerId));
-    if (f.salespersonId === 'none') conds.push(isNull(customers.salespersonId));
-    else if (f.salespersonId) conds.push(eq(customers.salespersonId, f.salespersonId));
-    if (f.visitDay) conds.push(eq(customers.visitDay, f.visitDay));
+    // vendedor e dia de visita por documento: o do documento, senão o do estabelecimento, senão o do cliente
+    const sp = sql`coalesce(${documents.salespersonId}, ${customerSites.salespersonId}, ${customers.salespersonId})`;
+    if (f.salespersonId === 'none') conds.push(sql`${sp} is null`);
+    else if (f.salespersonId) conds.push(sql`${sp} = ${f.salespersonId}`);
+    if (f.visitDay) conds.push(sql`coalesce(nullif(${customerSites.visitDay}, ''), ${customers.visitDay}) = ${f.visitDay}`);
     const rows = await this.db
       .select({
         id: documents.id,
@@ -32,14 +34,17 @@ export class OpenItemsService {
         partnerCode: customers.code,
         phone: customers.phone,
         city: customers.city,
-        visitDay: customers.visitDay,
-        visitOrder: customers.visitOrder,
-        salespersonId: customers.salespersonId,
+        visitDay: sql<string>`coalesce(nullif(${customerSites.visitDay}, ''), ${customers.visitDay})`,
+        visitOrder: sql<number | null>`coalesce(${customerSites.visitOrder}, ${customers.visitOrder})`,
+        siteId: documents.siteId,
+        siteName: documents.siteName,
+        salespersonId: sql<string | null>`${sp}`,
         salesperson: salespeople.name,
       })
       .from(documents)
       .innerJoin(customers, eq(customers.id, documents.customerId))
-      .leftJoin(salespeople, eq(salespeople.id, customers.salespersonId))
+      .leftJoin(customerSites, eq(customerSites.id, documents.siteId))
+      .leftJoin(salespeople, sql`${salespeople.id} = ${sp}`)
       .where(and(...conds));
     return this.finish(rows);
   }

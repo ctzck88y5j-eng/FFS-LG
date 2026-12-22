@@ -78,6 +78,7 @@ export class ProfilesService {
       profile: p ? { id: p.id, name: p.name } : null,
       jobTitle: m?.jobTitle ?? '',
       salesperson: sp?.name ?? null,
+      salespersonId: m?.salespersonId ?? null,
       perms: ctx.perms ?? permissionsForRole(ctx.role),
     };
   }

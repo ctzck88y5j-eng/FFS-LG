@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { customerInPortfolio } from '../../common/portfolio';
 import Decimal from 'decimal.js';
 import { and, desc, eq, getTableColumns, gte, ilike, inArray, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { AuditService } from '../../common/audit.service';
@@ -294,10 +295,8 @@ export class DocumentsService {
           .where(and(eq(customers.companyId, ctx.companyId), eq(customers.id, input.customerId)));
         if (!customer) throw notFound('Cliente');
         if (!customer.active) throw bad('Cliente inativo');
-        if (rules && rights?.portfolio) {
-          if (!ctx.salespersonId) throw forbidden('O seu perfil só permite vender à sua carteira, mas o utilizador não tem ficha de vendedor associada');
-          if (customer.salespersonId !== ctx.salespersonId) throw forbidden(`O cliente ${customer.name} não pertence à sua carteira`);
-        }
+        if (rules && rights?.portfolio && !ctx.salespersonId)
+          throw forbidden('O seu perfil só permite vender à sua carteira, mas o utilizador não tem ficha de vendedor associada');
       }
       const recipient = customer
         ? {
@@ -333,6 +332,12 @@ export class DocumentsService {
           .from(customerSites)
           .where(and(eq(customerSites.customerId, customer.id), eq(customerSites.active, true), eq(customerSites.isDefault, true)));
         site ??= null;
+      }
+      // Carteira: o estabelecimento pode ter vendedor próprio, diferente do vendedor do cliente
+      if (customer && rules && rights?.portfolio) {
+        const owner = site?.salespersonId ?? customer.salespersonId;
+        if (owner !== ctx.salespersonId)
+          throw forbidden(site ? `O estabelecimento ${site.name} (${customer.name}) não pertence à sua carteira` : `O cliente ${customer.name} não pertence à sua carteira`);
       }
       const siteAddress = site?.address ? { address: site.address, postalCode: site.postalCode, city: site.city, country: site.country } : null;
       let vehicle: typeof vehicles.$inferSelect | null = null;
@@ -966,7 +971,7 @@ export class DocumentsService {
         coalesce((select sum(open_amount) from documents d where d.customer_id = c.id and d.company_id = ${companyId} and d.status = 'N' and d.open_amount > 0 and d.due_date < ${today}), 0) as overdue
       from agg a join customers c on c.id = a.cid
       where (a.balance <> 0 or a.movs > 0)
-        ${salespersonId ? sql`and c.salesperson_id = ${salespersonId}` : sql``}
+        ${salespersonId ? sql`and ${customerInPortfolio(salespersonId)}` : sql``}
         ${q ? sql`and (c.name ilike ${'%' + q + '%'} or c.code ilike ${'%' + q + '%'} or c.tax_id ilike ${'%' + q + '%'})` : sql``}
       order by a.balance desc`);
     return r.rows;

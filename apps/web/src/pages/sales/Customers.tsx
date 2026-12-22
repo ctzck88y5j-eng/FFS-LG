@@ -36,14 +36,37 @@ export function Customer360({ id }: { id: string }) {
           sub={d.lastVisit ? dmy(d.lastVisit) : 'nunca visitado'}
         />
       </KpiGrid>
+      {(d.sites ?? []).length > 1 && (
+        <div className="card" style={{ marginBottom: 12 }}>
+          <h3>Estabelecimentos e vendedores</h3>
+          <DataTable
+            rows={d.sites}
+            noExport
+            columns={[
+              { h: 'Estabelecimento', r: (x: any) => <strong>{`${x.code} · ${x.name}`}</strong> },
+              { h: 'Localidade', r: (x: any) => x.city || '—' },
+              {
+                h: 'Vendedor',
+                r: (x: any) => (
+                  <>
+                    {x.salesperson ?? '—'} {!x.ownSalesperson && <span className="muted">(do cliente)</span>}
+                  </>
+                ),
+              },
+              { h: 'Vendas 12 m', r: (x: any) => eur(x.sales12), num: true },
+              { h: 'Em aberto', r: (x: any) => (x.open ? eur(x.open) : ''), num: true },
+            ]}
+          />
+        </div>
+      )}
       <div className="grid grid-2">
         <div className="card">
           <h3>Perfil comercial</h3>
           <table className="kv">
             <tbody>
               <tr>
-                <td>Vendedor</td>
-                <td>{c.salesperson ?? '—'}</td>
+                <td>{(c.salespeople ?? []).length > 1 ? 'Vendedores' : 'Vendedor'}</td>
+                <td>{(c.salespeople ?? []).length > 1 ? c.salespeople.join(', ') : (c.salesperson ?? '—')}</td>
               </tr>
               <tr>
                 <td>Canal</td>

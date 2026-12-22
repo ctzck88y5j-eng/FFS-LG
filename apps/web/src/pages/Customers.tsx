@@ -125,7 +125,7 @@ export function CustomerForm({ initial, onClose, onSaved }: { initial?: any; onC
         <Field label="Limite de crédito €">
           <input inputMode="decimal" {...f.bind('creditLimit')} />
         </Field>
-        <Field label="Vendedor">
+        <Field label="Vendedor (por omissão; cada estabelecimento pode ter o seu)">
           <select {...f.bind('salespersonId')}>
             <option value="">—</option>
             {salespeople.map((s: any) => (
@@ -280,8 +280,14 @@ export function CustomerView() {
   const { data: st } = useQuery({ queryKey: ['statement', id], queryFn: () => get(`/documents/statement/${id}`) });
   const { data: sum } = useQuery({ queryKey: ['summary', id], queryFn: () => get(`/crm/customers/${id}/summary`) });
   const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get('/salespeople') });
+  const { data: custSites = [] } = useSites(id);
   if (!c) return <Loading />;
   const sp = salespeople.find((s: any) => s.id === c.salespersonId);
+  const spOf = (sid: string | null) => salespeople.find((s: any) => s.id === sid)?.name ?? null;
+  // vendedores por estabelecimento (só quando algum difere do vendedor do cliente)
+  const siteSps = custSites
+    .filter((x: any) => x.active !== false)
+    .map((x: any) => ({ site: x.name, name: spOf(x.salespersonId ?? c.salespersonId) ?? '—', own: !!x.salespersonId && x.salespersonId !== c.salespersonId }));
   const last12 = (sum?.monthly ?? []).slice(-12).reduce((s: number, m: any) => s + Number(m.net), 0);
   return (
     <>
@@ -311,7 +317,16 @@ export function CustomerView() {
           <div className="value" style={{ fontSize: 16 }}>
             {c.paymentTermsDays} dias · {n2(c.defaultDiscountPct)}% desc.
           </div>
-          <div className="delta">Vendedor: {sp?.name ?? '—'}</div>
+          {siteSps.some((x: any) => x.own) ? (
+            <div className="delta" title={siteSps.map((x: any) => `${x.site}: ${x.name}`).join('\n')}>
+              {(() => {
+                const names = [...new Set(siteSps.map((x: any) => x.name))];
+                return names.length > 2 ? `${names.length} vendedores, um por estabelecimento` : `Vendedores: ${names.join(', ')}`;
+              })()}
+            </div>
+          ) : (
+            <div className="delta">Vendedor: {sp?.name ?? '—'}</div>
+          )}
         </div>
         <div className="card kpi">
           <div className="label">Visita</div>

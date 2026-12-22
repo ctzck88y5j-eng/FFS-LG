@@ -39,8 +39,10 @@ function OpenItems({ kind }: { kind: Kind }) {
     for (const p of data.partners) byId.set(p.partnerId, { ...p, items: [] as any[] });
     for (const i of data.items) {
       const g = byId.get(i.partnerId);
-      Object.assign(g, { name: i.partnerName, code: i.partnerCode, phone: i.phone, city: i.city, salesperson: i.salesperson, visitDay: i.visitDay, visitOrder: i.visitOrder });
+      Object.assign(g, { name: i.partnerName, code: i.partnerCode, phone: i.phone, city: i.city, visitDay: i.visitDay, visitOrder: i.visitOrder });
       g.items.push(i);
+      // vários estabelecimentos podem ter vendedores diferentes
+      g.salesperson = [...new Set(g.items.map((x: any) => x.salesperson).filter(Boolean))].join(', ') || null;
     }
     let list = [...byId.values()];
     if (onlyOverdue) list = list.filter((g) => Number(g.overdue) > 0);
@@ -241,6 +243,8 @@ function OpenItems({ kind }: { kind: Kind }) {
                               <span className="muted small">
                                 · {docName(i.documentType)}
                                 {i.supplierReference ? ` · ref. ${i.supplierReference}` : ''} · {dmy(i.date)}
+                                {i.siteName ? ` · ${i.siteName}` : ''}
+                                {i.siteName && i.salesperson ? ` (${i.salesperson})` : ''}
                               </span>
                             </td>
                             <td className="num muted small">{eur(i.grossTotal)}</td>
@@ -286,7 +290,7 @@ function OpenItems({ kind }: { kind: Kind }) {
                       </td>
                       <td>
                         <Link to={partnerLink(i.partnerId)}>{i.partnerName}</Link>
-                        {isC && <div className="muted small">{[i.salesperson, i.visitDay].filter(Boolean).join(' · ')}</div>}
+                        {isC && <div className="muted small">{[i.siteName, i.salesperson, i.visitDay].filter(Boolean).join(' · ')}</div>}
                       </td>
                       <td>{dmy(i.date)}</td>
                       <td>{dmy(i.dueDate)}</td>

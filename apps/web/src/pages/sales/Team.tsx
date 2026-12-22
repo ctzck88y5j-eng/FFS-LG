@@ -77,9 +77,12 @@ export function Portfolios() {
   const [q, setQ] = useState('');
   const rows = useMemo(
     () =>
-      (data?.customers ?? []).filter(
-        (c: any) => (sel === undefined || (c.salespersonId ?? null) === sel) && (!q || `${c.name} ${c.code} ${c.city ?? ''}`.toLowerCase().includes(q.toLowerCase())),
-      ),
+      (data?.customers ?? [])
+        .map((c: any) => ({ ...c, customerId: c.id, id: c.key }))
+        .filter(
+          (c: any) =>
+            (sel === undefined || (c.salespersonId ?? null) === sel) && (!q || `${c.name} ${c.code} ${c.siteName ?? ''} ${c.city ?? ''}`.toLowerCase().includes(q.toLowerCase())),
+        ),
     [data, sel, q],
   );
   if (!data) return <Loading />;
@@ -89,7 +92,7 @@ export function Portfolios() {
     <>
       <PageHead
         title="🗂️ Carteiras de clientes"
-        sub="Que clientes acompanha cada vendedor, com as vendas dos últimos 12 meses. Selecione clientes para os passar a outro vendedor."
+        sub="Que clientes e estabelecimentos acompanha cada vendedor, com as vendas dos últimos 12 meses. Um cliente com vários estabelecimentos pode ter um vendedor em cada um. Selecione linhas para as passar a outro vendedor."
       />
       <ChartGrid>
         <ChartCard
@@ -99,6 +102,7 @@ export function Portfolios() {
             columns: [
               { h: 'Vendedor', r: (s: any) => s.name },
               { h: 'Clientes', r: (s: any) => s.customers, num: true },
+              { h: 'Estabelecimentos', r: (s: any) => s.sites, num: true },
               { h: 'Ativos', r: (s: any) => s.active, num: true },
               { h: 'Vendas', r: (s: any) => eur(s.sales12), num: true },
               { h: 'Em aberto', r: (s: any) => eur(s.open), num: true },
@@ -106,7 +110,7 @@ export function Portfolios() {
           }}
         >
           <BarList
-            items={data.summary.map((s: any) => ({ id: s.id ?? 'none', label: s.name, value: s.sales12, sub: `${s.customers} clientes · ${s.active} ativos` }))}
+            items={data.summary.map((s: any) => ({ id: s.id ?? 'none', label: s.name, value: s.sales12, sub: `${s.customers} clientes · ${s.sites} locais · ${s.active} ativos` }))}
             showDelta={false}
             selected={sel === undefined ? undefined : (sel ?? 'none')}
             onSelect={(i) => setSel((cur) => ((cur ?? 'none') === i.id ? undefined : i.id === 'none' ? null : i.id))}
@@ -127,7 +131,7 @@ export function Portfolios() {
       </ChartGrid>
       <div className="card row" style={{ gap: 12, flexWrap: 'wrap', marginBottom: 12, alignItems: 'flex-end' }}>
         <Field label="Pesquisar">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cliente, código ou localidade" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cliente, estabelecimento, código ou localidade" />
         </Field>
         {sel !== undefined && (
           <button className="btn small" onClick={() => setSel(undefined)}>
@@ -136,7 +140,7 @@ export function Portfolios() {
         )}
         {can('MANAGER') && (
           <>
-            <Field label={`Passar ${picked.size} cliente(s) para`}>
+            <Field label={`Passar ${picked.size} linha(s) para`}>
               <RefSelect items={salespeople} value={to} onChange={setTo} empty="Sem vendedor" />
             </Field>
             <button
@@ -144,7 +148,13 @@ export function Portfolios() {
               disabled={busy || !picked.size}
               onClick={() =>
                 run(async () => {
-                  await post('/commercial/assign', { field: 'salespersonId', value: to || null, customerIds: [...picked] });
+                  const keys = [...picked];
+                  await post('/commercial/assign', {
+                    field: 'salespersonId',
+                    value: to || null,
+                    customerIds: keys.filter((k) => k.startsWith('c:')).map((k) => k.slice(2)),
+                    siteIds: keys.filter((k) => k.startsWith('s:')).map((k) => k.slice(2)),
+                  });
                   setPicked(new Set());
                   qc.invalidateQueries();
                 }, 'Carteira atualizada')
@@ -158,7 +168,7 @@ export function Portfolios() {
       <DataTable
         rows={rows}
         empty="Sem clientes."
-        onRow={(c: any) => nav(`/clientes/${c.id}`)}
+        onRow={(c: any) => nav(`/clientes/${c.customerId}`)}
         exportTitle="Carteiras de clientes"
         columns={[
           ...(can('MANAGER')
@@ -176,9 +186,20 @@ export function Portfolios() {
               ]
             : []),
           { h: 'Cliente', r: (c: any) => <strong>{c.name}</strong> },
+          { h: 'Estabelecimento', r: (c: any) => c.siteName ?? <span className="muted">—</span> },
           { h: 'Localidade', r: (c: any) => c.city ?? '' },
           { h: 'Canal', r: (c: any) => channelName(c.channel) },
-          { h: 'Vendedor', r: (c: any) => spName(c.salespersonId ?? null) },
+          {
+            h: 'Vendedor',
+            r: (c: any) =>
+              c.siteId && !c.ownSalesperson ? (
+                <span title="Sem vendedor próprio: usa o do cliente">
+                  {spName(c.salespersonId ?? null)} <span className="muted">(do cliente)</span>
+                </span>
+              ) : (
+                spName(c.salespersonId ?? null)
+              ),
+          },
           { h: 'Vendas 12m', r: (c: any) => eur(c.sales12), num: true },
           { h: 'Última compra', r: (c: any) => (c.last ? dmy(c.last) : '—') },
           { h: 'Em aberto', r: (c: any) => (c.open ? eur(c.open) : ''), num: true },

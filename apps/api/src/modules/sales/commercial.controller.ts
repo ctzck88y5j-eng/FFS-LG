@@ -29,6 +29,8 @@ class AssignDto {
   @IsIn(['groupId', 'salespersonId', 'territoryId']) field: 'groupId' | 'salespersonId' | 'territoryId';
   @IsOptional() @IsUUID() value?: string | null;
   @IsArray() @IsUUID('all', { each: true }) customerIds: string[];
+  /** Estabelecimentos (só para o vendedor): cada um pode ter vendedor próprio */
+  @IsOptional() @IsArray() @IsUUID('all', { each: true }) siteIds?: string[];
 }
 class OpportunityDto {
   @IsString() @Length(1, 200) title: string;
@@ -213,7 +215,7 @@ export class CommercialController {
     return this.svc.removeGroup(c, u, id);
   }
   @Roles('MANAGER') @Post('assign') assign(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: AssignDto) {
-    return this.svc.assign(c, u, dto.field, dto.value ?? null, dto.customerIds);
+    return this.svc.assign(c, u, dto.field, dto.value ?? null, dto.customerIds, dto.siteIds ?? []);
   }
 
   // CRM
