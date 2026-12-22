@@ -21,7 +21,7 @@ import { AuditService } from '../../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { type Database, InjectDb } from '../../database/database.module';
-import { atSeriesEvents, documentSeries } from '../../database/schema';
+import { atSeriesEvents, companies, documentSeries } from '../../database/schema';
 import { isValidSeriesCode, isValidValidationCode } from './fiscal/atcud';
 import { SERIES_TYPES } from './fiscal/document-types';
 
@@ -83,6 +83,12 @@ export class SeriesService {
 
   async create(ctx: CompanyContext, user: AuthUser, dto: SeriesDto) {
     this.check(dto);
+    await this.kindRule(ctx.companyId, dto);
+    const [exists] = await this.db
+      .select({ id: documentSeries.id })
+      .from(documentSeries)
+      .where(and(eq(documentSeries.companyId, ctx.companyId), eq(documentSeries.documentType, dto.documentType), eq(documentSeries.code, dto.code)));
+    if (exists) throw bad(`Já existe a série ${dto.documentType} ${dto.code}`);
     return this.db.transaction(async (tx) => {
       if (dto.isDefault)
         await tx
@@ -110,12 +116,14 @@ export class SeriesService {
     const s = await this.get(ctx.companyId, id);
     if (s.external) throw bad('Série de outro programa (documentos importados): não pode ser alterada nem usada para emitir');
     this.check(dto);
+    await this.kindRule(ctx.companyId, dto);
     const used = s.nextNumber > 1;
     if (used && (dto.code !== s.code || dto.documentType !== s.documentType)) throw bad('Série já utilizada: não é possível alterar o tipo nem o código');
     if (used && (s.validationCode ?? null) !== dto.validationCode) throw bad('Série já utilizada: o código de validação AT não pode ser alterado');
     if (['FINALIZADA', 'ANULADA'].includes(s.atStatus)) throw bad(`Série ${s.atStatus === 'FINALIZADA' ? 'finalizada' : 'anulada'}: não pode ser alterada`);
     if (s.atStatus === 'ATIVA' && (dto.code !== s.code || dto.documentType !== s.documentType || (dto.startNumber ?? s.startNumber) !== s.startNumber))
       throw bad('Série já comunicada à AT: o código, o tipo e o número inicial não podem ser alterados');
+    if (s.atStatus === 'ATIVA' && dto.seriesKind && dto.seriesKind !== s.seriesKind) throw bad('Série já comunicada à AT: o tipo de série não pode ser alterado');
     if (!used && dto.startNumber) (dto as any).nextNumber = dto.startNumber;
     if (dto.validationCode && !s.validationCode) Object.assign(dto, { atStatus: 'ATIVA', communicatedVia: 'PORTAL', communicatedAt: new Date() });
     if (!dto.validationCode && s.atStatus === 'ATIVA') dto.validationCode = s.validationCode;
@@ -129,6 +137,13 @@ export class SeriesService {
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'series', entityId: id, data: dto }, tx);
       return r;
     });
+  }
+
+  /** Formação só na empresa de testes, onde as séries normais são de formação (as de recuperação mantêm-se, para treinar) */
+  private async kindRule(companyId: string, dto: SeriesDto) {
+    const [co] = await this.db.select({ isSandbox: companies.isSandbox }).from(companies).where(eq(companies.id, companyId));
+    if (co?.isSandbox) dto.seriesKind = dto.seriesKind === 'R' ? 'R' : 'F';
+    else if (dto.seriesKind === 'F') throw bad('Séries de formação só na empresa de testes (os documentos de formação não podem movimentar stock nem contas reais)');
   }
 
   // ───── Comunicação de séries à AT ─────
@@ -220,18 +235,16 @@ export class SeriesService {
       .where(eq(documentSeries.id, id))
       .returning();
     const env = (await this.at.connection(ctx.companyId)).env;
-    await this.db
-      .insert(atSeriesEvents)
-      .values({
-        companyId: ctx.companyId,
-        seriesId: id,
-        action: 'MANUAL',
-        environment: env,
-        status: 'OK',
-        code,
-        message: 'Código de validação introduzido à mão (comunicado no Portal das Finanças)',
-        userId: user.id,
-      });
+    await this.db.insert(atSeriesEvents).values({
+      companyId: ctx.companyId,
+      seriesId: id,
+      action: 'MANUAL',
+      environment: env,
+      status: 'OK',
+      code,
+      message: 'Código de validação introduzido à mão (comunicado no Portal das Finanças)',
+      userId: user.id,
+    });
     return u;
   }
 

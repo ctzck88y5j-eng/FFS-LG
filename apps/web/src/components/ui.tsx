@@ -462,15 +462,15 @@ export function Exportable({ title, children, disabled }: { title?: string; chil
 }
 
 /** Par de botões para documentos em PDF: imprimir (escolhe a impressora) ou guardar o PDF. */
-export function PrintPdf({ path, fileName, label = 'Imprimir', small }: { path: string; fileName: string; label?: string; small?: boolean }) {
+export function PrintPdf({ path, fileName, label = 'Imprimir', small, onDone }: { path: string; fileName: string; label?: string; small?: boolean; onDone?: () => void }) {
   const { run } = useAction();
   const cls = `btn${small ? ' small' : ''}`;
   return (
     <>
-      <button type="button" className={cls} onClick={(e) => (e.stopPropagation(), run(() => printFile(path)))} title="Imprimir numa impressora">
+      <button type="button" className={cls} onClick={(e) => (e.stopPropagation(), run(async () => (await printFile(path), onDone?.())))} title="Imprimir numa impressora">
         🖨 {label}
       </button>
-      <button type="button" className={cls} onClick={(e) => (e.stopPropagation(), run(() => openFile(path, fileName)))} title="Guardar em PDF">
+      <button type="button" className={cls} onClick={(e) => (e.stopPropagation(), run(async () => (await openFile(path, fileName), onDone?.())))} title="Guardar em PDF">
         ⤓ PDF
       </button>
     </>

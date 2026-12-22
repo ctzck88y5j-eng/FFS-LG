@@ -29,6 +29,12 @@ export function certificationText(hash: string) {
   return cert && cert !== '0' ? `${excerpt}-Processado por programa certificado n.º ${cert}/AT` : `${excerpt}-Processado por programa não certificado (${config.software.name})`;
 }
 
+/** Recibos (sem assinatura no SAF-T): só a menção do programa */
+export function certificationNote() {
+  const cert = config.software.certificateNumber;
+  return cert && cert !== '0' ? `Processado por programa certificado n.º ${cert}/AT` : `Processado por programa não certificado (${config.software.name})`;
+}
+
 export const TRAINING_TEXT = 'Documento emitido para fins de formação — sem valor fiscal';
 
 /** Marca de água das empresas de testes (modo de formação), em todas as páginas. */
@@ -77,7 +83,9 @@ export class PdfService {
       .fontSize(8.5)
       .fillColor(GREY)
       .text(`ATCUD: ${atcud}`, 330, doc.y + 2, { width: 225, align: 'right' });
+    if (copy.includes('2.ª via')) doc.font('Helvetica-Bold').fillColor(NAVY);
     doc.text(copy, 330, doc.y + 2, { width: 225, align: 'right' });
+    doc.font('Helvetica').fillColor(GREY);
     if (status === 'A') {
       doc
         .save()
@@ -332,6 +340,14 @@ export class PdfService {
         doc.text(`IBAN: ${company.iban}`, 145, ny, { width: 410 });
         ny = doc.y + 4;
       }
+      if ((d as { manualRef?: string | null }).manualRef) {
+        doc
+          .font('Helvetica-Bold')
+          .fillColor(NAVY)
+          .text(`Cópia do documento original-${(d as { manualRef?: string }).manualRef}`, 145, ny, { width: 410 });
+        doc.font('Helvetica');
+        ny = doc.y + 4;
+      }
       if (d.status === 'A') doc.fillColor('#e3066a').text(`Documento anulado: ${d.cancelReason ?? ''}`, 145, ny, { width: 410 });
       if (info?.category === 'working' || isMov) doc.fillColor(GREY).text('Este documento não serve de fatura.', 145, doc.y + 4, { width: 410 });
       const legal = [company.shareCapital && `Capital social: ${company.shareCapital}`, company.commercialRegistry].filter(Boolean).join(' · ');
@@ -395,7 +411,7 @@ export class PdfService {
           .font('Helvetica')
           .fontSize(8.5)
           .text(r.notes, 40, y + 55, { width: 515 });
-      this.footer(doc, company.isSandbox ? TRAINING_TEXT : `Processado por ${config.software.name}`, company.isSandbox);
+      this.footer(doc, company.isSandbox ? TRAINING_TEXT : certificationNote(), company.isSandbox);
     });
   }
 }

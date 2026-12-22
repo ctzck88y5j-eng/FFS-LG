@@ -6,6 +6,8 @@ import { CommercialController } from './commercial.controller';
 import { CommercialService } from './commercial';
 import { DocumentsService } from './documents.service';
 import { PdfService } from './pdf.service';
+import { PrintService } from './print.service';
+import { CertificationController, CertificationService } from './certification';
 import { PickingController, PickingService } from './picking';
 import { DeliveryRoutesController, DeliveryRoutesService } from './delivery-routes';
 import { ReceiptsService } from './receipts.service';
@@ -19,6 +21,7 @@ import { SigningService } from './signing.service';
   imports: [CompaniesModule],
   controllers: [
     SeriesController,
+    CertificationController,
     DocumentsController,
     ReceiptsController,
     SaftController,
@@ -34,6 +37,8 @@ import { SigningService } from './signing.service';
     DocumentsService,
     ReceiptsService,
     PdfService,
+    PrintService,
+    CertificationService,
     SaftService,
     ReportsService,
     PickingService,

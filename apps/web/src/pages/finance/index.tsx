@@ -10,6 +10,7 @@ const ValidationCodes = lazyNamed(mSeries, 'ValidationCodes');
 const DocumentNumbering = lazyNamed(mSeries, 'DocumentNumbering');
 const SeriesFinalization = lazyNamed(mSeries, 'SeriesFinalization');
 const SeriesHistory = lazyNamed(mSeries, 'SeriesHistory');
+const Certification = lazyNamed(() => import('./Certification'), 'Certification');
 type MenuEntry = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; children?: MenuEntry[] };
 
 const mAccountStatement = () => import('../AccountStatement');
@@ -182,6 +183,7 @@ export const FINANCE: Group[] = [
       { path: 'fiscal/series/numeracao', label: '#️⃣ Numeração documental', sub: '🔢 Séries documentais e ATCUD', element: <DocumentNumbering /> },
       { path: 'fiscal/series/finalizacao', label: '🏁 Finalização de séries', sub: '🔢 Séries documentais e ATCUD', element: <SeriesFinalization /> },
       { path: 'fiscal/series/historico', label: '🗂️ Histórico de comunicações', sub: '🔢 Séries documentais e ATCUD', element: <SeriesHistory /> },
+      { path: 'fiscal/certificacao', label: '🏅 Certificação AT', element: <Certification /> },
     ],
   },
   {

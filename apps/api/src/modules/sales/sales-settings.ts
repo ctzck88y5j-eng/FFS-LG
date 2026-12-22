@@ -57,14 +57,18 @@ export const SALES_DOC_TYPES: Array<{ code: string; name: string; group: string;
   { code: 'GR', name: 'Guia de remessa', group: 'Transporte', description: 'Envio de mercadoria a faturar depois' },
   { code: 'GA', name: 'Guia de movimentação de ativos', group: 'Transporte', description: 'Transferências entre armazéns próprios' },
   { code: 'GD', name: 'Guia de devolução', group: 'Transporte', description: 'Devolução de mercadoria' },
+  { code: 'RC', name: 'Recibo', group: 'Recebimentos', description: 'Quitação de faturas pagas pelo cliente' },
 ];
+
+/** Cópias impressas por omissão: 1 Original, 2 + Duplicado, 3 + Triplicado (as guias acompanham a mercadoria em duplicado e o triplicado fica no emitente) */
+export const DEFAULT_COPIES: Record<string, number> = { OR: 1, NE: 1, FT: 2, FS: 1, FR: 2, NC: 2, ND: 2, GT: 3, GR: 3, GA: 3, GD: 3, RC: 2 };
 
 export async function loadSalesSettings(db: Database | Tx, companyId: string) {
   const [s] = await db.select().from(salesSettings).where(eq(salesSettings.companyId, companyId));
   return {
     policies: { ...DEFAULT_SALES_POLICIES, ...((s?.policies ?? {}) as Partial<SalesPolicies>) } as SalesPolicies,
     automations: { ...DEFAULT_SALES_AUTOMATIONS, ...((s?.automations ?? {}) as Partial<SalesAutomations>) } as SalesAutomations,
-    types: (s?.types ?? {}) as Record<string, { enabled?: boolean }>,
+    types: (s?.types ?? {}) as Record<string, { enabled?: boolean; copies?: number }>,
     growthPlan: (s?.growthPlan ?? []) as Array<Record<string, unknown>>,
   };
 }

@@ -3,6 +3,7 @@ import Decimal from 'decimal.js';
 import iconv from 'iconv-lite';
 import { and, eq, gte, inArray, lte } from 'drizzle-orm';
 import { create } from 'xmlbuilder2';
+import { validateSaft } from './fiscal/saft-validate';
 import type { XMLBuilder } from 'xmlbuilder2/lib/interfaces';
 import { bad } from '../../common/errors';
 import { dec, todayIso } from '../../common/util';
@@ -24,7 +25,7 @@ const TAX_DESC: Record<string, string> = { NOR: 'Taxa normal', INT: 'Taxa interm
 export class SaftService {
   constructor(@InjectDb() private readonly db: Database) {}
 
-  async generate(companyId: string, from: string, to: string): Promise<{ filename: string; content: Buffer }> {
+  async generate(companyId: string, from: string, to: string): Promise<{ filename: string; content: Buffer; xml: string }> {
     if (!from || !to || from > to) throw bad('Período inválido');
     if (from.slice(0, 4) !== to.slice(0, 4)) throw bad('O período tem de estar dentro do mesmo ano fiscal');
 
@@ -189,7 +190,7 @@ export class SaftService {
         st.ele('InvoiceStatusDate').txt(dt(d.cancelledAt ?? d.systemEntryDate));
         if (d.status === 'A' && d.cancelReason) st.ele('Reason').txt(d.cancelReason.slice(0, 50));
         st.ele('SourceID').txt(sourceId(d.cancelledBy ?? d.createdBy));
-        st.ele('SourceBilling').txt('P');
+        st.ele('SourceBilling').txt(d.sourceBilling || 'P');
         inv.ele('Hash').txt(d.hash);
         inv.ele('HashControl').txt(d.hashControl);
         inv.ele('Period').txt(String(Number(d.date.slice(5, 7))));
@@ -235,7 +236,7 @@ export class SaftService {
         st.ele('MovementStatusDate').txt(dt(d.cancelledAt ?? d.systemEntryDate));
         if (d.status === 'A' && d.cancelReason) st.ele('Reason').txt(d.cancelReason.slice(0, 50));
         st.ele('SourceID').txt(sourceId(d.cancelledBy ?? d.createdBy));
-        st.ele('SourceBilling').txt('P');
+        st.ele('SourceBilling').txt(d.sourceBilling || 'P');
         m.ele('Hash').txt(d.hash);
         m.ele('HashControl').txt(d.hashControl);
         m.ele('Period').txt(String(Number(d.date.slice(5, 7))));
@@ -280,7 +281,7 @@ export class SaftService {
         st.ele('WorkStatusDate').txt(dt(d.cancelledAt ?? d.systemEntryDate));
         if (d.status === 'A' && d.cancelReason) st.ele('Reason').txt(d.cancelReason.slice(0, 50));
         st.ele('SourceID').txt(sourceId(d.cancelledBy ?? d.createdBy));
-        st.ele('SourceBilling').txt('P');
+        st.ele('SourceBilling').txt(d.sourceBilling || 'P');
         w.ele('Hash').txt(d.hash);
         w.ele('HashControl').txt(d.hashControl);
         w.ele('Period').txt(String(Number(d.date.slice(5, 7))));
@@ -352,7 +353,14 @@ export class SaftService {
 
     const xml = root.end({ prettyPrint: true });
     const filename = `SAFT-PT_${company.taxId}_${from}_${to}.xml`;
-    return { filename, content: iconv.encode(xml, 'win1252') };
+    return { filename, content: iconv.encode(xml, 'win1252'), xml };
+  }
+
+  /** Gera o ficheiro e valida-o contra o XSD oficial da AT */
+  async check(companyId: string, from: string, to: string) {
+    const { filename, xml } = await this.generate(companyId, from, to);
+    const r = await validateSaft(xml.replace(/encoding="[^"]+"/i, 'encoding="UTF-8"'));
+    return { filename, ...r, size: Buffer.byteLength(xml) };
   }
 
   private address(el: XMLBuilder, address: string, city: string, postalCode: string, country: string, allowUnknown: boolean) {

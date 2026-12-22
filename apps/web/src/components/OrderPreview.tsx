@@ -14,7 +14,7 @@ export function OrderPreview({ id, onClose }: { id: string; onClose: () => void 
       footer={
         d && (
           <>
-            <PrintPdf path={`/documents/${d.id}/pdf?copy=1`} fileName={`${d.fullNumber.replace(/[\\/ ]+/g, '_')}.pdf`} />
+            <PrintPdf path={`/documents/${d.id}/pdf`} fileName={`${d.fullNumber.replace(/[\\/ ]+/g, '_')}.pdf`} />
             <a className="btn" href={`/vendas/documentos/${d.id}`} target="_blank" rel="noreferrer">
               Abrir documento ↗
             </a>

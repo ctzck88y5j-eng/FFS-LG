@@ -260,6 +260,20 @@
       "when": 1797903865104,
       "tag": "0036_series_at",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797905146917,
+      "tag": "0037_print_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797905700291,
+      "tag": "0038_cert_test",
+      "breakpoints": true
     }
   ]
 }

@@ -65,6 +65,8 @@ export const companies = pgTable('companies', {
   currency: varchar('currency', { length: 3 }).notNull().default('EUR'),
   /** Empresa de testes (formação): cópia de outra empresa, documentos sem valor fiscal */
   isSandbox: boolean('is_sandbox').notNull().default(false),
+  /** Empresa para os documentos de teste do pedido de certificação à AT */
+  certTest: boolean('cert_test').notNull().default(false),
   sandboxOfId: uuid('sandbox_of_id'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -739,9 +741,16 @@ export const documents = pgTable(
      */
     imported: boolean('imported').notNull().default(false),
     hash: text('hash').notNull().default(''),
-    hashControl: varchar('hash_control', { length: 40 }).notNull().default(''),
+    hashControl: varchar('hash_control', { length: 80 }).notNull().default(''),
     qrCode: text('qr_code').notNull().default(''),
     notes: text('notes').notNull().default(''),
+    /** Origem (SAF-T SourceBilling): P produzido no programa, M documento manual recuperado (série de recuperação) */
+    sourceBilling: varchar('source_billing', { length: 1 }).notNull().default('P'),
+    /** Documento manual recuperado: tipo + M/D + série/número do original (ex.: «FTM abc/00995») */
+    manualRef: varchar('manual_ref', { length: 60 }),
+    /** Impressões: a primeira é o original; as seguintes levam «2.ª via» */
+    printCount: integer('print_count').notNull().default(0),
+    firstPrintedAt: timestamp('first_printed_at', { withTimezone: true }),
     // ── documentos de transporte (GT, GR, GA, GD) ──
     /** Local de carga / descarga: {address, postalCode, city, country} */
     shipFrom: jsonb('ship_from'),
@@ -963,6 +972,8 @@ export const receipts = pgTable(
     notes: text('notes').notNull().default(''),
     cancelReason: varchar('cancel_reason', { length: 200 }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    printCount: integer('print_count').notNull().default(0),
+    firstPrintedAt: timestamp('first_printed_at', { withTimezone: true }),
     createdBy: uuid('created_by'),
     createdAt: createdAt(),
   },

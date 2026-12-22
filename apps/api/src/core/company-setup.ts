@@ -1,5 +1,6 @@
+import { eq } from 'drizzle-orm';
 import { type Tx } from '../database/database.module';
-import { customers, documentSeries, taxRates, warehouses } from '../database/schema';
+import { companies, customers, documentSeries, taxRates, warehouses } from '../database/schema';
 import { type SeriesType, SERIES_TYPES } from '../modules/sales/fiscal/document-types';
 
 /** Taxas de IVA em vigor (art. 18.º CIVA) por espaço fiscal. Editáveis por empresa. */
@@ -22,8 +23,11 @@ export async function setupCompany(tx: Tx, companyId: string, year = new Date().
   await tx.insert(taxRates).values(DEFAULT_TAX_RATES.map((t) => ({ ...t, companyId })));
   await tx.insert(customers).values({ companyId, code: 'CF', name: 'Consumidor final', taxId: '999999990' });
   await tx.insert(warehouses).values({ companyId, code: 'A1', name: 'Armazém principal', isDefault: true });
+  // empresa de testes: séries de formação (tipo F na comunicação à AT)
+  const [co] = await tx.select({ isSandbox: companies.isSandbox }).from(companies).where(eq(companies.id, companyId));
   await tx.insert(documentSeries).values(
     (Object.keys(SERIES_TYPES) as SeriesType[]).map((t) => ({
+      seriesKind: co?.isSandbox ? 'F' : 'N',
       companyId,
       documentType: t,
       code: `${year}A`,

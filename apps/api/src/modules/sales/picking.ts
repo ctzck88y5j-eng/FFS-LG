@@ -15,7 +15,7 @@ import { loadCheck } from '../master-data/vehicles';
 import { CompaniesService } from '../../core/companies';
 import { InventoryService } from '../inventory/inventory.service';
 import { DocumentsService } from './documents.service';
-import { PdfService } from './pdf.service';
+import { PrintService } from './print.service';
 import { compareLocation, locationLabel } from '../master-data/locations';
 import { distribute } from './picking-calc';
 
@@ -62,7 +62,7 @@ export class PickingService {
     private readonly inventory: InventoryService,
     private readonly audit: AuditService,
     private readonly docs: DocumentsService,
-    private readonly pdf: PdfService,
+    private readonly print: PrintService,
     private readonly companies: CompaniesService,
   ) {}
 
@@ -127,17 +127,14 @@ export class PickingService {
   }
 
   /** Um só PDF com todas as faturas da lista (para imprimir de uma vez). */
-  async invoicesPdf(companyId: string, id: string, copy: string) {
+  async invoicesPdf(companyId: string, userId: string, id: string) {
     const list = await this.invoicesOf(companyId, id);
     if (!list.length) throw bad('Ainda não há faturas desta lista');
-    const company = await this.companies.get(companyId);
-    const out = await PDFDocument.create();
-    for (const inv of list) {
-      const d = await this.docs.get(companyId, inv.id);
-      const src = await PDFDocument.load(await this.pdf.document(company, d as any, copy));
-      for (const page of await out.copyPages(src, src.getPageIndices())) out.addPage(page);
-    }
-    return Buffer.from(await out.save());
+    return this.print.many(
+      companyId,
+      userId,
+      list.map((i) => i.id),
+    );
   }
 
   /** Encomendas em aberto com o estado da reserva e do picking. */
@@ -547,8 +544,8 @@ export class PickingController {
   @Get(':id/invoices') invoices(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.picking.invoicesOf(c.companyId, id);
   }
-  @Get(':id/invoices.pdf') async invoicesPdf(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
-    const buf = await this.picking.invoicesPdf(c.companyId, id, 'Original');
+  @Get(':id/invoices.pdf') async invoicesPdf(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
+    const buf = await this.picking.invoicesPdf(c.companyId, u.id, id);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="faturas_picking_${id.slice(0, 8)}.pdf"`);
     res.send(buf);

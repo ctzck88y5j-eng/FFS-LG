@@ -180,6 +180,8 @@ export function DocumentForm() {
   const [customer, setCustomer] = useState<CustomerRef | null>(null);
   const [date, setDate] = useState(today());
   const [seriesId, setSeriesId] = useState('');
+  const [manualRef, setManualRef] = useState('');
+  const [manualKind, setManualKind] = useState<'M' | 'D'>('M');
   const [salespersonId, setSalespersonId] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('NU');
@@ -220,6 +222,7 @@ export function DocumentForm() {
   const { data: warehouses = [] } = useQuery({ queryKey: ['warehouses'], queryFn: () => get('/inventory/warehouses') });
   const { data: exemptions = [] } = useQuery({ queryKey: ['exemptions'], queryFn: () => get('/taxes/exemptions') });
   const typeSeries = series.filter((s: any) => s.documentType === type && s.active);
+  const recovery = typeSeries.find((s: any) => s.id === seriesId)?.seriesKind === 'R';
 
   useEffect(() => {
     const def = typeSeries.find((s: any) => s.isDefault) ?? typeSeries[0];
@@ -359,6 +362,8 @@ export function DocumentForm() {
     return {
       documentType: type,
       seriesId: seriesId || undefined,
+      manualRef: recovery ? manualRef : undefined,
+      manualKind: recovery ? manualKind : undefined,
       customerId: type === 'GD' ? undefined : customer?.id,
       supplierId: type === 'GD' ? supplier?.id : undefined,
       toWarehouseId: type === 'GA' ? toWarehouseId || undefined : undefined,
@@ -455,11 +460,29 @@ export function DocumentForm() {
               {typeSeries.map((s: any) => (
                 <option key={s.id} value={s.id}>
                   {s.code} — próximo n.º {s.nextNumber}
+                  {s.seriesKind === 'R' ? ' · recuperação' : ''}
                   {s.validationCode ? '' : ' (sem código AT)'}
                 </option>
               ))}
             </select>
           </Field>
+          {recovery && (
+            <>
+              <Field label="Documento manual a recuperar (série/número)">
+                <input value={manualRef} placeholder="ex.: abc/00995" onChange={(e) => setManualRef(e.target.value)} />
+              </Field>
+              <Field label="Origem do documento">
+                <select value={manualKind} onChange={(e) => setManualKind(e.target.value as 'M' | 'D')}>
+                  <option value="M">Emitido à mão (programa inoperacional)</option>
+                  <option value="D">Livro de faturas em duplicado (tipografia)</option>
+                </select>
+              </Field>
+              <p className="muted small span-2">
+                Use a data do documento manual. O documento fica com a menção «Cópia do documento original-{type}
+                {manualKind} {manualRef || 'série/número'}».
+              </p>
+            </>
+          )}
           {type === 'GD' ? (
             <Field label="Fornecedor (devolução)" className="span-2">
               <SupplierPicker value={supplier} onChange={setSupplier} placeholder="Nome ou NIF do fornecedor" autoFocus />
@@ -851,11 +874,18 @@ export function DocumentView() {
           <span className="row">
             {d.waiting ? <Badge label="Em espera" color="orange" /> : <Badge value={d.status} label={STATUS[d.status]} />} ATCUD {d.atcud} · emitido em{' '}
             {new Date(d.systemEntryDate).toLocaleString('pt-PT')}
+            {d.printCount ? ` · impresso ${d.printCount}× (reimpressões saem como 2.ª via)` : ' · ainda não impresso'}
+            {d.manualRef ? ` · recuperação de ${d.manualRef}` : ''}
           </span>
         }
       >
-        <PrintPdf path={`/documents/${d.id}/pdf?copy=1`} fileName={`${d.fullNumber.replace(/[\\/ ]+/g, '_')}.pdf`} />
-        <button className="btn" onClick={() => pdf(2)}>
+        <PrintPdf
+          path={`/documents/${d.id}/pdf`}
+          fileName={`${d.fullNumber.replace(/[\\/ ]+/g, '_')}.pdf`}
+          label={d.printCount ? 'Imprimir 2.ª via' : 'Imprimir'}
+          onDone={() => qc.invalidateQueries({ queryKey: ['document', id] })}
+        />
+        <button className="btn" onClick={() => pdf(2)} title="Só o duplicado">
           Duplicado
         </button>
         {d.status === 'N' && isInvoice && (

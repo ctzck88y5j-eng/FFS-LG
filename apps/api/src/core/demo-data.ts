@@ -1116,6 +1116,7 @@ export class DemoDataService {
             .set({
               validationCode: simulatedCode(`${companyId}|${s.documentType}|${s.code}`),
               atStatus: 'ATIVA',
+              seriesKind: 'F',
               communicatedVia: 'SIMULACAO',
               communicatedAt: new Date(),
               startDate: s.code === 'HIST' ? historyStart : (s.startDate ?? `${today.slice(0, 4)}-01-01`),

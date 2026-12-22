@@ -523,18 +523,20 @@ export function SalesAutomations() {
   );
 }
 
+const COPY_OPTIONS = ['Original', 'Original + Duplicado', 'Original + Duplicado + Triplicado', 'Original + Duplicado + Triplicado + Quadruplicado'];
+
 export function SalesDocTypes() {
   const nav = useNavigate();
   const { can } = useAuth();
   const { data: s, save, busy } = useSalesSettings();
-  const [t, setT] = useState<Record<string, { enabled?: boolean }> | null>(null);
+  const [t, setT] = useState<Record<string, { enabled?: boolean; copies?: number }> | null>(null);
   useEffect(() => s && setT(s.types), [s]);
   if (!s || !t) return <Loading />;
   return (
     <>
       <PageHead
         title="🗂️ Tipos de documentos"
-        sub="Documentos de venda disponíveis. As séries e o ATCUD de cada tipo configuram-se em Financeiro › Fiscalidade › Séries documentais e ATCUD."
+        sub="Documentos de venda disponíveis e as cópias impressas de cada um. As séries e o ATCUD configuram-se em Financeiro › Fiscalidade › Séries documentais e ATCUD."
       >
         <button className="btn" onClick={() => nav('/financeiro/fiscal/series/gestao')}>
           Séries e ATCUD
@@ -554,18 +556,41 @@ export function SalesDocTypes() {
           { h: 'Grupo', r: (d: any) => d.group },
           { h: 'Para que serve', r: (d: any) => <span className="small">{d.description}</span> },
           {
-            h: 'Disponível',
+            h: 'Cópias impressas',
             r: (d: any) => (
-              <input
-                type="checkbox"
-                checked={t[d.code]?.enabled ?? true}
+              <select
+                value={t[d.code]?.copies ?? s.defaultCopies?.[d.code] ?? 1}
                 disabled={!can('MANAGER')}
-                onChange={(e) => setT({ ...t, [d.code]: { ...t[d.code], enabled: e.target.checked } })}
-              />
+                onChange={(e) => setT({ ...t, [d.code]: { ...t[d.code], copies: Number(e.target.value) } })}
+              >
+                {COPY_OPTIONS.map((o, i) => (
+                  <option key={o} value={i + 1}>
+                    {o}
+                  </option>
+                ))}
+              </select>
             ),
+          },
+          {
+            h: 'Disponível',
+            r: (d: any) =>
+              d.code === 'RC' ? (
+                '—'
+              ) : (
+                <input
+                  type="checkbox"
+                  checked={t[d.code]?.enabled ?? true}
+                  disabled={!can('MANAGER')}
+                  onChange={(e) => setT({ ...t, [d.code]: { ...t[d.code], enabled: e.target.checked } })}
+                />
+              ),
           },
         ]}
       />
+      <p className="muted small mt">
+        Ao imprimir saem todas as cópias definidas, cada uma identificada (Original, Duplicado, Triplicado). A primeira impressão é a original; qualquer reimpressão de um documento
+        certificado sai com a menção <strong>«2.ª via»</strong> e fica registada na auditoria. As guias acompanham a mercadoria em duplicado e o triplicado fica no emitente.
+      </p>
     </>
   );
 }

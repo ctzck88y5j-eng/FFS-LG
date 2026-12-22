@@ -66,6 +66,10 @@ export interface ShipAddress {
 export interface IssueDocumentInput {
   documentType: DocumentType;
   seriesId?: string;
+  /** Recuperação de documento manual (série de recuperação): série/número do original, ex.: «abc/00995» */
+  manualRef?: string | null;
+  /** M emitido à mão (inoperacionalidade), D emitido em duplicado (livro de faturas tipográficas) */
+  manualKind?: 'M' | 'D' | null;
   /** Obrigatório exceto em GA (ativos próprios) e GD (devolução a fornecedor) */
   customerId?: string | null;
   /** GD: fornecedor a quem se devolve */
@@ -249,6 +253,21 @@ export class DocumentsService {
       if (series.documentType !== input.documentType) throw bad('A série não corresponde ao tipo de documento');
       if (!series.active) throw bad('Série inativa');
       if (!series.validationCode && config.fiscalStrict) throw bad(`A série ${series.code} não tem código de validação AT (ATCUD). Comunique a série à AT.`);
+      if (series.seriesKind === 'F' && !company.isSandbox) throw bad('Séries de formação só na empresa de testes');
+
+      // Recuperação de documentos manuais: série própria (tipo R), com a data e a referência do original
+      const manualRaw = input.manualRef?.trim().replace(/\s+/g, ' ') ?? '';
+      if (series.seriesKind === 'R' && !manualRaw) throw bad('Série de recuperação: indique a série e o número do documento manual (ex.: abc/00995)');
+      if (manualRaw && series.seriesKind !== 'R') throw bad('Os documentos manuais recuperam-se numa série de recuperação (tipo R)');
+      if (manualRaw && !/^[^/]{1,30}\/\d{1,10}$/.test(manualRaw)) throw bad('Referência do documento manual inválida: use série/número (ex.: abc/00995)');
+      const manualRef = manualRaw ? `${input.documentType}${input.manualKind === 'D' ? 'D' : 'M'} ${manualRaw}` : null;
+      if (manualRef) {
+        const [dup] = await tx
+          .select({ id: documents.id })
+          .from(documents)
+          .where(and(eq(documents.companyId, ctx.companyId), eq(documents.manualRef, manualRef)));
+        if (dup) throw bad(`O documento manual ${manualRef} já foi recuperado`);
+      }
 
       // Data
       const today = todayIso();
@@ -613,7 +632,9 @@ export class DocumentsService {
           discountTotal: s2(totals.discountTotal),
           openAmount: s2(openAmount),
           hash,
-          hashControl: this.signing.keyVersion,
+          hashControl: manualRef ? `${this.signing.keyVersion}-${manualRef}` : this.signing.keyVersion,
+          sourceBilling: manualRef ? 'M' : 'P',
+          manualRef,
           qrCode,
           notes: input.notes ?? '',
           ...transport,

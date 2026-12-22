@@ -8,7 +8,7 @@ import { CompaniesService } from '../../core/companies';
 import { SimulationService } from '../simulation/simulation.service';
 import { DocumentsService } from './documents.service';
 import { DELIVERY_STATUS, DOCUMENT_TYPES, type DocumentType, PAYMENT_METHODS } from './fiscal/document-types';
-import { PdfService } from './pdf.service';
+import { PrintService } from './print.service';
 import { ReceiptsService } from './receipts.service';
 import { SaftService } from './saft.service';
 
@@ -36,6 +36,8 @@ class ShipAddressDto {
 class IssueDocumentDto {
   @IsIn(Object.keys(DOCUMENT_TYPES)) documentType: DocumentType;
   @IsOptional() @IsUUID() seriesId?: string;
+  @IsOptional() @IsString() @MaxLength(40) manualRef?: string | null;
+  @IsOptional() @IsIn(['M', 'D']) manualKind?: 'M' | 'D' | null;
   @IsOptional() @IsUUID() customerId?: string | null;
   @IsOptional() @IsUUID() supplierId?: string | null;
   @IsOptional() @IsUUID() accountId?: string | null;
@@ -89,13 +91,11 @@ class IssueReceiptDto {
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => ReceiptLineDto) lines: ReceiptLineDto[];
 }
 
-const COPIES: Record<string, string> = { '1': 'Original', '2': 'Duplicado', '3': 'Triplicado', '4': 'Quadruplicado' };
-
 @Controller('documents')
 export class DocumentsController {
   constructor(
     private readonly svc: DocumentsService,
-    private readonly pdf: PdfService,
+    private readonly print: PrintService,
     private readonly companies: CompaniesService,
     private readonly sim: SimulationService,
   ) {}
@@ -160,10 +160,14 @@ export class DocumentsController {
     return this.svc.template(c.companyId, id, type);
   }
 
-  @Get(':id/pdf') async pdfFile(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Query('copy') copy: string, @Res() res: Response) {
-    const d = await this.svc.get(c.companyId, id);
-    const company = await this.companies.get(c.companyId);
-    const buf = await this.pdf.document(company, d, COPIES[copy] ?? 'Original');
+  @Get(':id/pdf') async pdfFile(
+    @Company() c: CompanyContext,
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('copy') copy: string,
+    @Res() res: Response,
+  ) {
+    const { buf, doc: d } = await this.print.document(c.companyId, u.id, id, copy);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${d.fullNumber.replace(/[ /]/g, '_')}.pdf"`);
     res.send(buf);
@@ -194,7 +198,7 @@ export class DocumentsController {
 export class ReceiptsController {
   constructor(
     private readonly svc: ReceiptsService,
-    private readonly pdf: PdfService,
+    private readonly print: PrintService,
     private readonly companies: CompaniesService,
     private readonly sim: SimulationService,
   ) {}
@@ -212,10 +216,14 @@ export class ReceiptsController {
   @Get(':id') get(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.get(c.companyId, id);
   }
-  @Get(':id/pdf') async pdfFile(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Query('copy') copy: string, @Res() res: Response) {
-    const r = await this.svc.get(c.companyId, id);
-    const company = await this.companies.get(c.companyId);
-    const buf = await this.pdf.receipt(company, r, COPIES[copy] ?? 'Original');
+  @Get(':id/pdf') async pdfFile(
+    @Company() c: CompanyContext,
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('copy') copy: string,
+    @Res() res: Response,
+  ) {
+    const { buf, doc: r } = await this.print.receipt(c.companyId, u.id, id, copy);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${r.fullNumber.replace(/[ /]/g, '_')}.pdf"`);
     res.send(buf);
@@ -231,6 +239,10 @@ export class ReceiptsController {
 @Controller('saft')
 export class SaftController {
   constructor(private readonly svc: SaftService) {}
+
+  @Roles('MANAGER') @Get('validate') validate(@Company() c: CompanyContext, @Query('from') from: string, @Query('to') to: string) {
+    return this.svc.check(c.companyId, from, to);
+  }
 
   @Roles('MANAGER') @Get() async export(@Company() c: CompanyContext, @Query('from') from: string, @Query('to') to: string, @Res() res: Response) {
     const { filename, content } = await this.svc.generate(c.companyId, from, to);

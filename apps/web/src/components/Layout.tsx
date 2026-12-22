@@ -51,6 +51,7 @@ const MENU_KEYS: Record<string, string> = {
   '/financeiro/fiscal/series/gestao': 'series atcud numeracao documento gestao documental fiscal',
   '/financeiro/fiscal/series/comunicacao': 'comunicar series at webservice',
   '/financeiro/fiscal/series/codigos': 'codigo validacao atcud',
+  '/financeiro/fiscal/certificacao': 'certificacao certificado at saft xsd chave publica modelo 24 assinatura',
   '/financeiro/fiscal/series/finalizacao': 'finalizar series fecho ano',
   '/logistica/marcas': 'marcas sub-marca brand artigos',
   '/logistica/tms/frota': 'viaturas matricula camiao carrinha frota',

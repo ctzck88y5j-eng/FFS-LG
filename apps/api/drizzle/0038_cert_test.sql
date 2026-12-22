@@ -1,0 +1,1 @@
+ALTER TABLE "companies" ADD COLUMN "cert_test" boolean DEFAULT false NOT NULL;

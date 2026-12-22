@@ -22,7 +22,7 @@ import {
   territories,
 } from '../../database/schema';
 import { DocumentsService } from './documents.service';
-import { DEFAULT_SALES_AUTOMATIONS, DEFAULT_SALES_POLICIES, loadSalesSettings, SALES_DOC_TYPES } from './sales-settings';
+import { DEFAULT_COPIES, DEFAULT_SALES_AUTOMATIONS, DEFAULT_SALES_POLICIES, loadSalesSettings, SALES_DOC_TYPES } from './sales-settings';
 
 type Row = Record<string, any>;
 export const num = (v: unknown) => Number(v ?? 0) || 0;
@@ -81,7 +81,7 @@ export class CommercialService {
 
   async settings(companyId: string) {
     const s = await loadSalesSettings(this.db, companyId);
-    return { ...s, defaults: { policies: DEFAULT_SALES_POLICIES, automations: DEFAULT_SALES_AUTOMATIONS }, docTypes: SALES_DOC_TYPES };
+    return { ...s, defaults: { policies: DEFAULT_SALES_POLICIES, automations: DEFAULT_SALES_AUTOMATIONS }, docTypes: SALES_DOC_TYPES, defaultCopies: DEFAULT_COPIES };
   }
 
   async saveSettings(ctx: CompanyContext, user: AuthUser, dto: { policies?: Row; automations?: Row; types?: Row; growthPlan?: Row[] }) {
