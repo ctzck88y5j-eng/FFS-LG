@@ -1,0 +1,9 @@
+# Certificado HTTPS automático (Let's Encrypt) para o domínio do programa.
+{
+	email {$EMAIL}
+}
+
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy app:3000
+}

@@ -714,6 +714,15 @@ export const MANUAL: ManualModule[] = [
         ],
       },
       {
+        id: 'versao',
+        title: 'Versão e atualizações',
+        blocks: [
+          'O programa é atualizado automaticamente sempre que há uma evolução: o servidor faz primeiro uma cópia de segurança, aplica a nova versão e as alterações à base de dados, e fica parado menos de um minuto. Não é preciso instalar nada nos computadores, tablets ou telemóveis: basta recarregar a página.',
+          'A data e o código da versão instalada aparecem no topo de Configuração.',
+          { tip: 'Se uma página parecer desatualizada depois de uma atualização, recarregue-a (no iPad: puxar a página para baixo ou carregar em ↻).' },
+        ],
+      },
+      {
         id: 'correcoes',
         title: 'Verificação e correções',
         blocks: [

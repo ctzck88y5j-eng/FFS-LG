@@ -1,0 +1,45 @@
+# To Mate — servidor próprio. Gerido por /opt/tomate/instalar.sh e atualizar.sh; não é preciso editar.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: erp
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: erp
+      TZ: Europe/Lisbon
+    volumes:
+      - ./dados/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U erp -d erp']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    image: ${IMAGE}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://erp:${DB_PASSWORD}@db:5432/erp
+      TZ: Europe/Lisbon
+    volumes:
+      - ./chaves:/app/apps/api/keys
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      DOMAIN: ${DOMAIN}
+      EMAIL: ${EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./dados/caddy:/data
+    depends_on:
+      - app

@@ -29,6 +29,7 @@ type Tab =
 
 export function Settings() {
   const { can, company } = useAuth();
+  const { data: version } = useQuery({ queryKey: ['version'], queryFn: () => get<{ version: string; build: string; builtAt: string | null }>('/auth/version') });
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'empresa';
   if ((tab as string) === 'vendedores') return <Navigate to="/rh?tab=colaboradores" replace />;
@@ -41,7 +42,10 @@ export function Settings() {
   const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
   return (
     <>
-      <PageHead title="Configuração" />
+      <PageHead
+        title="Configuração"
+        sub={version ? `Versão ${version.version} · atualização ${version.builtAt ? new Date(version.builtAt).toLocaleString('pt-PT') : version.build}` : undefined}
+      />
       <Tabs<Tab>
         value={tab}
         onChange={setTab}

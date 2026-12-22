@@ -94,6 +94,11 @@ export class AuthController {
     return this.auth.needsSetup();
   }
 
+  /** Versão instalada (mostrada em Configuração; confirma que uma atualização chegou ao servidor) */
+  @Public() @Get('version') version() {
+    return { version: process.env.SOFTWARE_VERSION ?? '0.1.0', build: process.env.APP_BUILD ?? 'local', builtAt: process.env.APP_BUILT_AT ?? null };
+  }
+
   @NoCompany() @Get('me') me(@CurrentUser() user: AuthUser) {
     return this.auth.me(user.id);
   }

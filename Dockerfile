@@ -8,6 +8,8 @@ COPY apps/web/package.json apps/web/
 RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm --filter @erp/api build && pnpm --filter @erp/web exec vite build
-ENV NODE_ENV=production PORT=3000
+ARG APP_BUILD=local
+ARG APP_BUILT_AT=
+ENV NODE_ENV=production PORT=3000 TZ=Europe/Lisbon APP_BUILD=$APP_BUILD APP_BUILT_AT=$APP_BUILT_AT
 EXPOSE 3000
 CMD ["sh", "scripts/start.sh"]
