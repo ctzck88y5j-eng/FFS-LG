@@ -4090,3 +4090,48 @@ export const hrPeopleSettings = pgTable('hr_people_settings', {
   automations: jsonb('automations').$type<Record<string, unknown>>().notNull().default({}),
   updatedAt: updatedAt(),
 });
+
+// ───────────── Executive (Enterprise Performance Management) ─────────────
+
+/**
+ * Registos de gestão do Executive (empresas, unidades, objetivos, KPIs, riscos, projetos, decisões, contratos…).
+ * Um só armazenamento com os campos em JSON: cada área (entity) tem as suas regras de validação no código.
+ */
+export const execRecords = pgTable(
+  'exec_records',
+  {
+    id: id(),
+    companyId: companyRef(),
+    entity: varchar('entity', { length: 40 }).notNull(),
+    number: integer('number'),
+    data: jsonb('data').$type<Record<string, unknown>>().notNull().default({}),
+    fileName: varchar('file_name', { length: 200 }),
+    fileMime: varchar('file_mime', { length: 100 }),
+    file: bytea('file'),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('exec_records_idx').on(t.companyId, t.entity)],
+);
+
+/** Obrigações societárias marcadas como cumpridas */
+export const execObligationsDone = pgTable(
+  'exec_obligations_done',
+  {
+    companyId: companyRef(),
+    key: varchar('key', { length: 40 }).notNull(),
+    doneAt: timestamp('done_at', { withTimezone: true }).notNull().defaultNow(),
+    userId: uuid('user_id'),
+  },
+  (t) => [primaryKey({ columns: [t.companyId, t.key] })],
+);
+
+/** Parâmetros do Executive: custo do capital, referências do setor, fatores de emissão… */
+export const execSettings = pgTable('exec_settings', {
+  companyId: uuid('company_id')
+    .primaryKey()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  data: jsonb('data').$type<Record<string, unknown>>().notNull().default({}),
+  updatedAt: updatedAt(),
+});

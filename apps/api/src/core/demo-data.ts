@@ -17,6 +17,8 @@ import { WmsYardService } from '../modules/wms/yard';
 import { seedWms } from './demo-wms';
 import { seedTms } from './demo-tms';
 import { seedPeople } from './demo-people';
+import { seedExecutive } from './demo-exec';
+import { ExecRecordsService } from '../modules/executive/records';
 import { HrService } from '../modules/hr/hr.service';
 import { PeopleCore } from '../modules/people/core';
 import { PeopleCrudService } from '../modules/people/crud';
@@ -287,6 +289,7 @@ export class DemoDataService {
     private readonly peopleCrud: PeopleCrudService,
     private readonly peopleWf: PeopleWorkflowService,
     private readonly hrSvc: HrService,
+    private readonly execRecords: ExecRecordsService,
     private readonly tmsCore: TmsCore,
     private readonly tmsOrders: TmsOrdersService,
     private readonly tmsPlanning: TmsPlanningService,
@@ -1914,6 +1917,7 @@ export class DemoDataService {
       today,
     );
     await seedPeople({ core: this.peopleCore, crud: this.peopleCrud, wf: this.peopleWf, hr: this.hrSvc }, companyId, user, today);
+    await seedExecutive(this.execRecords, this.db, companyId, user, today);
     return res;
   }
 }

@@ -15,6 +15,7 @@ import { SimulationModule } from './modules/simulation/simulation.service';
 import { MasterDataModule } from './modules/master-data/master-data.module';
 import { HrModule } from './modules/hr/hr.module';
 import { PeopleModule } from './modules/people/people.module';
+import { ExecutiveModule } from './modules/executive/exec';
 import { OpenItemsModule } from './modules/open-items/open-items';
 import { PurchasesModule } from './modules/purchases/purchases.module';
 import { SalesModule } from './modules/sales/sales.module';
@@ -45,6 +46,7 @@ import { TmsModule } from './modules/tms/tms.module';
     PurchasesModule,
     HrModule,
     PeopleModule,
+    ExecutiveModule,
     OpenItemsModule,
     CorrectionsModule,
     AnalyticsModule,

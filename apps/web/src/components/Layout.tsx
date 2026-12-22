@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { type ModuleKey, useAuth } from '../lib/auth';
+import { EXEC_MENU } from '../pages/executive';
 import { FINANCE_MENU } from '../pages/finance';
 import { HR_MENU } from '../pages/hr';
 import { LOGISTICS_MENU } from '../pages/logistics';
@@ -13,7 +14,8 @@ import { DOC_NAMES } from '../lib/format';
 /** Mapa de módulos do ERP. Os que ainda não existem aparecem como "brevemente". */
 type MenuItem = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; children?: MenuItem[] };
 const MODULES: Array<{ title: string; items: MenuItem[] }> = [
-  { title: 'Geral', items: [{ to: '/', label: 'Painel' }] },
+  // EXECUTIVE — Enterprise Performance Management (substitui o antigo "Painel", que fica em Executive › Painel operacional)
+  { title: 'EXECUTIVE', items: EXEC_MENU },
   { title: 'Vendas', items: SALES_MENU },
   { title: 'Compras', items: PURCHASING_MENU },
   { title: 'Logística', items: LOGISTICS_MENU },
@@ -78,6 +80,7 @@ const PATH_MODULE: Array<[string, ModuleKey]> = [
   ['/compras/analise', 'analises'],
   ['/compras/analises', 'analises'],
   ['/analise', 'analises'],
+  ['/executive', 'analises'],
   ['/relatorios?tab=vendas', 'analises'],
   ['/relatorios', 'financeiro'],
   ['/vendas', 'vendas'],
@@ -124,7 +127,9 @@ export function Layout() {
       document.removeEventListener('keydown', esc);
     };
   }, []);
-  const allowed = (i: MenuItem) => (!i.role || can(i.role)) && (!i.to || !moduleOf(i.to) || perm(moduleOf(i.to)!));
+  // o Executive abre a quem tem análises ou financeiro (como na API)
+  const modOk = (to: string) => (to.startsWith('/executive') ? perm('analises') || perm('financeiro') : !moduleOf(to) || perm(moduleOf(to)!));
+  const allowed = (i: MenuItem) => (!i.role || can(i.role)) && (!i.to || modOk(i.to));
   // filtra recursivamente (submenus dentro de submenus, ex.: Logística › TMS › Dispatch)
   const prune = (items: MenuItem[]): MenuItem[] =>
     items.map((i) => (i.children ? { ...i, children: prune(i.children) } : i)).filter((i) => (i.children ? i.children.length > 0 : allowed(i)));
@@ -223,7 +228,7 @@ export function Layout() {
               const i = g.items[0];
               return i.to ? (
                 <NavLink key={g.title} to={i.to} end={i.to === '/'} className={`menu-top${active ? ' active' : ''}`}>
-                  {g.title === 'Geral' ? i.label : g.title}
+                  {g.title === 'EXECUTIVE' ? 'Painel' : g.title}
                 </NavLink>
               ) : (
                 <span key={g.title} className="menu-top soon" title="Brevemente">
@@ -244,6 +249,7 @@ export function Layout() {
                     setAlignRight(e.currentTarget.getBoundingClientRect().left + 250 > window.innerWidth);
                     setOpen(isOpen ? null : g.title);
                   }}
+                  title={g.title === 'EXECUTIVE' ? 'Enterprise Performance Management' : undefined}
                 >
                   {g.title}{' '}
                   <span className="caret" aria-hidden>

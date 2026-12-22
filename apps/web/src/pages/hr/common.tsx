@@ -229,7 +229,7 @@ export function AlertList({
 export type FieldSpec = {
   k: string;
   label: string;
-  type?: 'text' | 'textarea' | 'number' | 'date' | 'time' | 'datetime' | 'select' | 'bool' | 'emp' | 'ref' | 'period' | 'json';
+  type?: 'text' | 'textarea' | 'number' | 'date' | 'time' | 'datetime' | 'select' | 'bool' | 'emp' | 'ref' | 'period' | 'json' | 'list';
   options?: Record<string, string>;
   /** entidade /hr/p/:ref para a lista de escolha */
   ref?: string;
@@ -318,6 +318,7 @@ export function RecordForm({
   onClose,
   readOnly,
   extra,
+  base = '/hr/p',
 }: {
   entity: string;
   fields: FieldSpec[];
@@ -326,10 +327,17 @@ export function RecordForm({
   onClose: () => void;
   readOnly?: boolean;
   extra?: ReactNode;
+  /** API das listas (por omissão as de RH) */
+  base?: string;
 }) {
   const init = useMemo(() => {
     const o: Row = {};
-    for (const f of fields) o[f.k] = row ? row[f.k] : (f.def ?? (f.type === 'bool' ? false : f.type === 'select' && f.req ? Object.keys(f.options ?? {})[0] : ''));
+    for (const f of fields)
+      o[f.k] = row
+        ? f.type === 'list' && Array.isArray(row[f.k])
+          ? row[f.k].join('; ')
+          : row[f.k]
+        : (f.def ?? (f.type === 'bool' ? false : f.type === 'select' && f.req ? Object.keys(f.options ?? {})[0] : ''));
     return o;
   }, [fields, row]);
   const [v, setV] = useState<Row>(init);
@@ -353,15 +361,15 @@ export function RecordForm({
         if (f.type === 'datetime' && x) x = new Date(x).toISOString();
         body[f.k] = x === '' ? null : x;
       }
-      if (row) await put(`/hr/p/${entity}/${row.id}`, body);
-      else await post(`/hr/p/${entity}`, body);
+      if (row) await put(`${base}/${entity}/${row.id}`, body);
+      else await post(`${base}/${entity}`, body);
       refresh();
       onClose();
     }, 'Guardado');
   const remove = () =>
     run(async () => {
       if (!confirm('Apagar este registo?')) return;
-      await del(`/hr/p/${entity}/${row!.id}`);
+      await del(`${base}/${entity}/${row!.id}`);
       refresh();
       onClose();
     }, 'Apagado');
@@ -423,7 +431,11 @@ export function CrudPage({
   noCreate,
   formExtra,
   children,
+  base = '/hr/p',
+  searchHint = 'nome…',
 }: {
+  base?: string;
+  searchHint?: string;
   entity: string;
   title: string;
   sub?: ReactNode;
@@ -444,7 +456,7 @@ export function CrudPage({
 }) {
   const [f, setF] = useState<Record<string, string>>({ year: filters.includes('year') ? String(year0()) : '' });
   const q = { ...params, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) };
-  const { data } = useHr<Row[]>(`/hr/p/${entity}`, q);
+  const { data } = useHr<Row[]>(`${base}/${entity}`, q);
   const [edit, setEdit] = useState<Row | null | undefined>(undefined);
   const { can } = useAuth();
   const cols = rowActions ? [...columns, { h: '', r: (r: Row) => <span onClick={(e) => e.stopPropagation()}>{rowActions(r)}</span> }] : columns;
@@ -471,7 +483,7 @@ export function CrudPage({
               </Field>
             ) : x === 'q' ? (
               <Field key="q" label="Procurar">
-                <input value={f.q ?? ''} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder="nome…" />
+                <input value={f.q ?? ''} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder={searchHint} />
               </Field>
             ) : (
               <Field key={x.k} label={x.label}>
@@ -499,6 +511,7 @@ export function CrudPage({
           title={itemTitle?.(edit) ?? (edit ? 'Editar' : newLabel.replace(/^\S+\s/, ''))}
           onClose={() => setEdit(undefined)}
           extra={formExtra?.(edit)}
+          base={base}
         />
       )}
     </>

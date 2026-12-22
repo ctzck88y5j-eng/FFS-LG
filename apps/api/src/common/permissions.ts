@@ -238,6 +238,8 @@ export function requirement(method: string, path: string, body: any): { any: Mod
     case 'hr':
     case 'commissions':
       return R('rh');
+    case 'exec':
+      return R('analises', 'financeiro');
     case 'analytics':
     case 'reports':
     case 'simulation':
