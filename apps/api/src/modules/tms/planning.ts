@@ -322,7 +322,7 @@ export class TmsPlanningService {
       select v.id, v.plate, v.payload_kg::float kg, v.volume_m3::float m3, coalesce(tv.pallets, 0) pal, coalesce(tv.cost_per_km, 0)::float cpk,
         coalesce(tv.consumption, 0)::float cons, coalesce(tv.fuel, 'GASOLEO') fuel
       from vehicles v left join tms_vehicles tv on tv.vehicle_id = v.id
-      where v.company_id = ${ctx.companyId} and v.active and coalesce(tv.status, 'DISPONIVEL') in ('DISPONIVEL','ROTA')
+      where v.company_id = ${ctx.companyId} and v.active and coalesce(tv.status, 'DISPONIVEL') in ('ATIVA','DISPONIVEL','EM_UTILIZACAO')
         and not exists (select 1 from tms_trips t where t.vehicle_id = v.id and t.date = ${dto.date} and t.status <> 'ANULADA')
       order by v.payload_kg desc`);
     if (dto.vehicleIds?.length) vehicles = vehicles.filter((v) => dto.vehicleIds!.includes(v.id));
@@ -479,7 +479,7 @@ export class TmsPlanningService {
         .set({ status: 'EXECUCAO', startedAt: new Date(), startOdometer: dto.odometer ?? v?.odometer ?? null })
         .where(eq(tmsTrips.id, id));
       await this.syncStatus(id, tx);
-      if (t.vehicle_id) await tx.execute(sql`update tms_vehicles set status = 'ROTA' where vehicle_id = ${t.vehicle_id}`);
+      if (t.vehicle_id) await tx.execute(sql`update tms_vehicles set status = 'EM_UTILIZACAO' where vehicle_id = ${t.vehicle_id}`);
       if (t.driver_id) await tx.execute(sql`update tms_drivers set status = 'ROTA' where id = ${t.driver_id}`);
       await tx.insert(tmsEvents).values({ companyId: ctx.companyId, tripId: id, kind: 'PARTIDA', notes: dto.odometer ? `${dto.odometer} km` : '' });
       // ETA a partir da hora real de saída
@@ -518,7 +518,9 @@ export class TmsPlanningService {
       // ordens ainda abertas voltam a pendentes
       await tx.execute(sql`update tms_orders set status = 'PENDENTE', trip_id = null, seq = 0, eta = null where trip_id = ${id} and status = any(${pgArr(OPEN_ORDER, 'text')})`);
       if (t.vehicle_id) {
-        await tx.execute(sql`update tms_vehicles set status = 'DISPONIVEL', odometer = greatest(odometer, ${dto.odometer ?? 0}) where vehicle_id = ${t.vehicle_id}`);
+        await tx.execute(
+          sql`update tms_vehicles set status = case when status = 'EM_UTILIZACAO' then 'DISPONIVEL' else status end, odometer = greatest(odometer, ${dto.odometer ?? 0}) where vehicle_id = ${t.vehicle_id}`,
+        );
         if (dto.fuelL && num(dto.fuelL) > 0)
           await tx.insert(tmsVehicleEvents).values({
             companyId: ctx.companyId,
@@ -578,17 +580,15 @@ export class TmsPlanningService {
           // as coordenadas das moradas são aproximadas (localidade): margem mínima de 2 km
           if (!next.arrived_at && d <= Math.max(s.rules.geofenceRadiusM, 2000)) {
             await tx.execute(sql`update tms_orders set arrived_at = now() where id = ${next.id}`);
-            await tx
-              .insert(tmsEvents)
-              .values({
-                companyId: ctx.companyId,
-                tripId: id,
-                orderId: next.id,
-                kind: 'GEOFENCE_IN',
-                lat: String(dto.lat),
-                lng: String(dto.lng),
-                notes: `Chegada à ordem ${next.number}`,
-              });
+            await tx.insert(tmsEvents).values({
+              companyId: ctx.companyId,
+              tripId: id,
+              orderId: next.id,
+              kind: 'GEOFENCE_IN',
+              lat: String(dto.lat),
+              lng: String(dto.lng),
+              notes: `Chegada à ordem ${next.number}`,
+            });
             events.push('GEOFENCE_IN');
           }
           // desvio: mais longe da próxima paragem do que na posição anterior em 3 leituras seguidas

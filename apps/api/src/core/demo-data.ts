@@ -776,6 +776,7 @@ export class DemoDataService {
       await this.assets.saveLease(ctx, user, {
         kind: 'RENTING',
         description: 'Viatura comercial',
+        vehicleId: veh.find((v) => v.plate === 'CC-33-TM')?.id,
         lessor: 'Renting de demonstração',
         startDate: rentStart,
         months: 48,
@@ -1093,6 +1094,8 @@ export class DemoDataService {
           { companyId, plate: 'AA-01-TM', description: 'Furgão ligeiro', tareKg: '1650', grossKg: '3500', payloadKg: '0', volumeM3: '12', driver: 'Rui Matos' },
           { companyId, plate: 'BB-22-TM', description: 'Camião 7,5 t', tareKg: '3900', grossKg: '7490', payloadKg: '0', volumeM3: '30', driver: 'Paulo Reis' },
           { companyId, plate: 'CC-33-TM', description: 'Ligeiro de mercadorias', tareKg: '1250', grossKg: '2100', payloadKg: '0', volumeM3: '6', driver: '' },
+          { companyId, plate: 'DD-44-TM', description: 'Ligeiro de passageiros (comercial)', tareKg: '1400', grossKg: '1900', payloadKg: '0', volumeM3: '0', driver: 'Ana Costa' },
+          { companyId, plate: 'L-12345', description: 'Reboque de caixa aberta', tareKg: '250', grossKg: '750', payloadKg: '0', volumeM3: '2', driver: '' },
         ]);
 
       // ── séries HIST ──

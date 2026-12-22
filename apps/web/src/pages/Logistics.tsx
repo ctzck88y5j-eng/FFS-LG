@@ -514,7 +514,7 @@ export function PickingView() {
               ))}
             </select>
           </div>
-          {vehicles.length === 0 && <p className="muted small">Sem viaturas registadas. Registe a frota em Configuração › Viaturas para controlar a carga.</p>}
+          {vehicles.length === 0 && <p className="muted small">Sem viaturas registadas. Registe a frota em Logística › TMS › Gestão de frota para controlar a carga.</p>}
           <div className="mt">
             <LoadMeter
               weight={Number(p.load?.weightKg ?? 0)}

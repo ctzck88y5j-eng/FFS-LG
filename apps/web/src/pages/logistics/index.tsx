@@ -6,6 +6,7 @@ import { TMS, tmsDetailRoutes } from './tms/menu';
 
 const mFamilies = () => import('../../components/families');
 const FamiliesTab = lazyNamed(mFamilies, 'FamiliesTab');
+const BrandsCrud = lazyNamed(() => import('../Settings'), 'BrandsCrud');
 const mStockCounts = () => import('../StockCounts');
 const StockCountList = lazyNamed(mStockCounts, 'StockCountList');
 const mDash = () => import('./Dashboard');
@@ -114,8 +115,18 @@ export const LOGISTICS: Group[] = [
         label: '🗂️ Famílias e categorias',
         element: (
           <>
-            <PageHead title="🗂️ Famílias e categorias" sub="Famílias, subfamílias e marcas dos artigos" />
+            <PageHead title="🗂️ Famílias e categorias" sub="Famílias e subfamílias dos artigos" />
             <FamiliesTab />
+          </>
+        ),
+      },
+      {
+        path: 'marcas',
+        label: '🏷️ Marcas',
+        element: (
+          <>
+            <PageHead title="🏷️ Marcas" sub="Marcas e sub-marcas dos artigos; o prefixo do código associa os artigos importados à marca" />
+            <BrandsCrud />
           </>
         ),
       },

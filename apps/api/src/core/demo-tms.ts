@@ -48,11 +48,103 @@ export async function seedTms(d: TmsDemoDeps, companyId: string, user: AuthUser,
   // frota
   const vs = await db.select().from(vehicles).where(eq(vehicles.companyId, companyId)).orderBy(vehicles.plate);
   const FLEET = [
-    { payload: '1200', gross: '3500', tare: '2300', m3: '12', type: 'CARRINHA', fuel: 'GASOLEO', cons: '9.5', pal: 4, odo: 148200, cpk: '0.08' },
-    { payload: '4500', gross: '7500', tare: '3000', m3: '28', type: 'LIGEIRO', fuel: 'GASOLEO', cons: '14.5', pal: 10, odo: 286400, cpk: '0.12' },
-    { payload: '800', gross: '2400', tare: '1600', m3: '8', type: 'CARRINHA', fuel: 'ELETRICO', cons: '24', pal: 2, odo: 41200, cpk: '0.04' },
+    {
+      payload: '1200',
+      gross: '3500',
+      tare: '2300',
+      m3: '12',
+      type: 'COMERCIAL',
+      cat: 'N1',
+      body: 'FURGAO',
+      usage: 'DISTRIBUICAO',
+      own: 'PROPRIA',
+      regime: 'FROTA_COMUM',
+      alloc: 'CENTRO_CUSTO',
+      ref: 'Logística',
+      fuel: 'GASOLEO',
+      cons: '9.5',
+      pal: 4,
+      odo: 148200,
+      cpk: '0.08',
+    },
+    {
+      payload: '3500',
+      gross: '7490',
+      tare: '3990',
+      m3: '30',
+      type: 'PESADO',
+      cat: 'N2',
+      body: 'FRIGORIFICA',
+      usage: 'DISTRIBUICAO',
+      own: 'PROPRIA',
+      regime: 'PARTILHADA',
+      alloc: 'CENTRO_CUSTO',
+      ref: 'Logística',
+      fuel: 'GASOLEO',
+      cons: '14.5',
+      pal: 10,
+      odo: 286400,
+      cpk: '0.12',
+    },
+    {
+      payload: '800',
+      gross: '2400',
+      tare: '1600',
+      m3: '8',
+      type: 'COMERCIAL',
+      cat: 'N1',
+      body: 'CAIXA_FECHADA',
+      usage: 'SERVICO',
+      own: 'RENTING',
+      regime: 'FROTA_COMUM',
+      alloc: 'EMPRESA',
+      ref: '',
+      fuel: 'ELETRICO',
+      cons: '24',
+      pal: 2,
+      odo: 41200,
+      cpk: '0.04',
+    },
+    {
+      payload: '500',
+      gross: '1900',
+      tare: '1400',
+      m3: '0',
+      type: 'LIGEIRO',
+      cat: 'M1',
+      body: 'PASSAGEIROS',
+      usage: 'COMERCIAL',
+      own: 'RENTING',
+      regime: 'EXCLUSIVA',
+      alloc: 'DEPARTAMENTO',
+      ref: 'Comercial',
+      fuel: 'PLUGIN',
+      cons: '2.5',
+      pal: 0,
+      odo: 23800,
+      cpk: '0.05',
+    },
+    {
+      payload: '500',
+      gross: '750',
+      tare: '250',
+      m3: '2',
+      type: 'REBOQUE',
+      cat: 'O1',
+      body: 'CAIXA_ABERTA',
+      usage: 'SERVICO',
+      own: 'PROPRIA',
+      regime: 'FROTA_COMUM',
+      alloc: 'EMPRESA',
+      ref: '',
+      fuel: 'GASOLEO',
+      cons: '0',
+      pal: 1,
+      odo: 0,
+      cpk: '0.01',
+    },
   ];
-  for (const [i, v] of vs.slice(0, 3).entries()) {
+  for (const [i, v] of vs.slice(0, FLEET.length).entries()) {
     const f = FLEET[i];
     await db.update(vehicles).set({ payloadKg: f.payload, grossKg: f.gross, tareKg: f.tare, volumeM3: f.m3 }).where(eq(vehicles.id, v.id));
     await db
@@ -61,6 +153,13 @@ export async function seedTms(d: TmsDemoDeps, companyId: string, user: AuthUser,
         vehicleId: v.id,
         companyId,
         type: f.type,
+        legalCategory: f.cat,
+        body: f.body,
+        usage: f.usage,
+        ownership: f.own,
+        usageRegime: f.regime,
+        allocation: f.alloc,
+        allocationRef: f.ref,
         fuel: f.fuel,
         consumption: f.cons,
         pallets: f.pal,
@@ -69,7 +168,7 @@ export async function seedTms(d: TmsDemoDeps, companyId: string, user: AuthUser,
         insuranceExpiry: addDays(today, i === 1 ? 18 : 160 + i * 40),
         inspectionExpiry: addDays(today, i === 0 ? 45 : 200),
         taxExpiry: addDays(today, 120 + i * 30),
-        tachographExpiry: f.type === 'LIGEIRO' ? addDays(today, 300) : null,
+        tachographExpiry: f.type === 'PESADO' ? addDays(today, 300) : null,
         nextServiceKm: f.odo + (i === 1 ? 600 : 9000),
         serviceEveryKm: 30000,
         tyres: [
@@ -281,62 +380,54 @@ export async function seedTms(d: TmsDemoDeps, companyId: string, user: AuthUser,
         .where(eq(tmsTrips.id, trip.id));
       if (dr) await db.insert(tmsDriverLogs).values({ companyId, driverId: dr.id, kind: 'CONDUCAO', startAt: start, endAt: new Date(clock), tripId: trip.id });
       if (back % 6 === 0)
-        await db
-          .insert(tmsVehicleEvents)
-          .values({
-            companyId,
-            vehicleId: v.id,
-            date,
-            kind: 'ABASTECIMENTO',
-            odometer: Math.round(odo0 + km),
-            liters: f.fuel === 'ELETRICO' ? '0' : '55',
-            amount: f.fuel === 'ELETRICO' ? '9.80' : '90.75',
-            description: f.fuel === 'ELETRICO' ? 'Carregamento' : 'Gasóleo',
-            tripId: trip.id,
-            createdBy: user.id,
-          });
+        await db.insert(tmsVehicleEvents).values({
+          companyId,
+          vehicleId: v.id,
+          date,
+          kind: 'ABASTECIMENTO',
+          odometer: Math.round(odo0 + km),
+          liters: f.fuel === 'ELETRICO' ? '0' : '55',
+          amount: f.fuel === 'ELETRICO' ? '9.80' : '90.75',
+          description: f.fuel === 'ELETRICO' ? 'Carregamento' : 'Gasóleo',
+          tripId: trip.id,
+          createdBy: user.id,
+        });
     }
   }
   // manutenções e uma avaria
   if (vs[1]) {
-    await db
-      .insert(tmsVehicleEvents)
-      .values({
-        companyId,
-        vehicleId: vs[1].id,
-        date: addDays(today, -40),
-        kind: 'AVARIA',
-        odometer: FLEET[1].odo - 4800,
-        amount: '320',
-        description: 'Embraiagem',
-        createdBy: user.id,
-      });
-    await db
-      .insert(tmsVehicleEvents)
-      .values({
-        companyId,
-        vehicleId: vs[1].id,
-        date: addDays(today, -38),
-        kind: 'MANUTENCAO',
-        odometer: FLEET[1].odo - 4700,
-        amount: '640',
-        description: 'Substituição da embraiagem',
-        createdBy: user.id,
-      });
+    await db.insert(tmsVehicleEvents).values({
+      companyId,
+      vehicleId: vs[1].id,
+      date: addDays(today, -40),
+      kind: 'AVARIA',
+      odometer: FLEET[1].odo - 4800,
+      amount: '320',
+      description: 'Embraiagem',
+      createdBy: user.id,
+    });
+    await db.insert(tmsVehicleEvents).values({
+      companyId,
+      vehicleId: vs[1].id,
+      date: addDays(today, -38),
+      kind: 'MANUTENCAO',
+      odometer: FLEET[1].odo - 4700,
+      amount: '640',
+      description: 'Substituição da embraiagem',
+      createdBy: user.id,
+    });
   }
   if (vs[0])
-    await db
-      .insert(tmsVehicleEvents)
-      .values({
-        companyId,
-        vehicleId: vs[0].id,
-        date: addDays(today, -90),
-        kind: 'INSPECAO',
-        odometer: FLEET[0].odo - 9000,
-        amount: '37.50',
-        description: 'IPO anual',
-        createdBy: user.id,
-      });
+    await db.insert(tmsVehicleEvents).values({
+      companyId,
+      vehicleId: vs[0].id,
+      date: addDays(today, -90),
+      kind: 'INSPECAO',
+      odometer: FLEET[0].odo - 9000,
+      amount: '37.50',
+      description: 'IPO anual',
+      createdBy: user.id,
+    });
 
   // ordens subcontratadas no histórico e uma fatura com diferença
   const far = custs.filter((c: any) => ['Faro', 'Braga', 'Guimarães', 'Viseu'].includes(c.city));

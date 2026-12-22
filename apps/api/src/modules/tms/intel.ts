@@ -60,8 +60,8 @@ export class TmsIntelService {
         coalesce(sum(planned_km) filter (where date = ${today} and status <> 'ANULADA'), 0)::float km
       from tms_trips where company_id = ${companyId}`);
     const [f] = await this.core.rows<Row>(sql`
-      select count(*)::int vehicles, count(*) filter (where coalesce(tv.status, 'DISPONIVEL') = 'DISPONIVEL')::int free,
-        count(*) filter (where tv.status = 'ROTA')::int "onRoute", count(*) filter (where tv.status = 'OFICINA')::int workshop,
+      select count(*)::int vehicles, count(*) filter (where coalesce(tv.status, 'DISPONIVEL') in ('DISPONIVEL','ATIVA'))::int free,
+        count(*) filter (where tv.status = 'EM_UTILIZACAO')::int "onRoute", count(*) filter (where tv.status = 'MANUTENCAO')::int workshop,
         (select count(*)::int from tms_drivers d where d.company_id = ${companyId} and d.active and d.status in ('DISPONIVEL','ROTA')) drivers
       from vehicles v left join tms_vehicles tv on tv.vehicle_id = v.id where v.company_id = ${companyId} and v.active`);
     const live = await this.planning.live(companyId);
@@ -511,7 +511,7 @@ export class TmsIntelService {
   async aiFleetSize(companyId: string) {
     const s = await this.core.settings(companyId);
     const veh = await this.core.rows<Row>(
-      sql`select v.payload_kg::float kg from vehicles v left join tms_vehicles tv on tv.vehicle_id = v.id where v.company_id = ${companyId} and v.active and coalesce(tv.status, '') <> 'INATIVO'`,
+      sql`select v.payload_kg::float kg from vehicles v left join tms_vehicles tv on tv.vehicle_id = v.id where v.company_id = ${companyId} and v.active and coalesce(tv.status, '') not in ('IMOBILIZADA','ABATIDA')`,
     );
     const cap = veh.length ? veh.reduce((a, v) => a + (v.kg || 1000), 0) / veh.length : 1000;
     const days = await this.core.rows<Row>(sql`

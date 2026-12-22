@@ -172,7 +172,7 @@ export class TmsCore {
   /** Fator de emissões (kg CO₂ por litro ou kWh) e custo da energia de uma viatura */
   energy(s: TmsSettings, fuel: string) {
     if (fuel === 'ELETRICO') return { co2: s.costs.co2PerKwh, price: s.costs.electricityPerKwh, unit: 'kWh' };
-    if (fuel === 'GASOLINA' || fuel === 'HIBRIDO') return { co2: s.costs.co2PerLPetrol, price: s.costs.fuelPricePerL, unit: 'L' };
+    if (fuel === 'GASOLINA' || fuel === 'HIBRIDO' || fuel === 'PLUGIN') return { co2: s.costs.co2PerLPetrol, price: s.costs.fuelPricePerL, unit: 'L' };
     return { co2: s.costs.co2PerLDiesel, price: s.costs.fuelPricePerL, unit: 'L' };
   }
 

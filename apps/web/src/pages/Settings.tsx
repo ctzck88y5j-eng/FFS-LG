@@ -5,7 +5,6 @@ import { Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { DOC_NAMES, n2 } from '../lib/format';
 import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction, useForm } from '../components/ui';
-import { FamiliesTab } from '../components/families';
 import { ProfilesTab, UsersTab } from './settings/Users';
 import { currentTheme, setTheme, THEMES, type ThemeId } from '../lib/theme';
 
@@ -31,6 +30,10 @@ export function Settings() {
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'empresa';
   if ((tab as string) === 'vendedores') return <Navigate to="/rh?tab=colaboradores" replace />;
+  if (tab === 'familias') return <Navigate to="/logistica/familias" replace />;
+  if (tab === 'parceiros') return <Navigate to="/compras/fornecedores/parceiros" replace />;
+  if (tab === 'marcas') return <Navigate to="/logistica/marcas" replace />;
+  if (tab === 'viaturas') return <Navigate to="/logistica/tms/frota" replace />;
   if ((tab as string) === 'transportadores') return <Navigate to="/logistica/operador?tab=transportadores" replace />;
   const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
   return (
@@ -44,10 +47,6 @@ export function Settings() {
           ['aparencia', 'Aparência'],
           ['series', 'Séries e ATCUD'],
           ['iva', 'Taxas de IVA'],
-          ['familias', 'Famílias'],
-          ['marcas', 'Marcas'],
-          ['parceiros', 'Parceiros'],
-          ['viaturas', 'Viaturas'],
           ['at', 'Comunicação AT'],
           ['utilizadores', 'Utilizadores'],
           ['perfis', 'Perfis e permissões'],
@@ -62,53 +61,7 @@ export function Settings() {
       {tab === 'testes' && <SandboxTab />}
       {tab === 'series' && <SeriesTab />}
       {tab === 'iva' && <TaxesTab />}
-      {tab === 'marcas' && (
-        <SimpleCrud
-          endpoint="/brands"
-          title="marca"
-          hint="Marcas dos artigos (uma marca pode ser sub-marca de outra, ex.: Mateus › Mateus Rosé). O prefixo do código de artigo associa automaticamente os artigos importados à marca."
-          fields={[
-            ['code', 'Código'],
-            ['name', 'Nome'],
-            ['productCodePrefix', 'Prefixo do código de artigo'],
-          ]}
-          selects={[['parentId', 'Sub-marca de', '/brands']]}
-          blank={{ code: '', name: '', productCodePrefix: '', parentId: '', active: true }}
-        />
-      )}
-      {tab === 'parceiros' && (
-        <SimpleCrud
-          endpoint="/partners"
-          title="parceiro"
-          hint="Parceiros (ex.: casas representadas ou fornecedores principais), em separado das marcas. A forma mais simples: na ficha do fornecedor, marque «Parceiro» — o parceiro é criado e recebe os artigos desse fornecedor. O prefixo do código de artigo associa automaticamente os artigos importados ao parceiro (ex.: U81)."
-          fields={[
-            ['code', 'Código'],
-            ['name', 'Nome'],
-            ['taxId', 'NIF'],
-            ['productCodePrefix', 'Prefixo do código de artigo'],
-          ]}
-          blank={{ code: '', name: '', taxId: '', productCodePrefix: '', active: true }}
-        />
-      )}
-      {tab === 'viaturas' && (
-        <SimpleCrud
-          endpoint="/vehicles"
-          upper={['plate']}
-          title="viatura"
-          hint="Frota para as entregas. Tara = peso da viatura em vazio; peso bruto = máximo legal (livrete). A carga útil disponível é peso bruto − tara (ou a indicada). No fim do picking atribui-se a viatura e o programa avisa se a carga exceder a carga útil."
-          fields={[
-            ['plate', 'Matrícula'],
-            ['description', 'Descrição'],
-            ['tareKg', 'Tara (kg)'],
-            ['grossKg', 'Peso bruto (kg)'],
-            ['payloadKg', 'Carga útil (kg, 0 = bruto − tara)'],
-            ['driver', 'Motorista habitual'],
-          ]}
-          blank={{ plate: '', description: '', tareKg: '0', grossKg: '0', payloadKg: '0', driver: '', active: true }}
-        />
-      )}
       {tab === 'at' && <AtTab />}
-      {tab === 'familias' && <FamiliesTab />}
       {tab === 'utilizadores' && <UsersTab />}
       {tab === 'perfis' && <ProfilesTab />}
       {tab === 'importar' && <ImportTab />}
@@ -969,6 +922,45 @@ function AtTab() {
           ]}
         />
       </div>
+    </>
+  );
+}
+
+/** Marcas dos artigos (Logística › Artigos › Marcas) */
+export function BrandsCrud() {
+  return (
+    <SimpleCrud
+      endpoint="/brands"
+      title="marca"
+      hint="Marcas dos artigos (uma marca pode ser sub-marca de outra, ex.: Mateus › Mateus Rosé). O prefixo do código de artigo associa automaticamente os artigos importados à marca."
+      fields={[
+        ['code', 'Código'],
+        ['name', 'Nome'],
+        ['productCodePrefix', 'Prefixo do código de artigo'],
+      ]}
+      selects={[['parentId', 'Sub-marca de', '/brands']]}
+      blank={{ code: '', name: '', productCodePrefix: '', parentId: '', active: true }}
+    />
+  );
+}
+
+/** Parceiros (Compras › Fornecedores › Parceiros) */
+export function PartnersCrud() {
+  return (
+    <>
+      <PageHead title="🤝 Parceiros" sub="Casas representadas e fornecedores principais, em separado das marcas" />
+      <SimpleCrud
+        endpoint="/partners"
+        title="parceiro"
+        hint="Parceiros (ex.: casas representadas ou fornecedores principais), em separado das marcas. A forma mais simples: na ficha do fornecedor, marque «Parceiro» — o parceiro é criado e recebe os artigos desse fornecedor. O prefixo do código de artigo associa automaticamente os artigos importados ao parceiro (ex.: U81)."
+        fields={[
+          ['code', 'Código'],
+          ['name', 'Nome'],
+          ['taxId', 'NIF'],
+          ['productCodePrefix', 'Prefixo do código de artigo'],
+        ]}
+        blank={{ code: '', name: '', taxId: '', productCodePrefix: '', active: true }}
+      />
     </>
   );
 }

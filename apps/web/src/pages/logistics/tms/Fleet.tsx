@@ -1,13 +1,40 @@
 import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ChartCard, ChartGrid, ColumnChart, fmtEur, fmtInt, fmtQty, Kpi, KpiGrid } from '../../../components/charts';
 import { DataTable, Field, Loading, Modal, PageHead, useAction } from '../../../components/ui';
-import { del, post, put } from '../../../lib/api';
+import { del, get, post, put } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth';
 import { eur, monthName, today } from '../../../lib/format';
 import { usePeriod } from '../../finance/common';
 import { Bar, PctBar } from '../common';
-import { dd, EVENT_KINDS, FUELS, kgf, kmf, LOG_KINDS, minf, n1, Section, tLabel, TripLink, TSt, useTms, useTmsRefresh, useVehicles, VEHICLE_TYPES, WEEKDAYS } from './common';
+import {
+  ALLOCATIONS,
+  BODIES,
+  dd,
+  EVENT_KINDS,
+  FUELS,
+  LEGAL_CATEGORIES,
+  OWNERSHIPS,
+  suggestCategory,
+  USAGE_REGIMES,
+  USAGES,
+  VEHICLE_STATUS,
+  kgf,
+  kmf,
+  LOG_KINDS,
+  minf,
+  n1,
+  Section,
+  tLabel,
+  TripLink,
+  TSt,
+  useTms,
+  useTmsRefresh,
+  useVehicles,
+  VEHICLE_TYPES,
+  WEEKDAYS,
+} from './common';
 
 const docBadge = (days: number | null | undefined) =>
   days == null ? (
@@ -20,87 +47,263 @@ const docBadge = (days: number | null | undefined) =>
     <span className="badge green">{days} dias</span>
   );
 
-/** Ficha técnica / TMS de uma viatura */
-function VehicleForm({ v, onClose }: { v: any; onClose: () => void }) {
-  const [f, setF] = useState<any>({ ...v, tyres: v.tyres ?? [] });
+/** Opções de uma lista de códigos → rótulos */
+const Opts = ({ m }: { m: Record<string, string> }) => (
+  <>
+    {Object.entries(m).map(([k, l]) => (
+      <option key={k} value={k}>
+        {l}
+      </option>
+    ))}
+  </>
+);
+
+const NEW_VEHICLE = {
+  plate: '',
+  description: '',
+  driver: '',
+  type: 'COMERCIAL',
+  legalCategory: 'N1',
+  usage: 'DISTRIBUICAO',
+  ownership: 'PROPRIA',
+  fuel: 'GASOLEO',
+  body: 'FURGAO',
+  status: 'DISPONIVEL',
+  allocation: 'EMPRESA',
+  allocationRef: '',
+  usageRegime: 'FROTA_COMUM',
+  tareKg: '',
+  grossKg: '',
+  payloadKg: '',
+  volumeM3: '',
+  pallets: 0,
+  odometer: 0,
+  consumption: '',
+  costPerKm: '',
+  serviceEveryKm: 30000,
+  tyres: [],
+  notes: '',
+};
+
+/** Ficha da viatura: identificação, classificação, pesos, frota, documentação e pneus */
+export function VehicleForm({ v, onClose }: { v: any; onClose: () => void }) {
+  const isNew = !v.id;
+  const [f, setF] = useState<any>({ ...NEW_VEHICLE, ...v, tyres: v.tyres ?? [] });
   const { run, busy } = useAction();
   const refresh = useTmsRefresh();
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const { data: depts = [] } = useQuery<any[]>({ queryKey: ['fleet-depts'], queryFn: () => get('/hr/p/departments'), retry: false });
+  const { data: centers = [] } = useQuery<any[]>({ queryKey: ['fleet-centers'], queryFn: () => get('/finance/cost-centers'), retry: false });
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const cat = LEGAL_CATEGORIES[f.legalCategory];
+  const catsForType = Object.entries(LEGAL_CATEGORIES).filter(([, c]) => c.types.includes(f.type));
+  const gross = Number(String(f.grossKg ?? '').replace(',', '.')) || 0;
+  const catWarn =
+    cat && gross > 0 && ((cat.min != null && gross <= cat.min) || (cat.max != null && gross > cat.max))
+      ? `Com ${gross.toLocaleString('pt-PT')} kg de peso bruto a categoria deve ser ${suggestCategory(f.type, gross)}`
+      : '';
+  const setType = (e: any) => {
+    const type = e.target.value;
+    const body = type === 'LIGEIRO' ? 'PASSAGEIROS' : type === 'REBOQUE' ? 'CAIXA_ABERTA' : f.body === 'PASSAGEIROS' ? 'FURGAO' : f.body;
+    setF({ ...f, type, legalCategory: suggestCategory(type, gross), body });
+  };
   const save = () =>
+    run(
+      async () => {
+        const s = (x: any) => (x === '' || x == null ? undefined : String(x).replace(',', '.'));
+        const i = (x: any) => (x === '' || x == null ? null : Number(x));
+        const dt = (x: any) => (x ? String(x).slice(0, 10) : null);
+        const body: any = {
+          plate: f.plate,
+          description: f.description ?? '',
+          driver: f.driver ?? '',
+          tareKg: s(f.tareKg),
+          grossKg: s(f.grossKg),
+          payloadKg: s(f.payloadKg),
+          volumeM3: s(f.volumeM3),
+          type: f.type,
+          legalCategory: f.legalCategory,
+          usage: f.usage,
+          ownership: f.ownership,
+          fuel: f.fuel,
+          body: f.body,
+          status: f.status,
+          allocation: f.allocation,
+          allocationRef: f.allocation === 'EMPRESA' ? '' : (f.allocationRef ?? ''),
+          usageRegime: f.usageRegime,
+          consumption: s(f.consumption),
+          pallets: Number(f.pallets) || 0,
+          odometer: Number(f.odometer) || 0,
+          costPerKm: s(f.costPerKm),
+          insuranceExpiry: dt(f.insuranceExpiry),
+          inspectionExpiry: dt(f.inspectionExpiry),
+          taxExpiry: dt(f.taxExpiry),
+          tachographExpiry: dt(f.tachographExpiry),
+          licenseExpiry: dt(f.licenseExpiry),
+          nextServiceKm: i(f.nextServiceKm),
+          nextServiceDate: dt(f.nextServiceDate),
+          serviceEveryKm: Number(f.serviceEveryKm) || 30000,
+          tyres: f.tyres,
+          notes: f.notes ?? '',
+        };
+        if (isNew) {
+          const r: any = await post('/tms/fleet/vehicles', body);
+          nav(`/logistica/tms/viatura-360?id=${r.id}`);
+        } else await put(`/tms/fleet/vehicles/${v.id}`, body);
+        refresh();
+        qc.invalidateQueries({ queryKey: ['vehicles'] });
+        onClose();
+      },
+      isNew ? 'Viatura criada' : 'Viatura guardada',
+    );
+  const remove = () =>
     run(async () => {
-      const s = (x: any) => (x === '' || x == null ? undefined : String(x));
-      const i = (x: any) => (x === '' || x == null ? null : Number(x));
-      const dt = (x: any) => (x ? String(x).slice(0, 10) : null);
-      await put(`/tms/fleet/vehicles/${v.id}`, {
-        type: f.type,
-        fuel: f.fuel,
-        consumption: s(f.consumption),
-        pallets: Number(f.pallets) || 0,
-        odometer: Number(f.odometer) || 0,
-        status: f.status,
-        costPerKm: s(f.costPerKm),
-        insuranceExpiry: dt(f.insuranceExpiry),
-        inspectionExpiry: dt(f.inspectionExpiry),
-        taxExpiry: dt(f.taxExpiry),
-        tachographExpiry: dt(f.tachographExpiry),
-        licenseExpiry: dt(f.licenseExpiry),
-        nextServiceKm: i(f.nextServiceKm),
-        nextServiceDate: dt(f.nextServiceDate),
-        serviceEveryKm: Number(f.serviceEveryKm) || 30000,
-        tyres: f.tyres,
-        notes: f.notes ?? '',
-      });
+      if (!confirm(`Apagar a viatura ${v.plate}? Se já tiver sido usada (guias, viagens ou registos) fica abatida e mantém o histórico.`)) return;
+      const r: any = await del(`/tms/fleet/vehicles/${v.id}`);
       refresh();
+      qc.invalidateQueries({ queryKey: ['vehicles'] });
       onClose();
-    }, 'Viatura guardada');
+      if (!r?.deleted) nav('/logistica/tms/frota');
+    }, 'Feito');
+  const refList = f.allocation === 'DEPARTAMENTO' ? depts.map((d: any) => d.name) : f.allocation === 'CENTRO_CUSTO' ? centers.map((c: any) => `${c.code} · ${c.name}`) : [];
   return (
     <Modal
       wide
-      title={`${v.plate} · ${v.description}`}
+      title={isNew ? 'Nova viatura' : `${v.plate} · ${v.description}`}
       onClose={onClose}
       footer={
-        <button className="btn primary" disabled={busy} onClick={save}>
-          Guardar
-        </button>
+        <>
+          {!isNew && (
+            <button className="btn danger ghost" disabled={busy} onClick={remove} style={{ marginRight: 'auto' }}>
+              🗑️ Apagar / abater
+            </button>
+          )}
+          <button className="btn primary" disabled={busy || !String(f.plate ?? '').trim()} onClick={save}>
+            Guardar
+          </button>
+        </>
       }
     >
-      <p className="muted small">Matrícula, cargas máximas e volume definem-se na ficha da viatura (Configurações › Viaturas). Aqui ficam os dados de frota.</p>
+      <h4>🪪 Identificação</h4>
       <div className="form-grid">
-        <Field label="Tipo">
-          <select value={f.type} onChange={set('type')}>
-            {Object.entries(VEHICLE_TYPES).map(([k, l]) => (
+        <Field label="Matrícula">
+          <input value={f.plate ?? ''} onChange={(e) => setF({ ...f, plate: e.target.value.toUpperCase() })} placeholder="AA-00-AA" autoFocus={isNew} />
+        </Field>
+        <Field label="Descrição (marca e modelo)">
+          <input value={f.description ?? ''} onChange={set('description')} placeholder="ex.: Renault Master 2.3 dCi" />
+        </Field>
+        <Field label={f.usageRegime === 'EXCLUSIVA' ? 'Utilizador / condutor (exclusiva)' : 'Condutor habitual'}>
+          <input value={f.driver ?? ''} onChange={set('driver')} />
+        </Field>
+      </div>
+
+      <h4>🏷️ Classificação</h4>
+      <div className="form-grid">
+        <Field label="Tipo de viatura">
+          <select value={f.type} onChange={setType}>
+            <Opts m={VEHICLE_TYPES} />
+          </select>
+        </Field>
+        <Field label="Categoria legal">
+          <select value={f.legalCategory} onChange={set('legalCategory')}>
+            {catsForType.map(([k, c]) => (
               <option key={k} value={k}>
-                {l}
+                {k} — {c.label}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="Energia">
+        <Field label="Utilização">
+          <select value={f.usage} onChange={set('usage')}>
+            <Opts m={USAGES} />
+          </select>
+        </Field>
+        <Field label="Propriedade">
+          <select value={f.ownership} onChange={set('ownership')}>
+            <Opts m={OWNERSHIPS} />
+          </select>
+        </Field>
+        <Field label="Motorização">
           <select value={f.fuel} onChange={set('fuel')}>
-            {Object.entries(FUELS).map(([k, l]) => (
-              <option key={k} value={k}>
-                {l}
-              </option>
-            ))}
+            <Opts m={FUELS} />
           </select>
         </Field>
-        <Field label={f.fuel === 'ELETRICO' ? 'Consumo (kWh/100 km)' : 'Consumo (L/100 km)'}>
-          <input value={f.consumption ?? ''} onChange={set('consumption')} inputMode="decimal" />
+        <Field label="Carroçaria">
+          <select value={f.body} onChange={set('body')}>
+            <Opts m={BODIES} />
+          </select>
+        </Field>
+        <Field label="Estado">
+          <select value={f.status} onChange={set('status')}>
+            <Opts m={VEHICLE_STATUS} />
+          </select>
+        </Field>
+        <Field label="Afetação">
+          <select value={f.allocation} onChange={(e) => setF({ ...f, allocation: e.target.value, allocationRef: '' })}>
+            <Opts m={ALLOCATIONS} />
+          </select>
+        </Field>
+        {f.allocation !== 'EMPRESA' && (
+          <Field label={f.allocation === 'DEPARTAMENTO' ? 'Departamento' : 'Centro de custo'}>
+            {refList.length ? (
+              <select value={f.allocationRef ?? ''} onChange={set('allocationRef')}>
+                <option value="">—</option>
+                {[...new Set([...(f.allocationRef ? [f.allocationRef] : []), ...refList])].map((x) => (
+                  <option key={x} value={x}>
+                    {x}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input value={f.allocationRef ?? ''} onChange={set('allocationRef')} />
+            )}
+          </Field>
+        )}
+        <Field label="Regime de utilização">
+          <select value={f.usageRegime} onChange={set('usageRegime')}>
+            <Opts m={USAGE_REGIMES} />
+          </select>
+        </Field>
+      </div>
+      {cat && (
+        <p className="muted small">
+          <strong>{f.legalCategory}</strong> — {cat.label}
+        </p>
+      )}
+      <CategoryLegend />
+      {catWarn && <p className="alert warn">{catWarn}.</p>}
+      {f.status === 'ABATIDA' && <p className="alert warn">Uma viatura abatida deixa de aparecer no planeamento, no picking e nas guias; o histórico mantém-se.</p>}
+      {['LEASING', 'RENTING'].includes(f.ownership) && (
+        <p className="muted small">O contrato (rendas, prazo e valor residual) regista-se em Financeiro › Ativos › Leasing e renting.</p>
+      )}
+
+      <h4>⚖️ Pesos e capacidade</h4>
+      <div className="form-grid">
+        <Field label="Tara (kg, em vazio)">
+          <input value={f.tareKg ?? ''} onChange={set('tareKg')} inputMode="decimal" />
+        </Field>
+        <Field label="Peso bruto (kg, livrete)">
+          <input value={f.grossKg ?? ''} onChange={set('grossKg')} inputMode="decimal" />
+        </Field>
+        <Field label="Carga útil (kg; vazio = bruto − tara)">
+          <input value={f.payloadKg && Number(f.payloadKg) ? f.payloadKg : ''} onChange={set('payloadKg')} inputMode="decimal" />
+        </Field>
+        <Field label="Volume (m³)">
+          <input value={f.volumeM3 ?? ''} onChange={set('volumeM3')} inputMode="decimal" />
         </Field>
         <Field label="Paletes">
           <input type="number" min={0} value={f.pallets ?? 0} onChange={set('pallets')} />
         </Field>
+      </div>
+
+      <h4>🚛 Frota</h4>
+      <div className="form-grid">
+        <Field label={f.fuel === 'ELETRICO' ? 'Consumo (kWh/100 km)' : 'Consumo (L/100 km)'}>
+          <input value={f.consumption ?? ''} onChange={set('consumption')} inputMode="decimal" />
+        </Field>
         <Field label="Conta-quilómetros">
           <input type="number" min={0} value={f.odometer ?? 0} onChange={set('odometer')} />
-        </Field>
-        <Field label="Estado">
-          <select value={f.status} onChange={set('status')}>
-            {['DISPONIVEL', 'ROTA', 'OFICINA', 'INATIVO'].map((k) => (
-              <option key={k} value={k}>
-                {tLabel(k)}
-              </option>
-            ))}
-          </select>
         </Field>
         <Field label="Custo por km (€, manutenção/desgaste)">
           <input value={f.costPerKm ?? ''} onChange={set('costPerKm')} inputMode="decimal" />
@@ -114,6 +317,10 @@ function VehicleForm({ v, onClose }: { v: any; onClose: () => void }) {
         <Field label="Próxima revisão (data)">
           <input type="date" value={f.nextServiceDate ?? ''} onChange={set('nextServiceDate')} />
         </Field>
+      </div>
+
+      <h4>📋 Documentação</h4>
+      <div className="form-grid">
         <Field label="Seguro válido até">
           <input type="date" value={f.insuranceExpiry ?? ''} onChange={set('insuranceExpiry')} />
         </Field>
@@ -246,49 +453,127 @@ export function EventForm({ vehicleId, kind = 'ABASTECIMENTO', onClose }: { vehi
   );
 }
 
-/** Lista da frota */
+/** Lista da frota: todas as viaturas da empresa (criam-se aqui) */
 export function Vehicles() {
   const nav = useNavigate();
+  const { can } = useAuth();
   const { data } = useTms<any[]>('/tms/fleet/vehicles');
   const [edit, setEdit] = useState<any>(null);
+  const [fl, setFl] = useState({ type: '', status: '', ownership: '', usage: '' });
+  const rows = (data ?? []).filter(
+    (v) => (!fl.type || v.type === fl.type) && (!fl.status || v.status === fl.status) && (!fl.ownership || v.ownership === fl.ownership) && (!fl.usage || v.usage === fl.usage),
+  );
+  const active = (data ?? []).filter((v) => v.status !== 'ABATIDA');
+  const by = (k: string, m: Record<string, string>) =>
+    Object.entries(m)
+      .map(([c, l]) => [l, active.filter((v) => v[k] === c).length] as const)
+      .filter(([, n]) => n)
+      .map(([l, n]) => `${l} ${n}`)
+      .join(' · ');
+  const filt = (k: keyof typeof fl, label: string, m: Record<string, string>) => (
+    <Field label={label}>
+      <select value={fl[k]} onChange={(e) => setFl({ ...fl, [k]: e.target.value })}>
+        <option value="">Todos</option>
+        <Opts m={m} />
+      </select>
+    </Field>
+  );
   return (
     <>
-      <PageHead title="🚛 Frota" sub="Todas as viaturas, com estado, capacidade, quilometragem, consumo e documentação. As viaturas novas criam-se em Configurações › Viaturas." />
+      <PageHead title="🚛 Frota" sub="Ficha de todas as viaturas da empresa: classificação, pesos e capacidade, quilometragem, consumo e documentação">
+        {can('MANAGER') && (
+          <button className="btn primary" onClick={() => setEdit({})}>
+            + Nova viatura
+          </button>
+        )}
+      </PageHead>
+      {data && (
+        <KpiGrid>
+          <Kpi label="Viaturas ativas" value={active.length} fmt={fmtInt} sub={by('type', VEHICLE_TYPES)} />
+          <Kpi label="Disponíveis" value={active.filter((v) => ['ATIVA', 'DISPONIVEL'].includes(v.status)).length} fmt={fmtInt} sub={by('status', VEHICLE_STATUS)} />
+          <Kpi label="Propriedade" value={active.filter((v) => v.ownership === 'PROPRIA').length} fmt={fmtInt} sub={by('ownership', OWNERSHIPS)} />
+          <Kpi label="Com alertas" value={active.filter((v) => v.alerts?.length).length} fmt={fmtInt} tone={active.some((v) => v.alerts?.length) ? 'warn' : undefined} />
+        </KpiGrid>
+      )}
+      <Bar>
+        {filt('type', 'Tipo', VEHICLE_TYPES)}
+        {filt('status', 'Estado', VEHICLE_STATUS)}
+        {filt('ownership', 'Propriedade', OWNERSHIPS)}
+        {filt('usage', 'Utilização', USAGES)}
+      </Bar>
       <DataTable
-        rows={data}
+        rows={data ? rows : undefined}
         exportTitle="Frota"
-        empty="Ainda não há viaturas. Crie-as em Configurações › Viaturas."
+        empty={can('MANAGER') ? 'Ainda não há viaturas. Use «+ Nova viatura».' : 'Ainda não há viaturas.'}
         onRow={(v: any) => nav(`/logistica/tms/viatura-360?id=${v.id}`)}
         columns={[
           { h: 'Matrícula', r: (v: any) => <strong>{v.plate}</strong> },
-          { h: 'Viatura', r: (v: any) => `${v.description} · ${VEHICLE_TYPES[v.type] ?? v.type}` },
+          { h: 'Viatura', r: (v: any) => v.description },
+          { h: 'Tipo', r: (v: any) => VEHICLE_TYPES[v.type] ?? v.type },
+          { h: 'Cat.', r: (v: any) => <span title={LEGAL_CATEGORIES[v.legalCategory]?.label}>{v.legalCategory}</span> },
+          { h: 'Utilização', r: (v: any) => USAGES[v.usage] ?? v.usage },
+          { h: 'Propriedade', r: (v: any) => OWNERSHIPS[v.ownership] ?? v.ownership },
+          { h: 'Motorização', r: (v: any) => FUELS[v.fuel] ?? v.fuel },
+          { h: 'Carroçaria', r: (v: any) => BODIES[v.body] ?? v.body },
           { h: 'Estado', r: (v: any) => <TSt s={v.status} /> },
-          { h: 'Carga útil', r: (v: any) => kgf(v.payloadKg), num: true },
-          { h: 'm³', r: (v: any) => v.volumeM3, num: true },
-          { h: 'Pal.', r: (v: any) => v.pallets, num: true },
+          {
+            h: 'Afetação',
+            r: (v: any) => (v.allocation === 'EMPRESA' ? 'Empresa' : `${ALLOCATIONS[v.allocation] ?? v.allocation}: ${v.allocationRef}`),
+          },
+          { h: 'Regime', r: (v: any) => USAGE_REGIMES[v.usageRegime] ?? v.usageRegime },
+          { h: 'Carga útil', r: (v: any) => kgf(v.payloadKg || Math.max(0, (v.grossKg || 0) - (v.tareKg || 0))), num: true },
           { h: 'Km', r: (v: any) => kmf(v.odometer), num: true },
-          { h: 'Km 30 d', r: (v: any) => kmf(v.km30), num: true },
-          { h: 'Consumo', r: (v: any) => `${n1(v.realConsumption ?? v.consumption)} ${v.fuel === 'ELETRICO' ? 'kWh' : 'L'}/100`, num: true },
-          { h: 'Revisão', r: (v: any) => (v.serviceKmLeft == null ? '—' : v.serviceKmLeft < 0 ? <span className="badge red">Passou</span> : kmf(v.serviceKmLeft)), num: true },
-          { h: 'Alertas', r: (v: any) => (v.alerts?.length ? <span className="badge orange">{v.alerts.length}</span> : '—') },
+          {
+            h: 'Alertas',
+            r: (v: any) =>
+              v.alerts?.length ? (
+                <span className="badge orange" title={v.alerts.join('\n')}>
+                  {v.alerts.length}
+                </span>
+              ) : (
+                '—'
+              ),
+          },
           {
             h: '',
-            r: (v: any) => (
-              <button
-                className="btn small ghost"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setEdit(v);
-                }}
-              >
-                ✏️
-              </button>
-            ),
+            r: (v: any) =>
+              can('MANAGER') ? (
+                <button
+                  className="btn small ghost"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setEdit(v);
+                  }}
+                >
+                  ✏️
+                </button>
+              ) : null,
           },
         ]}
       />
+      <CategoryLegend />
       {edit && <VehicleForm v={edit} onClose={() => setEdit(null)} />}
     </>
+  );
+}
+
+/** Legenda das categorias legais (Regulamento (UE) 2018/858) */
+function CategoryLegend({ open = false }: { open?: boolean }) {
+  return (
+    <details className="mt" open={open}>
+      <summary className="muted small">📖 Legenda das categorias legais (Regulamento (UE) 2018/858)</summary>
+      <table className="kv mt">
+        <tbody>
+          {Object.entries(LEGAL_CATEGORIES).map(([k, c]) => (
+            <tr key={k}>
+              <th style={{ width: 60 }}>{k}</th>
+              <td>{c.label}</td>
+              <td className="muted small">{c.types.map((t) => VEHICLE_TYPES[t]).join(', ')}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
   );
 }
 
@@ -335,6 +620,16 @@ export function Vehicle360() {
         <Loading />
       ) : (
         <>
+          <p className="muted">
+            {VEHICLE_TYPES[v.type] ?? v.type} ·{' '}
+            <span title={LEGAL_CATEGORIES[v.legalCategory]?.label}>
+              categoria {v.legalCategory} ({LEGAL_CATEGORIES[v.legalCategory]?.label.toLowerCase()})
+            </span>{' '}
+            · {BODIES[v.body] ?? v.body} · {FUELS[v.fuel] ?? v.fuel} · {USAGES[v.usage] ?? v.usage} · {OWNERSHIPS[v.ownership] ?? v.ownership} · afeta a{' '}
+            {v.allocation === 'EMPRESA' ? 'empresa' : `${(ALLOCATIONS[v.allocation] ?? '').toLowerCase()} ${v.allocationRef}`} · utilização{' '}
+            {(USAGE_REGIMES[v.usageRegime] ?? '').toLowerCase()}
+            {v.driver ? ` · ${v.driver}` : ''}
+          </p>
           <KpiGrid>
             <Kpi label="Estado" value={null} sub={<TSt s={v.status} />} />
             <Kpi

@@ -49,6 +49,11 @@ const LABELS: Record<string, string> = {
   ROTA: 'Em rota',
   OFICINA: 'Na oficina',
   INATIVO: 'Inativo',
+  ATIVA: 'Ativa',
+  EM_UTILIZACAO: 'Em utilização',
+  MANUTENCAO: 'Manutenção',
+  IMOBILIZADA: 'Imobilizada',
+  ABATIDA: 'Abatida',
   FOLGA: 'Folga',
   FERIAS: 'Férias',
   BAIXA: 'Baixa',
@@ -77,6 +82,11 @@ const COLORS: Record<string, string> = {
   ROTA: 'purple',
   OFICINA: 'red',
   INATIVO: 'grey',
+  ATIVA: 'blue',
+  EM_UTILIZACAO: 'purple',
+  MANUTENCAO: 'orange',
+  IMOBILIZADA: 'red',
+  ABATIDA: 'grey',
   FOLGA: 'grey',
   FERIAS: 'grey',
   BAIXA: 'red',
@@ -102,14 +112,55 @@ export const INCIDENTS: Record<string, string> = {
   OUTRA: 'Outra',
 };
 
+// ───── Classificação das viaturas (ficha da frota) ─────
 export const VEHICLE_TYPES: Record<string, string> = {
-  CARRINHA: 'Carrinha',
-  LIGEIRO: 'Ligeiro de mercadorias',
+  LIGEIRO: 'Ligeiro',
+  COMERCIAL: 'Comercial',
   PESADO: 'Pesado',
-  TRATOR: 'Trator + semirreboque',
-  FRIO: 'Frigorífico',
+  MOTOCICLO: 'Motociclo',
+  REBOQUE: 'Reboque',
 };
-export const FUELS: Record<string, string> = { GASOLEO: 'Gasóleo', GASOLINA: 'Gasolina', ELETRICO: 'Elétrico', HIBRIDO: 'Híbrido', GPL: 'GPL' };
+/** Categorias legais (Regulamento (UE) 2018/858): legenda, tipos a que se aplicam e peso bruto que as delimita */
+export const LEGAL_CATEGORIES: Record<string, { label: string; types: string[]; min?: number; max?: number }> = {
+  M1: { label: 'Passageiros, até 8 lugares além do condutor', types: ['LIGEIRO', 'COMERCIAL'] },
+  N1: { label: 'Mercadorias, peso bruto até 3,5 t', types: ['COMERCIAL', 'LIGEIRO'], max: 3500 },
+  N2: { label: 'Mercadorias, mais de 3,5 t e até 12 t', types: ['PESADO', 'COMERCIAL'], min: 3500, max: 12000 },
+  N3: { label: 'Mercadorias, mais de 12 t', types: ['PESADO'], min: 12000 },
+  O1: { label: 'Reboques até 0,75 t', types: ['REBOQUE'], max: 750 },
+  O2: { label: 'Reboques de 0,75 t a 3,5 t', types: ['REBOQUE'], min: 750, max: 3500 },
+  O3: { label: 'Reboques de 3,5 t a 10 t', types: ['REBOQUE'], min: 3500, max: 10000 },
+  O4: { label: 'Reboques com mais de 10 t', types: ['REBOQUE'], min: 10000 },
+  L: { label: 'Motociclos, ciclomotores e quadriciclos (L1e a L7e)', types: ['MOTOCICLO'] },
+};
+/** Categoria sugerida pelo tipo e pelo peso bruto */
+export function suggestCategory(type: string, grossKg: number): string {
+  const g = Number(grossKg) || 0;
+  if (type === 'MOTOCICLO') return 'L';
+  if (type === 'REBOQUE') return g > 10000 ? 'O4' : g > 3500 ? 'O3' : g > 750 ? 'O2' : 'O1';
+  if (type === 'LIGEIRO') return 'M1';
+  if (type === 'PESADO') return g > 12000 ? 'N3' : 'N2';
+  return g > 3500 ? 'N2' : 'N1';
+}
+export const USAGES: Record<string, string> = { ADMINISTRACAO: 'Administração', COMERCIAL: 'Comercial', DISTRIBUICAO: 'Distribuição', SERVICO: 'Serviço', PRODUCAO: 'Produção' };
+export const OWNERSHIPS: Record<string, string> = { PROPRIA: 'Própria', LEASING: 'Leasing', RENTING: 'Renting', ALUGUER: 'Aluguer' };
+export const FUELS: Record<string, string> = { GASOLINA: 'Gasolina', GASOLEO: 'Gasóleo', ELETRICO: 'Elétrica', HIBRIDO: 'Híbrida', PLUGIN: 'Híbrida plug-in', GPL: 'GPL' };
+export const BODIES: Record<string, string> = {
+  PASSAGEIROS: 'Passageiros',
+  FURGAO: 'Furgão',
+  CAIXA_ABERTA: 'Caixa aberta',
+  CAIXA_FECHADA: 'Caixa fechada',
+  FRIGORIFICA: 'Frigorífica',
+};
+export const VEHICLE_STATUS: Record<string, string> = {
+  ATIVA: 'Ativa',
+  DISPONIVEL: 'Disponível',
+  EM_UTILIZACAO: 'Em utilização',
+  MANUTENCAO: 'Manutenção',
+  IMOBILIZADA: 'Imobilizada',
+  ABATIDA: 'Abatida',
+};
+export const ALLOCATIONS: Record<string, string> = { EMPRESA: 'Empresa', DEPARTAMENTO: 'Departamento', CENTRO_CUSTO: 'Centro de custo' };
+export const USAGE_REGIMES: Record<string, string> = { EXCLUSIVA: 'Exclusiva', PARTILHADA: 'Partilhada', FROTA_COMUM: 'Frota comum' };
 export const EVENT_KINDS: Record<string, string> = {
   ABASTECIMENTO: '⛽ Abastecimento / carregamento',
   MANUTENCAO: '🔧 Manutenção / revisão',

@@ -44,16 +44,19 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
   },
 ];
 
+/** Palavras-chave extra para a pesquisa de alguns menus */
+const MENU_KEYS: Record<string, string> = {
+  '/logistica/familias': 'familias subfamilia categoria artigos',
+  '/compras/fornecedores/parceiros': 'parceiros fornecedor casa representada prefixo',
+  '/logistica/marcas': 'marcas sub-marca brand artigos',
+  '/logistica/tms/frota': 'viaturas matricula camiao carrinha frota',
+};
 /** Separadores da Configuração (também aparecem na pesquisa) */
 const SETTINGS: Array<[string, string, string?]> = [
   ['empresa', '🏢 Dados da empresa', 'nif morada logotipo'],
   ['aparencia', '🎨 Aparência', 'cor tema'],
   ['series', '🔢 Séries e ATCUD', 'numeracao documento'],
   ['iva', '💯 Taxas de IVA', 'imposto isencao'],
-  ['familias', '🗂️ Famílias de artigos', 'subfamilia categoria'],
-  ['marcas', '🏷️ Marcas', 'sub-marca brand'],
-  ['parceiros', '🤝 Parceiros', 'fornecedor'],
-  ['viaturas', '🚚 Viaturas', 'matricula camiao carrinha'],
   ['at', '🏛️ Comunicação AT', 'autoridade tributaria financas webservice'],
   ['utilizadores', '👤 Utilizadores', 'senha password acesso'],
   ['perfis', '🔐 Perfis e permissões', 'acesso'],
@@ -164,7 +167,7 @@ export function Layout() {
     const walk = (items: MenuItem[], where: string) => {
       for (const i of items) {
         if (i.children) walk(i.children, `${where} › ${i.label}`);
-        else if (i.to) out.push({ to: i.to, label: i.label, where });
+        else if (i.to) out.push({ to: i.to, label: i.label, where, keys: MENU_KEYS[i.to] });
       }
     };
     for (const g of groups) walk(g.items, g.title);

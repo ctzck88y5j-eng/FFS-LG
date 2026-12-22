@@ -246,6 +246,13 @@
       "when": 1797898486949,
       "tag": "0034_executive",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797902568865,
+      "tag": "0035_fleet_fields",
+      "breakpoints": true
     }
   ]
 }

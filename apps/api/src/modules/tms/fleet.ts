@@ -4,16 +4,48 @@ import { and, eq, sql } from 'drizzle-orm';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { addDays, todayIso } from '../../common/util';
-import { tmsDriverLogs, tmsDrivers, tmsVehicleEvents, tmsVehicles } from '../../database/schema';
+import { tmsDriverLogs, tmsDrivers, tmsVehicleEvents, tmsVehicles, vehicles } from '../../database/schema';
 import { num, r1, r2, type Row, TmsCore } from './core';
 
+export const VEHICLE_TYPES = ['LIGEIRO', 'COMERCIAL', 'PESADO', 'MOTOCICLO', 'REBOQUE'];
+/** Categorias legais (Regulamento (UE) 2018/858) com o peso bruto (kg) que as delimita */
+export const LEGAL_CATEGORIES: Record<string, { label: string; types: string[]; min?: number; max?: number }> = {
+  M1: { label: 'Passageiros, até 8 lugares além do condutor', types: ['LIGEIRO', 'COMERCIAL'] },
+  N1: { label: 'Mercadorias, peso bruto até 3,5 t', types: ['COMERCIAL', 'LIGEIRO'], max: 3500 },
+  N2: { label: 'Mercadorias, mais de 3,5 t e até 12 t', types: ['PESADO', 'COMERCIAL'], min: 3500, max: 12000 },
+  N3: { label: 'Mercadorias, mais de 12 t', types: ['PESADO'], min: 12000 },
+  O1: { label: 'Reboques até 0,75 t', types: ['REBOQUE'], max: 750 },
+  O2: { label: 'Reboques de 0,75 t a 3,5 t', types: ['REBOQUE'], min: 750, max: 3500 },
+  O3: { label: 'Reboques de 3,5 t a 10 t', types: ['REBOQUE'], min: 3500, max: 10000 },
+  O4: { label: 'Reboques com mais de 10 t', types: ['REBOQUE'], min: 10000 },
+  L: { label: 'Motociclos, ciclomotores e quadriciclos (L1e a L7e)', types: ['MOTOCICLO'] },
+};
+const STATUSES = ['ATIVA', 'DISPONIVEL', 'EM_UTILIZACAO', 'MANUTENCAO', 'IMOBILIZADA', 'ABATIDA'];
+
 class VehicleDto {
-  @IsOptional() @IsIn(['CARRINHA', 'LIGEIRO', 'PESADO', 'TRATOR', 'FRIO']) type?: string;
-  @IsOptional() @IsIn(['GASOLEO', 'GASOLINA', 'ELETRICO', 'HIBRIDO', 'GPL']) fuel?: string;
+  // dados de base (tabela vehicles)
+  @IsOptional() @IsString() @MaxLength(20) plate?: string;
+  @IsOptional() @IsString() @MaxLength(100) description?: string;
+  @IsOptional() @IsNumberString() tareKg?: string;
+  @IsOptional() @IsNumberString() grossKg?: string;
+  @IsOptional() @IsNumberString() payloadKg?: string;
+  @IsOptional() @IsNumberString() volumeM3?: string;
+  @IsOptional() @IsString() @MaxLength(100) driver?: string;
+  // classificação
+  @IsOptional() @IsIn(VEHICLE_TYPES) type?: string;
+  @IsOptional() @IsIn(Object.keys(LEGAL_CATEGORIES)) legalCategory?: string;
+  @IsOptional() @IsIn(['ADMINISTRACAO', 'COMERCIAL', 'DISTRIBUICAO', 'SERVICO', 'PRODUCAO']) usage?: string;
+  @IsOptional() @IsIn(['PROPRIA', 'LEASING', 'RENTING', 'ALUGUER']) ownership?: string;
+  @IsOptional() @IsIn(['GASOLEO', 'GASOLINA', 'ELETRICO', 'HIBRIDO', 'PLUGIN', 'GPL']) fuel?: string;
+  @IsOptional() @IsIn(['PASSAGEIROS', 'FURGAO', 'CAIXA_ABERTA', 'CAIXA_FECHADA', 'FRIGORIFICA']) body?: string;
+  @IsOptional() @IsIn(STATUSES) status?: string;
+  @IsOptional() @IsIn(['EMPRESA', 'DEPARTAMENTO', 'CENTRO_CUSTO']) allocation?: string;
+  @IsOptional() @IsString() @MaxLength(120) allocationRef?: string;
+  @IsOptional() @IsIn(['EXCLUSIVA', 'PARTILHADA', 'FROTA_COMUM']) usageRegime?: string;
+  // frota
   @IsOptional() @IsNumberString() consumption?: string;
   @IsOptional() @IsInt() @Min(0) pallets?: number;
   @IsOptional() @IsInt() @Min(0) odometer?: number;
-  @IsOptional() @IsIn(['DISPONIVEL', 'ROTA', 'OFICINA', 'INATIVO']) status?: string;
   @IsOptional() @IsNumberString() costPerKm?: string;
   @IsOptional() @IsDateString() insuranceExpiry?: string | null;
   @IsOptional() @IsDateString() inspectionExpiry?: string | null;
@@ -25,6 +57,20 @@ class VehicleDto {
   @IsOptional() @IsInt() @Min(1000) serviceEveryKm?: number;
   @IsOptional() @IsArray() tyres?: Array<Record<string, unknown>>;
   @IsOptional() @IsString() @MaxLength(2000) notes?: string;
+}
+const BASE_KEYS = ['plate', 'description', 'tareKg', 'grossKg', 'payloadKg', 'volumeM3', 'driver'] as const;
+
+/** Verifica a coerência entre tipo, categoria legal, peso bruto, afetação e regime */
+export function checkVehicle(v: Record<string, any>) {
+  const cat = LEGAL_CATEGORIES[v.legalCategory];
+  if (cat && v.type && !cat.types.includes(v.type)) throw bad(`A categoria ${v.legalCategory} (${cat.label.toLowerCase()}) não se aplica a ${String(v.type).toLowerCase()}`);
+  const gross = Number(v.grossKg) || 0;
+  if (cat && gross > 0 && ((cat.min != null && gross <= cat.min) || (cat.max != null && gross > cat.max)))
+    throw bad(`Com ${gross.toLocaleString('pt-PT')} kg de peso bruto a viatura não é ${v.legalCategory} (${cat.label.toLowerCase()})`);
+  if (Number(v.tareKg) > 0 && gross > 0 && gross < Number(v.tareKg)) throw bad('O peso bruto não pode ser inferior à tara');
+  if (v.allocation && v.allocation !== 'EMPRESA' && !String(v.allocationRef ?? '').trim())
+    throw bad(v.allocation === 'DEPARTAMENTO' ? 'Indique o departamento a que a viatura está afeta' : 'Indique o centro de custo a que a viatura está afeta');
+  if (v.usageRegime === 'EXCLUSIVA' && !String(v.driver ?? '').trim()) throw bad('Na utilização exclusiva indique o utilizador / condutor da viatura');
 }
 class VehicleEventDto {
   @IsDateString() date: string;
@@ -88,7 +134,9 @@ export class TmsFleetService {
 
   /** Garante a ficha de frota de todas as viaturas */
   private async ensure(companyId: string) {
-    await this.core.db.execute(sql`insert into tms_vehicles (vehicle_id, company_id) select id, company_id from vehicles where company_id = ${companyId} on conflict do nothing`);
+    await this.core.db.execute(
+      sql`insert into tms_vehicles (vehicle_id, company_id, status) select id, company_id, case when active then 'DISPONIVEL' else 'ABATIDA' end from vehicles where company_id = ${companyId} on conflict do nothing`,
+    );
   }
 
   async vehicles(companyId: string) {
@@ -96,7 +144,8 @@ export class TmsFleetService {
     const s = await this.core.settings(companyId);
     const rows = await this.core.rows<Row>(sql`
       select v.id, v.plate, v.description, v.tare_kg::float "tareKg", v.gross_kg::float "grossKg", v.payload_kg::float "payloadKg", v.volume_m3::float "volumeM3",
-        v.driver, v.active, tv.type, tv.fuel, tv.consumption::float consumption, tv.pallets, tv.odometer, tv.status, tv.cost_per_km::float "costPerKm",
+        v.driver, v.active, tv.type, tv.legal_category "legalCategory", tv.usage, tv.ownership, tv.body, tv.allocation, tv.allocation_ref "allocationRef",
+        tv.usage_regime "usageRegime", tv.fuel, tv.consumption::float consumption, tv.pallets, tv.odometer, tv.status, tv.cost_per_km::float "costPerKm",
         tv.insurance_expiry "insuranceExpiry", tv.inspection_expiry "inspectionExpiry", tv.tax_expiry "taxExpiry", tv.tachograph_expiry "tachographExpiry",
         tv.license_expiry "licenseExpiry", tv.next_service_km "nextServiceKm", tv.next_service_date "nextServiceDate", tv.service_every_km "serviceEveryKm",
         tv.tyres, tv.notes, ${sql.raw(VEH_DOCS.map(([c]) => `tv.${c}`).join(', '))},
@@ -141,19 +190,90 @@ export class TmsFleetService {
     return { ...v, trips, events, monthly, kpis: { km12: r1(totals.km), cost12: r2(totals.cost), costPerKm: totals.km ? r2(totals.cost / totals.km) : null } };
   }
 
-  async saveVehicle(ctx: CompanyContext, user: AuthUser, id: string, dto: VehicleDto) {
-    const [v] = await this.core.rows<Row>(sql`select id from vehicles where company_id = ${ctx.companyId} and id = ${id}`);
-    if (!v) throw notFound('Viatura');
+  private async current(companyId: string, id: string) {
+    const [v] = await this.core.rows<Row>(sql`
+      select v.plate, v.description, v.tare_kg::float "tareKg", v.gross_kg::float "grossKg", v.driver, tv.type, tv.legal_category "legalCategory",
+        tv.allocation, tv.allocation_ref "allocationRef", tv.usage_regime "usageRegime"
+      from vehicles v left join tms_vehicles tv on tv.vehicle_id = v.id where v.company_id = ${companyId} and v.id = ${id}`);
+    return v;
+  }
+
+  private async plateFree(companyId: string, plate: string, id?: string) {
+    const [dup] = await this.core.rows<Row>(
+      sql`select id from vehicles where company_id = ${companyId} and regexp_replace(upper(plate), '[^A-Z0-9]', '', 'g') = ${plate.replace(/[^A-Z0-9]/g, '')}`,
+    );
+    if (dup && dup.id !== id) throw bad(`Já existe a viatura ${plate}`);
+  }
+
+  /** Nova viatura: dados de base, classificação e frota */
+  async createVehicle(ctx: CompanyContext, user: AuthUser, dto: VehicleDto) {
+    const plate = (dto.plate ?? '').toUpperCase().trim().replace(/\s+/g, '-');
+    if (plate.length < 2) throw bad('Indique a matrícula');
+    checkVehicle({ type: 'COMERCIAL', legalCategory: 'N1', allocation: 'EMPRESA', usageRegime: 'FROTA_COMUM', ...dto });
+    await this.plateFree(ctx.companyId, plate);
+    const [v] = await this.core.db
+      .insert(vehicles)
+      .values({
+        companyId: ctx.companyId,
+        plate,
+        description: dto.description ?? '',
+        tareKg: dto.tareKg ?? '0',
+        grossKg: dto.grossKg ?? '0',
+        payloadKg: dto.payloadKg ?? '0',
+        volumeM3: dto.volumeM3 ?? '0',
+        driver: dto.driver ?? '',
+        active: dto.status !== 'ABATIDA',
+      })
+      .returning({ id: vehicles.id });
     await this.ensure(ctx.companyId);
     const set: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(dto)) if (x !== undefined) set[k] = x;
-    if (dto.odometer != null && dto.nextServiceKm === undefined) {
-      const [cur] = await this.core.rows<Row>(sql`select next_service_km, service_every_km from tms_vehicles where vehicle_id = ${id}`);
-      if (!cur?.next_service_km) set.nextServiceKm = dto.odometer + (dto.serviceEveryKm ?? cur?.service_every_km ?? 30000);
+    for (const [k, x] of Object.entries(dto)) if (x !== undefined && !(BASE_KEYS as readonly string[]).includes(k)) set[k] = x;
+    if (dto.odometer != null && dto.nextServiceKm == null) set.nextServiceKm = dto.odometer + (dto.serviceEveryKm ?? 30000);
+    if (Object.keys(set).length) await this.core.db.update(tmsVehicles).set(set).where(eq(tmsVehicles.vehicleId, v.id));
+    await this.core.log(ctx, user, 'CREATE', 'vehicle', v.id, { plate });
+    return this.vehicle360(ctx.companyId, v.id);
+  }
+
+  async saveVehicle(ctx: CompanyContext, user: AuthUser, id: string, dto: VehicleDto) {
+    const cur = await this.current(ctx.companyId, id);
+    if (!cur) throw notFound('Viatura');
+    await this.ensure(ctx.companyId);
+    checkVehicle({ ...cur, ...Object.fromEntries(Object.entries(dto).filter(([, x]) => x !== undefined)) });
+    const base: Record<string, unknown> = {};
+    const set: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(dto)) if (x !== undefined) ((BASE_KEYS as readonly string[]).includes(k) ? base : set)[k] = x;
+    if (base.plate !== undefined) {
+      base.plate = String(base.plate).toUpperCase().trim().replace(/\s+/g, '-');
+      if (String(base.plate).length < 2) throw bad('Indique a matrícula');
+      await this.plateFree(ctx.companyId, String(base.plate), id);
     }
+    if (dto.status) base.active = dto.status !== 'ABATIDA';
+    if (dto.odometer != null && dto.nextServiceKm === undefined) {
+      const [c] = await this.core.rows<Row>(sql`select next_service_km, service_every_km from tms_vehicles where vehicle_id = ${id}`);
+      if (!c?.next_service_km) set.nextServiceKm = dto.odometer + (dto.serviceEveryKm ?? c?.service_every_km ?? 30000);
+    }
+    if (Object.keys(base).length) await this.core.db.update(vehicles).set(base).where(eq(vehicles.id, id));
     if (Object.keys(set).length) await this.core.db.update(tmsVehicles).set(set).where(eq(tmsVehicles.vehicleId, id));
-    await this.core.log(ctx, user, 'UPDATE', 'vehicle', id, set);
+    await this.core.log(ctx, user, 'UPDATE', 'vehicle', id, { ...base, ...set });
     return this.vehicle360(ctx.companyId, id);
+  }
+
+  /** Apaga a viatura se nunca foi usada; caso contrário fica abatida (mantém o histórico) */
+  async removeVehicle(ctx: CompanyContext, user: AuthUser, id: string) {
+    const cur = await this.current(ctx.companyId, id);
+    if (!cur) throw notFound('Viatura');
+    const [u] = await this.core.rows<Row>(sql`select
+      (select count(*) from documents where vehicle_id = ${id}) + (select count(*) from picking_lists where vehicle_id = ${id})
+      + (select count(*) from tms_trips where vehicle_id = ${id}) + (select count(*) from tms_vehicle_events where vehicle_id = ${id}) n`);
+    if (Number(u?.n) > 0) {
+      await this.core.db.update(vehicles).set({ active: false }).where(eq(vehicles.id, id));
+      await this.core.db.update(tmsVehicles).set({ status: 'ABATIDA' }).where(eq(tmsVehicles.vehicleId, id));
+      await this.core.log(ctx, user, 'UPDATE', 'vehicle', id, { status: 'ABATIDA' });
+      return { deactivated: true };
+    }
+    await this.core.db.delete(vehicles).where(eq(vehicles.id, id));
+    await this.core.log(ctx, user, 'DELETE', 'vehicle', id, { plate: cur.plate });
+    return { deleted: true };
   }
 
   async addEvent(ctx: CompanyContext, user: AuthUser, vehicleId: string, dto: VehicleEventDto) {
@@ -183,7 +303,7 @@ export class TmsFleetService {
       }
       if (dto.kind === 'INSPECAO' && dto.nextDate) set.inspectionExpiry = dto.nextDate;
       if (dto.kind === 'SEGURO' && dto.nextDate) set.insuranceExpiry = dto.nextDate;
-      if (dto.kind === 'AVARIA') set.status = 'OFICINA';
+      if (dto.kind === 'AVARIA') set.status = 'MANUTENCAO';
       for (const k of Object.keys(set)) if (set[k] === undefined) delete set[k];
       if (Object.keys(set).length) await tx.update(tmsVehicles).set(set).where(eq(tmsVehicles.vehicleId, vehicleId));
     });
@@ -418,11 +538,11 @@ export class TmsFleetService {
   async availability(companyId: string, date: string) {
     const veh = await this.core.rows(sql`
       select v.id, v.plate, v.description, v.payload_kg::float "payloadKg", coalesce(tv.status, 'DISPONIVEL') status,
-        (select json_agg(json_build_object('id', t.id, 'number', t.number, 'status', t.status)) from tms_trips t where t.vehicle_id = v.id and t.date = ${date} and t.status <> 'ANULADA') trips
+        coalesce((select json_agg(json_build_object('id', t.id, 'number', t.number, 'status', t.status)) from tms_trips t where t.vehicle_id = v.id and t.date = ${date} and t.status <> 'ANULADA'), '[]') trips
       from vehicles v left join tms_vehicles tv on tv.vehicle_id = v.id where v.company_id = ${companyId} and v.active order by v.plate`);
     const drv = await this.core.rows(sql`
       select d.id, d.code, d.name, d.status, d.shift_start "shiftStart", d.shift_end "shiftEnd", d.license_categories "licenseCategories",
-        (select json_agg(json_build_object('id', t.id, 'number', t.number, 'status', t.status)) from tms_trips t where t.driver_id = d.id and t.date = ${date} and t.status <> 'ANULADA') trips
+        coalesce((select json_agg(json_build_object('id', t.id, 'number', t.number, 'status', t.status)) from tms_trips t where t.driver_id = d.id and t.date = ${date} and t.status <> 'ANULADA'), '[]') trips
       from tms_drivers d where d.company_id = ${companyId} and d.active order by d.code`);
     return { vehicles: veh, drivers: drv };
   }
@@ -463,6 +583,15 @@ export class TmsFleetController {
   }
   @Get('vehicles/:id') vehicle(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.vehicle360(c.companyId, id);
+  }
+  @Get('vehicle-options') vehicleOptions() {
+    return { categories: LEGAL_CATEGORIES };
+  }
+  @Post('vehicles') @Roles('MANAGER') createVehicle(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: VehicleDto) {
+    return this.svc.createVehicle(c, u, dto);
+  }
+  @Delete('vehicles/:id') @Roles('MANAGER') removeVehicle(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.removeVehicle(c, u, id);
   }
   @Put('vehicles/:id') saveVehicle(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: VehicleDto) {
     return this.svc.saveVehicle(c, u, id, dto);

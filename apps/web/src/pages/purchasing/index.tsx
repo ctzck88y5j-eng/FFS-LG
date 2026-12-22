@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { Navigate, Route, useLocation } from 'react-router-dom';
 import { lazyNamed } from '../../lib/lazy';
 
+const mSettings = () => import('../Settings');
+const PartnersCrud = lazyNamed(mSettings, 'PartnersCrud');
 const mPurchasesAnalytics = () => import('../analytics/PurchasesAnalytics');
 const PurchasesAnalytics = lazyNamed(mPurchasesAnalytics, 'PurchasesAnalytics');
 const mPurchases = () => import('../Purchases');
@@ -69,6 +71,7 @@ export const PURCHASING: Group[] = [
     label: '🏭 Fornecedores',
     items: [
       { path: 'fornecedores', label: '🪪 Ficha de fornecedor', element: <SupplierList /> },
+      { path: 'fornecedores/parceiros', label: '🤝 Parceiros', element: <PartnersCrud /> },
       { path: 'fornecedores/catalogos', label: '📒 Catálogos e tabelas de preços', element: <SupplierCatalog /> },
       { path: 'fornecedores/condicoes', label: '🤝 Condições comerciais', element: <SupplierConditions /> },
       { path: 'fornecedores/avaliacao', label: '⭐ Avaliação de fornecedores', element: <SupplierEvaluation /> },

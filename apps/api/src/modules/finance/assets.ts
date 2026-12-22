@@ -7,7 +7,7 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from 
 import { bad, notFound } from '../../common/errors';
 import { todayIso } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { fixedAssets, leases, vehicles } from '../../database/schema';
+import { fixedAssets, leases, tmsVehicles, vehicles } from '../../database/schema';
 import { addMonths } from './calc';
 import { r2 } from './ledger';
 
@@ -263,18 +263,29 @@ export class AssetsService {
     const vs = await this.db.select().from(vehicles).where(eq(vehicles.companyId, companyId)).orderBy(asc(vehicles.plate));
     const assets = (await this.list(companyId, todayIso())).items;
     const ls = await this.listLeases(companyId);
-    return vs.map((v) => ({
-      ...v,
-      assets: assets.filter((a) => a.vehicleId === v.id).map((a) => ({ id: a.id, code: a.code, value: n(a.value), netBook: a.netBook })),
-      leases: ls.filter((l) => l.vehicleId === v.id).map((l) => ({ id: l.id, kind: l.kind, monthly: n(l.monthly), endDate: l.endDate, remaining: l.remaining })),
-      ownership: assets.some((a) => a.vehicleId === v.id)
+    // propriedade indicada na ficha da viatura (Logística › TMS › Gestão de frota)
+    const fleet = await this.db
+      .select({ id: tmsVehicles.vehicleId, ownership: tmsVehicles.ownership, status: tmsVehicles.status })
+      .from(tmsVehicles)
+      .where(eq(tmsVehicles.companyId, companyId));
+    const OWN: Record<string, string> = { PROPRIA: 'Própria', LEASING: 'Leasing', RENTING: 'Renting', ALUGUER: 'Aluguer' };
+    return vs.map((v) => {
+      const f = fleet.find((x) => x.id === v.id);
+      const derived = assets.some((a) => a.vehicleId === v.id)
         ? 'Própria'
         : ls.some((l) => l.vehicleId === v.id)
           ? ls.find((l) => l.vehicleId === v.id)!.kind === 'LEASING'
             ? 'Leasing'
             : 'Renting'
-          : '—',
-    }));
+          : '—';
+      return {
+        ...v,
+        status: f?.status ?? null,
+        assets: assets.filter((a) => a.vehicleId === v.id).map((a) => ({ id: a.id, code: a.code, value: n(a.value), netBook: a.netBook })),
+        leases: ls.filter((l) => l.vehicleId === v.id).map((l) => ({ id: l.id, kind: l.kind, monthly: n(l.monthly), endDate: l.endDate, remaining: l.remaining })),
+        ownership: f ? (OWN[f.ownership] ?? derived) : derived,
+      };
+    });
   }
 }
 

@@ -2990,16 +2990,29 @@ export const tmsVehicles = pgTable('tms_vehicles', {
   companyId: uuid('company_id')
     .notNull()
     .references(() => companies.id, { onDelete: 'cascade' }),
-  /** CARRINHA, LIGEIRO, PESADO, TRATOR, FRIO */
-  type: varchar('type', { length: 12 }).notNull().default('CARRINHA'),
-  /** GASOLEO, GASOLINA, ELETRICO, HIBRIDO, GPL */
+  /** Tipo de viatura: LIGEIRO, COMERCIAL, PESADO, MOTOCICLO, REBOQUE */
+  type: varchar('type', { length: 12 }).notNull().default('COMERCIAL'),
+  /** Categoria legal (Regulamento (UE) 2018/858): M1, N1, N2, N3, O1 a O4, L */
+  legalCategory: varchar('legal_category', { length: 3 }).notNull().default('N1'),
+  /** Utilização: ADMINISTRACAO, COMERCIAL, DISTRIBUICAO, SERVICO, PRODUCAO */
+  usage: varchar('usage', { length: 14 }).notNull().default('DISTRIBUICAO'),
+  /** Propriedade: PROPRIA, LEASING, RENTING, ALUGUER */
+  ownership: varchar('ownership', { length: 10 }).notNull().default('PROPRIA'),
+  /** Motorização: GASOLINA, GASOLEO, ELETRICO, HIBRIDO, PLUGIN, GPL */
   fuel: varchar('fuel', { length: 10 }).notNull().default('GASOLEO'),
+  /** Carroçaria: PASSAGEIROS, FURGAO, CAIXA_ABERTA, CAIXA_FECHADA, FRIGORIFICA */
+  body: varchar('body', { length: 14 }).notNull().default('FURGAO'),
+  /** Afetação: EMPRESA, DEPARTAMENTO, CENTRO_CUSTO (+ qual) */
+  allocation: varchar('allocation', { length: 14 }).notNull().default('EMPRESA'),
+  allocationRef: varchar('allocation_ref', { length: 120 }).notNull().default(''),
+  /** Regime de utilização: EXCLUSIVA, PARTILHADA, FROTA_COMUM */
+  usageRegime: varchar('usage_regime', { length: 12 }).notNull().default('FROTA_COMUM'),
   /** Consumo médio: L/100 km (ou kWh/100 km nos elétricos) */
   consumption: numeric('consumption', { precision: 6, scale: 2 }).notNull().default('0'),
   pallets: integer('pallets').notNull().default(0),
   odometer: integer('odometer').notNull().default(0),
-  /** DISPONIVEL, ROTA, OFICINA, INATIVO */
-  status: varchar('status', { length: 10 }).notNull().default('DISPONIVEL'),
+  /** Estado: ATIVA, DISPONIVEL, EM_UTILIZACAO, MANUTENCAO, IMOBILIZADA, ABATIDA */
+  status: varchar('status', { length: 14 }).notNull().default('DISPONIVEL'),
   costPerKm: numeric('cost_per_km', { precision: 8, scale: 3 }).notNull().default('0'),
   /** Validade do seguro, IPO, IUC, tacógrafo, licença comunitária */
   insuranceExpiry: date('insurance_expiry', { mode: 'string' }),
