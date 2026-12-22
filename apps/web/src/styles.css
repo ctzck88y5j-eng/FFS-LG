@@ -3013,3 +3013,195 @@ pre.xml {
   padding: 10px;
   border-radius: 6px;
 }
+
+/* ── manual de instruções ── */
+.manual {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 24px;
+  align-items: start;
+}
+.manual-nav {
+  position: sticky;
+  top: 112px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.manual-nav nav {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.manual-nav-item {
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 12px;
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+}
+.manual-nav-item:last-child {
+  border-bottom: 0;
+}
+.manual-nav-item:hover {
+  background: var(--page);
+}
+.manual-nav-item.active {
+  background: var(--primary-bg);
+  color: var(--primary-d);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.manual-print-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.manual-content {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 24px 32px 32px;
+  max-width: 860px;
+  line-height: 1.6;
+}
+.manual-module h2 {
+  margin: 0 0 6px;
+  font-size: 26px;
+  color: var(--dark);
+}
+.manual-module h3 {
+  margin: 28px 0 6px;
+  font-size: 18px;
+  color: var(--primary-d);
+  scroll-margin-top: 120px;
+}
+.manual-intro {
+  font-size: 16px;
+  color: var(--text-2);
+}
+.manual-module ol,
+.manual-module ul {
+  padding-left: 22px;
+}
+.manual-module li {
+  margin: 4px 0;
+}
+.manual-note {
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  margin: 10px 0;
+}
+.manual-note.tip {
+  background: var(--primary-bg);
+}
+.manual-note.warn {
+  background: #fff4e0;
+  border-left: 3px solid var(--yellow);
+}
+.manual-path {
+  font-size: 14px;
+  color: var(--text-2);
+}
+.manual-toc-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 14px;
+  padding-bottom: 14px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.manual-pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 32px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.manual-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+  font: inherit;
+  cursor: pointer;
+}
+.manual-print {
+  display: none;
+}
+@media (max-width: 820px) {
+  .manual {
+    grid-template-columns: 1fr;
+  }
+  .manual-nav {
+    position: static;
+  }
+  .manual-content {
+    padding: 18px;
+  }
+}
+@media print {
+  body.printing-manual {
+    background: #fff !important;
+  }
+  body.printing-manual > *:not(.manual-print) {
+    display: none !important;
+  }
+  body.printing-manual > .manual-print {
+    display: block;
+    color: #000;
+    font-size: 11pt;
+    line-height: 1.5;
+  }
+  .manual-print .manual-module {
+    break-before: page;
+  }
+  .manual-print .manual-module h3 {
+    break-after: avoid;
+  }
+  .manual-print .manual-note,
+  .manual-print li {
+    break-inside: avoid;
+  }
+  .manual-cover {
+    text-align: center;
+    padding-top: 30vh;
+  }
+  .manual-cover h1 {
+    font-size: 40pt;
+    margin: 8px 0;
+    color: var(--dark);
+  }
+  .manual-cover-logo {
+    font-size: 60pt;
+  }
+  .manual-cover-sub {
+    font-size: 16pt;
+  }
+  .manual-cover-ver {
+    color: #555;
+  }
+  .manual-toc {
+    break-before: page;
+  }
+  .manual-toc ol ol {
+    font-size: 10pt;
+    color: #444;
+  }
+  @page {
+    margin: 18mm 16mm;
+  }
+}

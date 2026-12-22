@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth';
 import { n2 } from '../lib/format';
 import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction, useForm } from '../components/ui';
 import { ProfilesTab, UsersTab } from './settings/Users';
+import { ManualTab } from './settings/Manual';
 import { currentTheme, setTheme, THEMES, type ThemeId } from '../lib/theme';
 
 type Tab =
@@ -23,10 +24,11 @@ type Tab =
   | 'familias'
   | 'parceiros'
   | 'viaturas'
-  | 'at';
+  | 'at'
+  | 'manual';
 
 export function Settings() {
-  const { can } = useAuth();
+  const { can, company } = useAuth();
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'empresa';
   if ((tab as string) === 'vendedores') return <Navigate to="/rh?tab=colaboradores" replace />;
@@ -53,9 +55,11 @@ export function Settings() {
           ['importar', 'Importar / exportar'],
           ['auditoria', 'Registo de atividade'],
           ['testes', 'Empresa de testes'],
+          ['manual', '📖 Manual'],
         ]}
       />
-      {!can('MANAGER') && <div className="alert">Só pode consultar. Alterações exigem perfil de gestor ou administrador.</div>}
+      {!can('MANAGER') && tab !== 'manual' && <div className="alert">Só pode consultar. Alterações exigem perfil de gestor ou administrador.</div>}
+      {tab === 'manual' && <ManualTab company={company?.name} />}
       {tab === 'empresa' && <CompanyTab />}
       {tab === 'aparencia' && <AppearanceTab />}
       {tab === 'testes' && <SandboxTab />}
