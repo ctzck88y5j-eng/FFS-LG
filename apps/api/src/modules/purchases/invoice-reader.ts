@@ -16,7 +16,7 @@ import { and, eq, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { bad } from '../../common/errors';
 import { type Database, InjectDb } from '../../database/database.module';
-import { products, purchaseDocuments, supplierProducts, suppliers } from '../../database/schema';
+import { products, purchaseDocuments, supplierProducts, suppliers, taxRates } from '../../database/schema';
 import { type ParsedQr, parseQrCodeString } from '../sales/fiscal/qrcode';
 
 const MODEL = 'claude-opus-5-5';
@@ -161,6 +161,28 @@ export class InvoiceReaderService {
     return !!process.env.ANTHROPIC_API_KEY;
   }
 
+  /**
+   * Artigo genérico (serviço, sem stock) para lançar uma fatura pelos totais por taxa de IVA,
+   * quando as linhas não são lidas. Criado na primeira utilização.
+   */
+  async genericItem(companyId: string) {
+    const code = 'COMPRAS-DIV';
+    const [cur] = await this.db
+      .select({ id: products.id, code: products.code, description: products.description })
+      .from(products)
+      .where(and(eq(products.companyId, companyId), eq(products.code, code)));
+    if (cur) return cur;
+    const [rate] = await this.db
+      .select({ id: taxRates.id })
+      .from(taxRates)
+      .where(and(eq(taxRates.companyId, companyId), eq(taxRates.code, 'NOR'), eq(taxRates.region, 'PT')));
+    const [row] = await this.db
+      .insert(products)
+      .values({ companyId, code, description: 'Compras diversas (fatura lançada pelos totais)', type: 'S', unit: 'UN', trackStock: false, taxRateId: rate?.id ?? null } as never)
+      .returning({ id: products.id, code: products.code, description: products.description });
+    return row;
+  }
+
   private anthropic() {
     if (!this.client) this.client = new Anthropic({ timeout: 120_000 });
     return this.client;
@@ -260,7 +282,7 @@ export class InvoiceReaderService {
       const missing = lines.filter((l) => !l.productId).length;
       if (missing) warnings.push(`${missing} linha(s) sem artigo correspondente: escolha o artigo em cada uma.`);
     } else if (qr && !this.aiAvailable && !transport) {
-      warnings.push('As linhas não são lidas automaticamente: falta configurar a chave da API Claude (ANTHROPIC_API_KEY). Os totais do QR servem para conferir.');
+      warnings.push('As linhas não são lidas automaticamente: falta configurar a chave da API Claude (ANTHROPIC_API_KEY). Pode lançar pelos totais da fatura (botão abaixo) ou escolher os artigos nas linhas.');
     }
 
     const expected = qr ? { taxes: qr.taxes, grossTotal: qr.grossTotal } : ai?.grossTotal != null ? { taxes: [], grossTotal: new Decimal(ai.grossTotal).toFixed(2) } : null;

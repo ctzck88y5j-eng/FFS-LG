@@ -26,6 +26,8 @@ class PurchaseLineDto {
   @IsOptional() @IsNumberString() unitCost?: string;
   @IsOptional() @IsNumberString() discountPct?: string;
   @IsOptional() @IsNumberString() taxPercentage?: string;
+  /** IVA da linha tal como está na fatura (acerto de arredondamento do fornecedor, até 0,05 € ou 0,2 %) */
+  @IsOptional() @IsNumberString() taxAmount?: string;
   @IsOptional() @IsUUID() originLineId?: string | null;
   @IsOptional() @IsNumberString() documentQuantity?: string | null;
   @IsOptional() @IsIn(['', ...DIFFERENCE_REASONS]) differenceReason?: string;
@@ -84,6 +86,10 @@ export class PurchasesController {
   /** Lê uma fatura de fornecedor (QR da AT e, se configurado, linhas pelo Claude). Não grava nada. */
   @Get('read-invoice') readStatus() {
     return { aiAvailable: this.reader.aiAvailable };
+  }
+  /** Artigo genérico para lançar pelos totais do QR (uma linha por taxa de IVA) */
+  @Post('read-invoice/generic-item') genericItem(@Company() c: CompanyContext) {
+    return this.reader.genericItem(c.companyId);
   }
   @Post('read-invoice') read(@Company() c: CompanyContext, @Body() dto: ReadInvoiceDto) {
     return this.reader.read(c.companyId, dto);

@@ -1141,18 +1141,16 @@ export class ProcurementService {
         if (Number(l.unitCost) < 0 || d < 0 || d > 100) throw bad('Preço ou desconto inválido');
       }
       if (valid.length)
-        await tx
-          .insert(purchaseRfqQuoteLines)
-          .values(
-            valid.map((l) => ({
-              companyId: ctx.companyId,
-              quoteId: quote!.id,
-              rfqLineId: l.rfqLineId,
-              unitCost: s6(dec(l.unitCost)),
-              discountPct: s2(dec(l.discountPct ?? 0)),
-              available: l.available ?? true,
-            })),
-          );
+        await tx.insert(purchaseRfqQuoteLines).values(
+          valid.map((l) => ({
+            companyId: ctx.companyId,
+            quoteId: quote!.id,
+            rfqLineId: l.rfqLineId,
+            unitCost: s6(dec(l.unitCost)),
+            discountPct: s2(dec(l.discountPct ?? 0)),
+            available: l.available ?? true,
+          })),
+        );
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'purchase_rfq', entityId: rfqId, data: { supplierId, status: dto.status } }, tx);
     });
     return this.rfq(ctx.companyId, rfqId);

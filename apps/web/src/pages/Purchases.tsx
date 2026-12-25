@@ -389,6 +389,8 @@ type PLine = {
   scanned?: boolean;
   /** Receção: quantidade que vinha na guia (a recebida é `quantity`) */
   docQty?: string;
+  /** IVA da linha como vem na fatura (totais do QR): acerta os arredondamentos do fornecedor */
+  taxAmount?: string;
   reason?: string;
   note?: string;
 };
@@ -587,6 +589,27 @@ export function PurchaseForm() {
       setScan({ ...scan, supplier: { id: sup.id, name, taxId: scan.supplierTaxId }, warnings: scan.warnings.filter((w) => !w.includes('ainda não existe')) });
     }, 'Fornecedor criado');
 
+  /** Sem linhas lidas: lança o que falta por taxa de IVA (totais do QR) num artigo genérico de serviço, sem stock */
+  const fillFromTotals = (missing: Array<{ rate: number; base: number; tax?: number }>) =>
+    run(async () => {
+      const item = await post<{ id: string; code: string; description: string }>('/purchases/read-invoice/generic-item', {});
+      const add: PLine[] = missing
+        .filter((m) => Math.abs(m.base) >= 0.01)
+        .map((m) => ({
+          ...emptyPLine(),
+          key: pKey++,
+          product: { id: item.id, code: item.code, description: item.description } as ProductRef,
+          productId: item.id,
+          description: `Compras diversas — IVA ${m.rate}% (fatura ${ref || scan?.reference || ''})`.trim(),
+          quantity: '1',
+          unitCost: m.base.toFixed(2),
+          discountPct: '0',
+          taxPercentage: String(m.rate),
+          taxAmount: m.tax != null ? m.tax.toFixed(2) : undefined,
+          scanned: true,
+        }));
+      setLines((ls) => [...ls.filter((l) => l.productId), ...add, emptyPLine()]);
+    }, 'Linhas preenchidas com os totais da fatura');
   const setLine = (key: number, patch: Partial<PLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const pick = (key: number, p: ProductRef | null) => {
     if (!p) return;
@@ -616,7 +639,9 @@ export function PurchaseForm() {
     .filter((l) => l.productId)
     .map((l) => {
       const net = Math.round(Number(l.quantity || 0) * Number(l.unitCost) * (1 - Number(l.discountPct) / 100) * 100) / 100;
-      return { ...l, net, tax: Math.round(net * Number(l.taxPercentage)) / 100 };
+      const calcTax = Math.round(net * Number(l.taxPercentage)) / 100;
+      const tax = l.taxAmount != null && Math.abs(Number(l.taxAmount) - calcTax) <= Math.max(0.05, Math.abs(calcTax) * 0.002) ? Number(l.taxAmount) : calcTax;
+      return { ...l, net, tax };
     });
   const net = calc.reduce((s, l) => s + l.net, 0);
   const tax = calc.reduce((s, l) => s + l.tax, 0);
@@ -644,6 +669,7 @@ export function PurchaseForm() {
         unit: l.unit || undefined,
         discountPct: l.discountPct,
         taxPercentage: l.taxPercentage,
+        taxAmount: l.taxAmount || undefined,
         originLineId: l.originLineId || undefined,
         ...(isVGR && l.docQty !== undefined && l.docQty !== ''
           ? { documentQuantity: String(Number(l.docQty)), differenceReason: differs(l) ? (l.reason ?? '') : '', differenceNote: differs(l) ? (l.note ?? '') : '' }
@@ -744,7 +770,9 @@ export function PurchaseForm() {
         </Modal>
       )}
       {scanning && <div className="sim-banner">{scanning}</div>}
-      {scan && <ScanPanel transport={isVGR} scan={scan} lines={calc} onCreateSupplier={createScannedSupplier} onClose={() => setScan(null)} busy={busy} />}
+      {scan && (
+        <ScanPanel transport={isVGR} scan={scan} lines={calc} onCreateSupplier={createScannedSupplier} onFillTotals={fillFromTotals} onClose={() => setScan(null)} busy={busy} />
+      )}
       {(isInvoice || type === 'VNC') && !file && !manual && !scan && !scanning && (
         <div className="card entry-choice">
           <h3 style={{ marginTop: 0 }}>Como quer registar {type === 'VNC' ? 'a nota de crédito' : 'a fatura'}?</h3>
@@ -1584,6 +1612,7 @@ function ScanPanel({
   scan,
   lines,
   onCreateSupplier,
+  onFillTotals,
   onClose,
   busy,
   transport,
@@ -1592,6 +1621,7 @@ function ScanPanel({
   scan: ReadResult;
   lines: Array<{ net: number; tax: number; taxPercentage: string }>;
   onCreateSupplier: () => void;
+  onFillTotals?: (missing: Array<{ rate: number; base: number; tax?: number }>) => void;
   onClose: () => void;
   busy: boolean;
 }) {
@@ -1601,9 +1631,11 @@ function ScanPanel({
   const expected = scan.expected ? Number(scan.expected.grossTotal) : null;
   const diff = expected == null ? null : Math.round((expected - gross) * 100) / 100;
   const byRate = new Map<number, number>();
+  const taxByRate = new Map<number, number>();
   for (const t of scan.expected?.taxes ?? []) {
     const rate = QR_RATES[t.region]?.[t.code] ?? 0;
     byRate.set(rate, (byRate.get(rate) ?? 0) + Number(t.base));
+    taxByRate.set(rate, (taxByRate.get(rate) ?? 0) + Number(t.tax || 0));
   }
   const linesByRate = new Map<number, number>();
   for (const l of lines) linesByRate.set(Number(l.taxPercentage), (linesByRate.get(Number(l.taxPercentage)) ?? 0) + l.net);
@@ -1644,6 +1676,28 @@ function ScanPanel({
                 );
               })}
             </ul>
+          )}
+          {byRate.size > 0 && diff !== 0 && onFillTotals && !transport && (
+            <div style={{ marginTop: 8 }}>
+              <button
+                className="btn primary"
+                disabled={busy}
+                onClick={() =>
+                  onFillTotals(
+                    [...byRate.entries()].map(([rate, base]) => {
+                      const got = linesByRate.get(rate) ?? 0;
+                      // sem linhas nesta taxa: o IVA da linha é o da fatura (acerta os arredondamentos do fornecedor)
+                      return { rate, base: Math.round((base - got) * 100) / 100, tax: got === 0 ? taxByRate.get(rate) : undefined };
+                    }),
+                  )
+                }
+              >
+                Lançar pelos totais da fatura (uma linha por taxa de IVA)
+              </button>
+              <div className="muted small" style={{ marginTop: 4 }}>
+                Usa o artigo «Compras diversas» (serviço, sem stock). Para dar entrada de artigos em stock, escolha-os nas linhas.
+              </div>
+            </div>
           )}
         </div>
       )}

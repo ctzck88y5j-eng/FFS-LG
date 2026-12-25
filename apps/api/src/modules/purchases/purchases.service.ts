@@ -54,6 +54,8 @@ export interface PurchaseLineInput {
   unitCost?: string;
   discountPct?: string;
   taxPercentage?: string;
+  /** IVA da linha como vem na fatura: aceite se diferir do calculado até 0,05 € ou 0,2 % (arredondamentos do fornecedor) */
+  taxAmount?: string;
   originLineId?: string | null;
   /** Receção: quantidade indicada no documento de transporte; `quantity` é a recebida */
   documentQuantity?: string | null;
@@ -84,14 +86,26 @@ export interface PurchaseInput {
 }
 
 /** Totais de compra: líquido por linha arredondado a 2 casas; IVA por linha. */
-export function purchaseTotals(lines: Array<{ quantity: Decimal.Value; unitCost: Decimal.Value; discountPct: Decimal.Value; taxPercentage: Decimal.Value }>) {
+export function purchaseTotals(
+  lines: Array<{ quantity: Decimal.Value; unitCost: Decimal.Value; discountPct: Decimal.Value; taxPercentage: Decimal.Value; taxAmount?: Decimal.Value | null }>,
+) {
   let net = new Decimal(0);
   let tax = new Decimal(0);
   let discount = new Decimal(0);
   const out = lines.map((l) => {
     const gross = dec(l.quantity).mul(l.unitCost);
     const lineNet = gross.mul(new Decimal(100).minus(l.discountPct)).div(100).toDecimalPlaces(2);
-    const lineTax = lineNet.mul(l.taxPercentage).div(100).toDecimalPlaces(2);
+    let lineTax = lineNet.mul(l.taxPercentage).div(100).toDecimalPlaces(2);
+    // IVA indicado na fatura (o fornecedor arredonda linha a linha): aceite com tolerância de 0,05 € ou 0,2 %
+    if (
+      l.taxAmount != null &&
+      l.taxAmount !== '' &&
+      dec(l.taxAmount)
+        .minus(lineTax)
+        .abs()
+        .lte(Decimal.max(0.05, lineTax.abs().mul(0.002)))
+    )
+      lineTax = dec(l.taxAmount).toDecimalPlaces(2);
     net = net.plus(lineNet);
     tax = tax.plus(lineTax);
     discount = discount.plus(gross.toDecimalPlaces(2).minus(lineNet));
@@ -341,6 +355,7 @@ export class PurchasesService {
           unitCost,
           discountPct,
           taxPercentage,
+          taxAmount: l.taxAmount ?? null,
           description: (l.description || p.description).slice(0, 200),
           originLine,
           docQty: isReception ? docQty : null,
@@ -348,7 +363,9 @@ export class PurchasesService {
           note: differs ? (l.differenceNote ?? '').trim().slice(0, 200) : '',
         };
       });
-      const totals = purchaseTotals(prepared.map((l) => ({ quantity: l.qty, unitCost: l.unitCost, discountPct: l.discountPct, taxPercentage: l.taxPercentage })));
+      const totals = purchaseTotals(
+        prepared.map((l) => ({ quantity: l.qty, unitCost: l.unitCost, discountPct: l.discountPct, taxPercentage: l.taxPercentage, taxAmount: l.taxAmount })),
+      );
 
       // NC de fornecedor: crédito limitado ao valor da fatura de origem
       let creditApplied = new Decimal(0);
