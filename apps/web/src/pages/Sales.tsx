@@ -188,6 +188,8 @@ export function DocumentForm() {
   const [paymentMethod, setPaymentMethod] = useState('NU');
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
+  const [customerOrderRef, setCustomerOrderRef] = useState('');
+  const [dueDate, setDueDate] = useState('');
   const [returnToStock, setReturnToStock] = useState(true);
   const [origin, setOrigin] = useState<{ id: string; fullNumber: string } | null>(null);
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
@@ -257,6 +259,7 @@ export function DocumentForm() {
       if (tpl.carrierId) setCarrierId(tpl.carrierId);
       if (tpl.shipTo) setShipTo({ address: tpl.shipTo.address ?? '', postalCode: tpl.shipTo.postalCode ?? '', city: tpl.shipTo.city ?? '' });
       setSalespersonId(tpl.salespersonId ?? '');
+      setCustomerOrderRef(tpl.customerOrderRef ?? '');
       if (tpl.originDocumentId) setOrigin({ id: src.id, fullNumber: src.fullNumber });
       setLines(
         tpl.lines.map((l: any) => {
@@ -385,6 +388,8 @@ export function DocumentForm() {
       reason: reason || undefined,
       paymentMethod: paid ? paymentMethod : undefined,
       notes: notes || undefined,
+      customerOrderRef: customerOrderRef.trim() || undefined,
+      dueDate: ['FT', 'ND'].includes(type) && dueDate ? dueDate : undefined,
       returnToStock: type === 'NC' ? returnToStock : undefined,
       lines: calc.map((l) => ({
         productId: l.productId,
@@ -554,6 +559,14 @@ export function DocumentForm() {
               ))}
             </select>
           </Field>
+          <Field label="V/ ordem de compra (n.º do cliente)">
+            <input value={customerOrderRef} maxLength={60} placeholder="Ex.: PO-2026-0153" onChange={(e) => setCustomerOrderRef(e.target.value)} />
+          </Field>
+          {['FT', 'ND'].includes(type) && (
+            <Field label="Vencimento">
+              <input type="date" value={dueDate} min={date} title="Vazio = segundo o prazo de pagamento do cliente" onChange={(e) => setDueDate(e.target.value)} />
+            </Field>
+          )}
           <Field label="Armazém">
             <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
               <option value="">Por omissão</option>
@@ -971,10 +984,19 @@ export function DocumentView() {
           )}
         </div>
         <div className="card">
-          <h3>Datas</h3>
+          <h3>Dados do documento</h3>
           <div>Data: {dmy(d.date)}</div>
-          {d.dueDate && <div>Vencimento: {dmy(d.dueDate)}</div>}
+          {d.dueDate && (
+            <div>
+              Vencimento: <strong>{dmy(d.dueDate)}</strong>
+            </div>
+          )}
           {d.paymentMethod && <div>Pagamento: {PAYMENT[d.paymentMethod]}</div>}
+          {d.customerCode && <div>N.º de cliente: {d.customerCode}</div>}
+          {d.salespersonName && <div>Vendedor: {d.salespersonName}</div>}
+          {d.orderNumbers?.length > 0 && d.documentType !== 'NE' && <div>N/ encomenda: {d.orderNumbers.join(', ')}</div>}
+          {d.customerOrderRefs?.length > 0 && <div>V/ ordem de compra: {d.customerOrderRefs.join(', ')}</div>}
+          {d.guideNumbers?.length > 0 && <div>Guia(s): {d.guideNumbers.join(', ')}</div>}
           {d.origin && (
             <div>
               Origem: <Link to={`/vendas/documentos/${d.origin.id}`}>{d.origin.fullNumber}</Link>

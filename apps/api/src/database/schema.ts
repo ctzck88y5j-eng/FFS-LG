@@ -791,6 +791,8 @@ export const documents = pgTable(
     sourceBilling: varchar('source_billing', { length: 1 }).notNull().default('P'),
     /** Documento manual recuperado: tipo + M/D + série/número do original (ex.: «FTM abc/00995») */
     manualRef: varchar('manual_ref', { length: 60 }),
+    /** N.º da ordem de compra / encomenda do cliente (referência do cliente) */
+    customerOrderRef: varchar('customer_order_ref', { length: 60 }).notNull().default(''),
     /** Impressões: a primeira é o original; as seguintes levam «2.ª via» */
     printCount: integer('print_count').notNull().default(0),
     firstPrintedAt: timestamp('first_printed_at', { withTimezone: true }),

@@ -57,6 +57,7 @@ class IssueDocumentDto {
   @IsOptional() @IsUUID() originDocumentId?: string | null;
   @IsOptional() @IsString() @MaxLength(200) reason?: string;
   @IsOptional() @IsIn(Object.keys(PAYMENT_METHODS)) paymentMethod?: string;
+  @IsOptional() @IsString() @MaxLength(60) customerOrderRef?: string;
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsBoolean() returnToStock?: boolean;
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => LineDto) lines: LineDto[];

@@ -17,6 +17,7 @@ import {
   customerCreditMoves,
   customerCredits,
   customerSites,
+  salespeople,
   customerPrices,
   carriers,
   vehicles,
@@ -86,6 +87,8 @@ export interface IssueDocumentInput {
   reason?: string;
   paymentMethod?: string;
   notes?: string;
+  /** N.º da ordem de compra do cliente */
+  customerOrderRef?: string;
   /** NC: devolve as quantidades ao stock (devolução de mercadoria). Por omissão: sim. */
   returnToStock?: boolean;
   /** FR/FS: conta de tesouraria onde entra o valor */
@@ -225,7 +228,44 @@ export class DocumentsService {
     const [vehicle] = d.vehicleId ? await tx.select().from(vehicles).where(eq(vehicles.id, d.vehicleId)) : [];
     const load = loadCheck(d.weightKg, vehicle);
     const [site] = d.siteId ? await tx.select().from(customerSites).where(eq(customerSites.id, d.siteId)) : [];
-    return { ...d, lines, origin, related, payments, reservations, pending, waiting, vehicle: vehicle ?? null, load, site: site ?? null };
+    // dados para o cabeçalho: vendedor, n.º de cliente, encomendas de origem e ordem de compra do cliente
+    const [sp] = d.salespersonId ? await tx.select({ name: salespeople.name }).from(salespeople).where(eq(salespeople.id, d.salespersonId)) : [];
+    const [cu] = d.customerId ? await tx.select({ code: customers.code }).from(customers).where(eq(customers.id, d.customerId)) : [];
+    const anc = (
+      await tx.execute(sql`
+      with recursive anc(id) as (
+        select ${id}::uuid
+        union
+        select x.oid from anc cross join lateral (
+          select o.origin_document_id as oid from documents o where o.id = anc.id and o.origin_document_id is not null
+          union
+          select ol.document_id from document_lines l join document_lines ol on ol.id = l.origin_line_id where l.document_id = anc.id
+        ) x
+      )
+      select a.full_number as "fullNumber", a.document_type as "type", a.customer_order_ref as "ref", a.date::text as date
+      from anc join documents a on a.id = anc.id where a.id <> ${id} and a.status <> 'A' order by a.date, a.full_number`)
+    ).rows as Array<{ fullNumber: string; type: string; ref: string; date: string }>;
+    const orderNumbers = anc.filter((a) => a.type === 'NE').map((a) => a.fullNumber);
+    const guideNumbers = anc.filter((a) => ['GT', 'GR'].includes(a.type)).map((a) => a.fullNumber);
+    const customerOrderRefs = [...new Set([d.customerOrderRef, ...anc.map((a) => a.ref)].map((r) => (r ?? '').trim()).filter(Boolean))];
+    return {
+      ...d,
+      lines,
+      origin,
+      related,
+      payments,
+      reservations,
+      pending,
+      waiting,
+      vehicle: vehicle ?? null,
+      load,
+      site: site ?? null,
+      salespersonName: sp?.name ?? '',
+      customerCode: cu?.code ?? '',
+      orderNumbers,
+      guideNumbers,
+      customerOrderRefs,
+    };
   }
 
   // ───────────────────────── emissão ─────────────────────────
@@ -645,6 +685,7 @@ export class DocumentsService {
           manualRef,
           qrCode,
           notes: input.notes ?? '',
+          customerOrderRef: (input.customerOrderRef ?? '').trim().slice(0, 60),
           ...transport,
           createdBy: user.id,
         })
@@ -864,6 +905,7 @@ export class DocumentsService {
       supplierId: d.supplierId,
       salespersonId: d.salespersonId,
       siteId: d.siteId,
+      customerOrderRef: d.customerOrderRef || (d as { customerOrderRefs?: string[] }).customerOrderRefs?.[0] || '',
       vehicleId: d.vehicleId,
       carrierId: d.carrierId,
       warehouseId: d.warehouseId,

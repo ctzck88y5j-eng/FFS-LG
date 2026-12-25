@@ -280,6 +280,27 @@ export class PdfService {
     }
   }
 
+  /** Quadro de dados do documento (3 colunas) à esquerda do cliente; devolve o y onde acaba */
+  private metaGrid(doc: PDFKit.PDFDocument, y: number, items: Array<[string, string, boolean?]>) {
+    const cols = 3;
+    const w = 280 / cols;
+    items.forEach(([k, v, strong], i) => {
+      const x = 40 + (i % cols) * w;
+      const yy = y + Math.floor(i / cols) * 25;
+      doc
+        .fillColor(strong ? this.t.accent : GREY)
+        .font(strong ? 'Helvetica-Bold' : 'Helvetica')
+        .fontSize(7)
+        .text(k.toUpperCase(), x, yy, { width: w - 6, lineBreak: false });
+      // texto longo (nome do vendedor, várias encomendas): a letra encolhe antes de cortar
+      let size = strong ? 9.5 : 8.5;
+      doc.font('Helvetica-Bold').fontSize(size);
+      while (size > 6.5 && doc.widthOfString(v || '—') > w - 6) doc.fontSize((size -= 0.5));
+      doc.fillColor(strong ? this.t.accent : '#222').text(v || '—', x, yy + 9, { width: w - 6, height: 12, ellipsis: true, lineBreak: false });
+    });
+    return y + Math.ceil(items.length / cols) * 25;
+  }
+
   private footer(doc: PDFKit.PDFDocument, hashText: string, training = false) {
     const range = doc.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i++) {
@@ -304,12 +325,26 @@ export class PdfService {
       this.header(doc, company, info?.name ?? d.documentType, d.fullNumber, copy, d.atcud || '—', d.status);
       const isMov = info?.category === 'movement';
       this.customerBox(doc, 130, { ...d, label: d.supplierId ? 'FORNECEDOR' : isMov ? 'DESTINATÁRIO' : d.siteName ? 'CLIENTE · SEDE' : 'CLIENTE' });
-      const meta: Array<[string, string]> = [['Data', dmy(d.date)]];
-      if (d.dueDate) meta.push(['Vencimento', dmy(d.dueDate)]);
+      // Toda a informação útil do documento num quadro: datas, pagamento, cliente, vendedor e referências
+      const x = d as Doc & { salespersonName?: string; customerCode?: string; orderNumbers?: string[]; guideNumbers?: string[]; customerOrderRefs?: string[] };
+      const meta: Array<[string, string, boolean?]> = [['Data', dmy(d.date)]];
+      if (d.dueDate) meta.push(['Vencimento', dmy(d.dueDate), !isMov && !d.supplierId]);
       if (d.paymentMethod) meta.push(['Pagamento', PAYMENT_METHODS[d.paymentMethod] ?? d.paymentMethod]);
-      if (d.origin) meta.push(['Referência', d.origin.fullNumber]);
-      this.meta(doc, 140, meta);
-      if (d.reason) doc.fillColor(GREY).font('Helvetica').fontSize(8.5).text(`Motivo: ${d.reason}`, 40, 175, { width: 280, height: 22, ellipsis: true });
+      if (x.customerCode && !d.supplierId) meta.push(['N.º de cliente', x.customerCode]);
+      if (x.salespersonName) meta.push(['Vendedor', x.salespersonName]);
+      if (x.orderNumbers?.length && d.documentType !== 'NE') meta.push([x.orderNumbers.length > 1 ? 'N/ encomendas' : 'N/ encomenda', x.orderNumbers.join(', ')]);
+      if (x.customerOrderRefs?.length) meta.push(['V/ ordem de compra', x.customerOrderRefs.join(', ')]);
+      if (x.guideNumbers?.length && !isMov) meta.push([x.guideNumbers.length > 1 ? 'Guias' : 'Guia', x.guideNumbers.join(', ')]);
+      if (d.origin && !x.orderNumbers?.includes(d.origin.fullNumber) && !x.guideNumbers?.includes(d.origin.fullNumber)) meta.push(['Referência', d.origin.fullNumber]);
+      let leftEnd = this.metaGrid(doc, 140, meta);
+      if (d.reason) {
+        doc
+          .fillColor(GREY)
+          .font('Helvetica')
+          .fontSize(8.5)
+          .text(`Motivo: ${d.reason}`, 40, leftEnd + 2, { width: 280, height: 22, ellipsis: true });
+        leftEnd += 24;
+      }
       // Estabelecimento (ponto de venda / local de entrega) por baixo dos dados fiscais da sede
       let shift = 0;
       if (d.siteName) {
@@ -325,7 +360,7 @@ export class PdfService {
         if (where) doc.fillColor('#222').font('Helvetica').fontSize(8).text(where, 340, 241, { width: 205, height: 20, ellipsis: true });
         shift = 50;
       }
-      let tableTop = 220 + shift;
+      let tableTop = Math.max(220 + shift, leftEnd + 10);
       if (isMov) {
         // Dados do transporte (art. 4.º do Regime de Bens em Circulação)
         const fmtAddr = (a: unknown) => {
@@ -334,7 +369,7 @@ export class PdfService {
         };
         const start = d.movementStartTime ? new Date(d.movementStartTime) : null;
         const startTxt = start ? new Intl.DateTimeFormat('pt-PT', { timeZone: 'Europe/Lisbon', dateStyle: 'short', timeStyle: 'short' }).format(start) : '—';
-        const y0 = 220 + shift;
+        const y0 = tableTop;
         doc.roundedRect(40, y0, 515, 54, 4).lineWidth(0.6).strokeColor('#d8dde6').stroke();
         const cell = (k: string, v: string, x: number, yy: number, w: number) => {
           doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text(k.toUpperCase(), x, yy, { width: w });
