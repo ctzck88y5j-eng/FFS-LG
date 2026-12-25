@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { get, openFile, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { scanInvoiceFile } from '../lib/invoiceScan';
+import { prepareAttachment, scanInvoiceFile } from '../lib/invoiceScan';
 import { EffectsView, type Simulation } from '../components/Effects';
 import { NifField } from '../components/NifField';
 import { DOC_NAMES, dmy, eur, n2, PAYMENT, pcode, purchaseStatus, qty, today } from '../lib/format';
@@ -450,6 +450,19 @@ export function PurchaseForm() {
   const [scan, setScan] = useState<ReadResult | null>(null);
   const [scanning, setScanning] = useState('');
   const [file, setFile] = useState<{ name: string; mimeType: string; data: string } | null>(null);
+  const camRef = useRef<HTMLInputElement>(null);
+  const attachRef = useRef<HTMLInputElement>(null);
+  const [manual, setManual] = useState(false);
+  const { data: readerStatus } = useQuery({ queryKey: ['read-invoice-status'], queryFn: () => get<{ aiAvailable: boolean }>('/purchases/read-invoice'), staleTime: 300_000 });
+  const attachOnly = (f: File) =>
+    run(async () => {
+      try {
+        setFile(await prepareAttachment(f));
+        setManual(true);
+      } finally {
+        if (attachRef.current) attachRef.current.value = '';
+      }
+    }, 'Ficheiro anexado');
   const isVGR = type === 'VGR';
   const isInvoice = INVOICE_TYPES.includes(type);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -462,33 +475,65 @@ export function PurchaseForm() {
     enabled: !!supplier && !origin,
   });
 
+  /** Carrega um documento de origem (encomenda, guia…): fornecedor, armazém e linhas pendentes */
+  const loadOrigin = async (from: string) => {
+    const tpl = await get(`/purchases/${from}/template/${type}`);
+    const src = await get(`/purchases/${from}`);
+    setSupplier(await get(`/suppliers/${tpl.supplierId}`));
+    setOrigin({ id: src.id, fullNumber: src.fullNumber });
+    if (tpl.warehouseId) setWarehouseId(tpl.warehouseId);
+    setLines(
+      tpl.lines.map((l: any) => ({
+        key: pKey++,
+        product: null,
+        productId: l.productId,
+        description: l.description,
+        quantity: String(Number(l.quantity)),
+        unitCost: String(Number(l.unitCost)),
+        discountPct: String(Number(l.discountPct)),
+        taxPercentage: String(Number(l.taxPercentage)),
+        unit: l.unit ?? '',
+        originLineId: l.originLineId,
+        docQty: type === 'VGR' ? String(Number(l.quantity)) : undefined,
+      })),
+    );
+  };
+  /** Liga a fatura à nossa encomenda ao fornecedor. Se já houver linhas (lidas da fatura), mantém-nas e só as associa às da encomenda. */
+  const linkOrder = (id: string) =>
+    run(async () => {
+      if (!id) {
+        setOrigin(null);
+        setLines((ls) => ls.map((l) => ({ ...l, originLineId: null })));
+        return;
+      }
+      const filled = lines.filter((l) => l.productId);
+      if (!filled.length || window.confirm('Substituir as linhas pelas da encomenda?\n\nCancelar = manter as linhas atuais (lidas da fatura) e só ligar à encomenda.')) {
+        await loadOrigin(id);
+        return;
+      }
+      const tpl = await get(`/purchases/${id}/template/${type}`);
+      const src = await get(`/purchases/${id}`);
+      setOrigin({ id: src.id, fullNumber: src.fullNumber });
+      const used = new Set<string>();
+      setLines((ls) =>
+        ls.map((l) => {
+          const m = tpl.lines.find((t: any) => t.productId === l.productId && t.originLineId && !used.has(t.originLineId));
+          if (m) used.add(m.originLineId);
+          return { ...l, originLineId: m?.originLineId ?? null };
+        }),
+      );
+    });
+  const { data: supplierOrders = [] } = useQuery({
+    queryKey: ['supplier-orders', supplier?.id],
+    queryFn: () => get<any[]>(`/purchases?type=ECF&supplierId=${supplier!.id}`),
+    enabled: !!supplier && (isInvoice || isVGR) && !params.get('from'),
+  });
+
   useEffect(() => {
     const sid = params.get('supplier');
     if (sid) get(`/suppliers/${sid}`).then(setSupplier);
     const from = params.get('from');
-    if (from)
-      (async () => {
-        const tpl = await get(`/purchases/${from}/template/${type}`);
-        const src = await get(`/purchases/${from}`);
-        setSupplier(await get(`/suppliers/${tpl.supplierId}`));
-        setOrigin({ id: src.id, fullNumber: src.fullNumber });
-        if (tpl.warehouseId) setWarehouseId(tpl.warehouseId);
-        setLines(
-          tpl.lines.map((l: any) => ({
-            key: pKey++,
-            product: null,
-            productId: l.productId,
-            description: l.description,
-            quantity: String(Number(l.quantity)),
-            unitCost: String(Number(l.unitCost)),
-            discountPct: String(Number(l.discountPct)),
-            taxPercentage: String(Number(l.taxPercentage)),
-            unit: l.unit ?? '',
-            originLineId: l.originLineId,
-            docQty: type === 'VGR' ? String(Number(l.quantity)) : undefined,
-          })),
-        );
-      })().catch(() => {});
+    if (from) loadOrigin(from).catch(() => {});
   }, []); // eslint-disable-line
 
   const readInvoice = (file: File) =>
@@ -529,6 +574,7 @@ export function PurchaseForm() {
       } finally {
         setScanning('');
         if (fileRef.current) fileRef.current.value = '';
+        if (camRef.current) camRef.current.value = '';
       }
     });
   const createScannedSupplier = () =>
@@ -641,9 +687,18 @@ export function PurchaseForm() {
         {(isInvoice || type === 'VNC' || isVGR) && (
           <>
             <input ref={fileRef} type="file" accept="image/*,application/pdf" hidden onChange={(e) => e.target.files?.[0] && readInvoice(e.target.files[0])} />
-            <button className={`btn${isVGR && !file ? ' primary' : ''}`} disabled={busy} onClick={() => fileRef.current?.click()}>
-              {scanning ? 'A ler…' : isVGR ? '📷 Guia de transporte (foto ou PDF)' : 'Ler fatura (foto ou PDF)'}
-            </button>
+            <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => e.target.files?.[0] && readInvoice(e.target.files[0])} />
+            <input ref={attachRef} type="file" accept="image/*,application/pdf" hidden onChange={(e) => e.target.files?.[0] && attachOnly(e.target.files[0])} />
+            {(isVGR || file || manual || scan) && (
+              <button className={`btn${isVGR && !file ? ' primary' : ''}`} disabled={busy} onClick={() => fileRef.current?.click()}>
+                {scanning ? 'A ler…' : isVGR ? '📷 Guia de transporte (foto ou PDF)' : file ? 'Ler outro ficheiro' : 'Ler fatura (foto ou PDF)'}
+              </button>
+            )}
+            {!isVGR && (file || manual || scan) && (
+              <button className="btn" disabled={busy} onClick={() => attachRef.current?.click()}>
+                📎 {file ? 'Trocar anexo' : 'Anexar ficheiro'}
+              </button>
+            )}
           </>
         )}
         <button className="btn" disabled={busy || !supplier || !calc.length || missingReason >= 0} onClick={simulate}>
@@ -690,6 +745,38 @@ export function PurchaseForm() {
       )}
       {scanning && <div className="sim-banner">{scanning}</div>}
       {scan && <ScanPanel transport={isVGR} scan={scan} lines={calc} onCreateSupplier={createScannedSupplier} onClose={() => setScan(null)} busy={busy} />}
+      {(isInvoice || type === 'VNC') && !file && !manual && !scan && !scanning && (
+        <div className="card entry-choice">
+          <h3 style={{ marginTop: 0 }}>Como quer registar {type === 'VNC' ? 'a nota de crédito' : 'a fatura'}?</h3>
+          <div className="entry-options">
+            <button className="entry-option" disabled={busy} onClick={() => camRef.current?.click()}>
+              <span className="entry-ico">📷</span>
+              <strong>Tirar fotografia</strong>
+              <span className="muted small">Fotografe o documento: os campos são lidos e preenchidos automaticamente.</span>
+            </button>
+            <button className="entry-option" disabled={busy} onClick={() => fileRef.current?.click()}>
+              <span className="entry-ico">📄</span>
+              <strong>Ler ficheiro</strong>
+              <span className="muted small">Escolha o PDF ou a imagem recebida por email: lê e preenche os campos.</span>
+            </button>
+            <button className="entry-option" disabled={busy} onClick={() => attachRef.current?.click()}>
+              <span className="entry-ico">✍️</span>
+              <strong>Registar à mão e anexar</strong>
+              <span className="muted small">Preenche os campos e o ficheiro (PDF, JPG, PNG) fica anexado ao documento.</span>
+            </button>
+          </div>
+          <div className="row mt" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <span className="muted small">
+              {readerStatus?.aiAvailable
+                ? 'A leitura preenche fornecedor, número, datas, linhas (artigo, quantidade, preço, desconto, IVA) e confere os totais com o QR da AT.'
+                : 'A leitura usa o código QR da AT: fornecedor, número, data e totais por taxa de IVA. A leitura das linhas fica disponível quando a chave da API Claude estiver configurada no servidor.'}
+            </span>
+            <button className="btn small" onClick={() => setManual(true)}>
+              Registar à mão sem anexo
+            </button>
+          </div>
+        </div>
+      )}
       <div className="card">
         <div className="form-grid">
           <Field label="Tipo">
@@ -702,7 +789,12 @@ export function PurchaseForm() {
             </select>
           </Field>
           <Field label="Fornecedor" className="span-2">
-            <SupplierPicker value={supplier} onChange={setSupplier} placeholder="Nome ou NIF" autoFocus={!supplier} />
+            <SupplierPicker
+              value={supplier}
+              onChange={setSupplier}
+              placeholder="Nome ou NIF"
+              autoFocus={!supplier && (manual || !!file || !!scan || !(isInvoice || type === 'VNC'))}
+            />
           </Field>
           <Field label={isInvoice ? 'N.º do documento do fornecedor *' : 'Referência do fornecedor'}>
             <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder={isInvoice ? 'Obrigatório' : ''} />
@@ -748,10 +840,26 @@ export function PurchaseForm() {
               ))}
             </select>
           </Field>
-          {origin && (
-            <Field label="Documento de origem">
-              <input value={origin.fullNumber} disabled />
+          {(isInvoice || isVGR) && supplier && !params.get('from') ? (
+            <Field label="N/ encomenda ao fornecedor (opcional)" className="span-2">
+              <select value={origin?.id ?? ''} onChange={(e) => linkOrder(e.target.value)}>
+                <option value="">— Sem encomenda —</option>
+                {(Array.isArray(supplierOrders) ? supplierOrders : ((supplierOrders as any).items ?? []))
+                  .filter((o: any) => o.status !== 'A')
+                  .map((o: any) => (
+                    <option key={o.id} value={o.id}>
+                      {o.fullNumber} · {dmy(o.date)} · {eur(o.grossTotal)}
+                      {o.status === 'F' ? ' · já faturada' : ''}
+                    </option>
+                  ))}
+              </select>
             </Field>
+          ) : (
+            origin && (
+              <Field label="Documento de origem">
+                <input value={origin.fullNumber} disabled />
+              </Field>
+            )
           )}
           {type === 'VNC' && (
             <label className="field check">

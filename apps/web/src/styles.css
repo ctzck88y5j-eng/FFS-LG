@@ -3606,3 +3606,35 @@ pre.xml {
     width: 100%;
   }
 }
+
+/* escolha da forma de registar uma fatura de fornecedor */
+.entry-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+.entry-option {
+  font: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  color: var(--text);
+}
+.entry-option:hover {
+  border-color: var(--primary);
+  background: var(--primary-bg);
+}
+.entry-option:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.entry-ico {
+  font-size: 26px;
+  line-height: 1;
+}

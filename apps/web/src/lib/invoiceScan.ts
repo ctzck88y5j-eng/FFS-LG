@@ -56,9 +56,9 @@ function loadImage(file: File): Promise<HTMLImageElement> {
   });
 }
 
-async function scanImage(file: File): Promise<ScannedFile> {
+async function scanImage(file: File, readQr = true): Promise<ScannedFile> {
   const img = await loadImage(file);
-  const qr = await findQr(img, img.naturalWidth, img.naturalHeight);
+  const qr = readQr ? await findQr(img, img.naturalWidth, img.naturalHeight) : null;
   // Envia uma cópia mais leve (JPEG, lado maior ≤ 2000 px): chega para ler o texto
   const scale = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
   const c = document.createElement('canvas');
@@ -99,4 +99,17 @@ export async function scanInvoiceFile(file: File): Promise<ScannedFile> {
   if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) return scanPdf(file);
   if (file.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) return scanImage(file);
   throw new Error('Escolha uma fotografia ou um PDF.');
+}
+
+/** Só prepara o ficheiro para anexar (sem leitura): PDF tal como está, fotografias reduzidas a JPEG. */
+export async function prepareAttachment(file: File): Promise<{ name: string; mimeType: string; data: string }> {
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+    if (file.size > MAX_PDF) throw new Error('O PDF é demasiado grande (máximo 18 MB).');
+    return { name: file.name, mimeType: 'application/pdf', data: await toBase64(file) };
+  }
+  if (file.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) {
+    const f = await scanImage(file, false);
+    return { name: file.name.replace(/\.[^.]+$/, '') + '.jpg', mimeType: f.mediaType, data: f.data };
+  }
+  throw new Error('Anexe um PDF ou uma fotografia (JPG, PNG).');
 }

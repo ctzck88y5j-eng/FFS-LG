@@ -34,6 +34,11 @@ pergunta EMAIL "E-mail para o certificado HTTPS e avisos"
 GHCR_USER="${GHCR_USER:-}"
 GHCR_TOKEN="${GHCR_TOKEN:-}"
 pergunta SOFTWARE_PRODUCER_TAX_ID "NIF do produtor do software" "${SOFTWARE_PRODUCER_TAX_ID:-}"
+echo "Leitura automática das linhas das faturas de fornecedores (opcional): chave da API Claude,"
+echo "criada em console.anthropic.com › API Keys. Sem ela lê-se só o código QR da AT."
+read -r -s -p "Chave da API Claude (não aparece no ecrã; Enter mantém a atual ou deixa sem): " NOVA_CHAVE_IA </dev/tty; echo
+ANTHROPIC_API_KEY="${NOVA_CHAVE_IA:-${ANTHROPIC_API_KEY:-}}"
+unset NOVA_CHAVE_IA
 IMAGE="${IMAGE:-$IMAGEM_PADRAO}"
 [ -n "$DOMAIN" ] && [ -n "$EMAIL" ] || { echo "Domínio e e-mail são obrigatórios."; exit 1; }
 
@@ -76,6 +81,7 @@ SOFTWARE_PRODUCER_TAX_ID=$SOFTWARE_PRODUCER_TAX_ID
 SIGNING_KEY_VERSION=${SIGNING_KEY_VERSION:-1}
 AT_CERTIFICATE_NUMBER=${AT_CERTIFICATE_NUMBER:-}
 GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-}
+ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
 CONF
 umask 022
 
