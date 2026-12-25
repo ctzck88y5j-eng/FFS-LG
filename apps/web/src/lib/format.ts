@@ -76,4 +76,17 @@ export function purchaseStatus(d: { type?: string; documentType?: string; subtyp
   return PURCHASE_STATUS.N;
 }
 export const WEEK_DAYS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+
+/** Dia ótimo de entrega: dia a seguir à visita; se o cliente fecha nesse dia, dia + 2 (domingo → segunda). Igual ao da API. */
+export function deliveryWeekday(visitDay?: string, closingDay?: string): string {
+  const D = ['Domingo', ...WEEK_DAYS];
+  const v = D.indexOf((visitDay ?? '').trim());
+  if (v < 0) return '';
+  const c = D.indexOf((closingDay ?? '').trim());
+  let w = (v + 1) % 7;
+  if (w === c) w = (w + 1) % 7;
+  if (w === 0) w = 1;
+  if (w === c) w = (w + 1) % 7;
+  return D[w];
+}
 export const SEGMENTS = ['Restaurante', 'Bar', 'Café', 'Hotel', 'Garrafeira', 'Supermercado', 'Mercearia', 'Distribuidor', 'Particular', 'Outro'];

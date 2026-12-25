@@ -276,6 +276,7 @@ export function Picking() {
                 o.delivery ? (
                   <span title={`Visita: ${o.visitDay}${o.closingDay ? ` · fecha: ${o.closingDay}` : ''}`}>
                     <strong>{o.delivery.weekday}</strong> <span className="muted small">{dmy(o.delivery.date)}</span>
+                    {o.deliveryWindows && <div className="muted small">🕘 {o.deliveryWindows}</div>}
                   </span>
                 ) : (
                   <span className="muted small" title="Defina o dia de visita na ficha do cliente ou do estabelecimento">

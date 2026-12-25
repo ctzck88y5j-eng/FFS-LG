@@ -281,6 +281,13 @@ export const customers = pgTable(
     visitDay: varchar('visit_day', { length: 15 }).notNull().default(''),
     /** Dia de fecho (descanso semanal): não se entrega nesse dia */
     closingDay: varchar('closing_day', { length: 15 }).notNull().default(''),
+    /** Entregas: dia ótimo (vazio = automático: dia a seguir à visita, + 1 se fecha) e janelas horárias HH:MM */
+    deliveryDay: varchar('delivery_day', { length: 15 }).notNull().default(''),
+    deliveryWindowStart: varchar('delivery_window_start', { length: 5 }).notNull().default(''),
+    deliveryWindowEnd: varchar('delivery_window_end', { length: 5 }).notNull().default(''),
+    deliveryWindow2Start: varchar('delivery_window2_start', { length: 5 }).notNull().default(''),
+    deliveryWindow2End: varchar('delivery_window2_end', { length: 5 }).notNull().default(''),
+    deliveryNotes: text('delivery_notes').notNull().default(''),
     visitOrder: integer('visit_order'),
     /** Contactos: [{role:'Dono'|'Comprador', name, phone, email, birthday}] */
     contacts: jsonb('contacts')
@@ -326,6 +333,12 @@ export const customerSites = pgTable(
     visitDay: varchar('visit_day', { length: 15 }).notNull().default(''),
     /** Dia de fecho (descanso semanal): não se entrega nesse dia */
     closingDay: varchar('closing_day', { length: 15 }).notNull().default(''),
+    /** Entregas: dia ótimo (vazio = automático: dia a seguir à visita, + 1 se fecha) e janelas horárias HH:MM */
+    deliveryDay: varchar('delivery_day', { length: 15 }).notNull().default(''),
+    deliveryWindowStart: varchar('delivery_window_start', { length: 5 }).notNull().default(''),
+    deliveryWindowEnd: varchar('delivery_window_end', { length: 5 }).notNull().default(''),
+    deliveryWindow2Start: varchar('delivery_window2_start', { length: 5 }).notNull().default(''),
+    deliveryWindow2End: varchar('delivery_window2_end', { length: 5 }).notNull().default(''),
     visitOrder: integer('visit_order'),
     /** Horário / instruções de entrega */
     deliveryNotes: text('delivery_notes').notNull().default(''),

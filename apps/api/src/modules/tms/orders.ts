@@ -8,6 +8,7 @@ import { splitAddress } from '../../common/geo-pt';
 import { addDays, todayIso } from '../../common/util';
 import { type Tx } from '../../database/database.module';
 import { tmsEvents, tmsOrders } from '../../database/schema';
+import { customerDelivery, optimalDelivery } from '../../common/delivery-day';
 import { DONE_ORDER, iso, num, OPEN_ORDER, ORDER_KINDS, type Row, TmsCore, pgArr } from './core';
 
 export class OrderDto {
@@ -201,7 +202,11 @@ export class TmsOrdersService {
       for (const it of dto.items) {
         const c = cand.find((x) => x.id === it.id && x.source === it.source);
         if (!c) continue;
-        let date = dto.date ?? (iso(c.date) < todayIso() ? todayIso() : iso(c.date));
+        // entregas: dia ótimo e janelas horárias vêm da ficha do cliente / estabelecimento
+        const doc = c.source === 'DOC' ? (await this.core.rows<Row>(sql`select customer_id, site_id from documents where id = ${c.id}`, tx))[0] : null;
+        const di = doc ? await customerDelivery(tx, doc.customer_id, doc.site_id) : null;
+        const best = di && c.kind === 'ENTREGA' ? optimalDelivery(di.visitDay, di.closingDay, iso(c.date), todayIso(), di.deliveryDay) : null;
+        let date = dto.date ?? best?.date ?? (iso(c.date) < todayIso() ? todayIso() : iso(c.date));
         if (!this.core.isWorkday(s.calendar, date)) date = this.core.nextWorkday(s.calendar, date);
         const base: OrderDto = {
           kind: c.kind,
@@ -215,7 +220,21 @@ export class TmsOrdersService {
         const o =
           c.kind === 'RECOLHA'
             ? await this.create(ctx, user, { ...base, purchaseId: c.id, ...ends(away, home) }, tx)
-            : await this.create(ctx, user, { ...base, documentId: c.id, ...ends(home, away), windowStart: s.rules.defaultWindowStart, windowEnd: s.rules.defaultWindowEnd }, tx);
+            : await this.create(
+                ctx,
+                user,
+                {
+                  ...base,
+                  documentId: c.id,
+                  ...ends(home, away),
+                  windowStart: di?.windowStart || s.rules.defaultWindowStart,
+                  windowEnd: di?.windowEnd || s.rules.defaultWindowEnd,
+                  notes: [di && (di.window2Start || di.window2End) ? `2.ª janela: ${di.window2Start || '…'}–${di.window2End || '…'}` : '', di?.notes ?? '']
+                    .filter(Boolean)
+                    .join('\n'),
+                },
+                tx,
+              );
         if (c.source === 'DOC') {
           const [d] = await this.core.rows<Row>(sql`select customer_id, supplier_id, to_warehouse_id from documents where id = ${c.id}`, tx);
           await tx.execute(

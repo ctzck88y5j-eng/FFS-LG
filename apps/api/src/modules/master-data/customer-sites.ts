@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsInt, IsOptional, IsString, IsUUID, Length, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsInt, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, ValidateNested } from 'class-validator';
 import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { AuditService } from '../../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../common/auth.decorators';
@@ -43,6 +43,11 @@ export class SiteDto {
   @IsOptional() @IsUUID() salespersonId?: string | null;
   @IsOptional() @IsString() visitDay?: string;
   @IsOptional() @IsString() closingDay?: string;
+  @IsOptional() @IsString() @MaxLength(15) deliveryDay?: string;
+  @IsOptional() @Matches(/^$|^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Hora inválida (HH:MM)' }) deliveryWindowStart?: string;
+  @IsOptional() @Matches(/^$|^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Hora inválida (HH:MM)' }) deliveryWindowEnd?: string;
+  @IsOptional() @Matches(/^$|^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Hora inválida (HH:MM)' }) deliveryWindow2Start?: string;
+  @IsOptional() @Matches(/^$|^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Hora inválida (HH:MM)' }) deliveryWindow2End?: string;
   @IsOptional() @IsInt() visitOrder?: number | null;
   @IsOptional() @IsString() deliveryNotes?: string;
   @IsOptional() @IsBoolean() isDefault?: boolean;

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { PostalCodeField } from './PostalCodeField';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, post, put } from '../lib/api';
-import { dmy, eur, SEGMENTS, WEEK_DAYS } from '../lib/format';
+import { deliveryWeekday, dmy, eur, SEGMENTS, WEEK_DAYS } from '../lib/format';
 import { Badge, DataTable, Field, Modal, useAction, useForm } from './ui';
 
 export type Site = {
@@ -22,6 +22,11 @@ export type Site = {
   salespersonName?: string | null;
   visitDay: string;
   closingDay?: string;
+  deliveryDay?: string;
+  deliveryWindowStart?: string;
+  deliveryWindowEnd?: string;
+  deliveryWindow2Start?: string;
+  deliveryWindow2End?: string;
   visitOrder: number | null;
   deliveryNotes: string;
   isDefault: boolean;
@@ -56,6 +61,11 @@ const blank = {
   salespersonId: '',
   visitDay: '',
   closingDay: '',
+  deliveryDay: '',
+  deliveryWindowStart: '',
+  deliveryWindowEnd: '',
+  deliveryWindow2Start: '',
+  deliveryWindow2End: '',
   visitOrder: '',
   deliveryNotes: '',
   isDefault: false,
@@ -99,6 +109,11 @@ function SiteForm({ customer, initial, onClose }: { customer: any; initial?: Sit
         salespersonId: v.salespersonId || null,
         visitDay: v.visitDay,
         closingDay: v.closingDay ?? '',
+        deliveryDay: v.deliveryDay ?? '',
+        deliveryWindowStart: v.deliveryWindowStart ?? '',
+        deliveryWindowEnd: v.deliveryWindowEnd ?? '',
+        deliveryWindow2Start: v.deliveryWindow2Start ?? '',
+        deliveryWindow2End: v.deliveryWindow2End ?? '',
         visitOrder: v.visitOrder ? Number(v.visitOrder) : null,
         deliveryNotes: v.deliveryNotes,
         isDefault: !!v.isDefault,
@@ -183,10 +198,43 @@ function SiteForm({ customer, initial, onClose }: { customer: any; initial?: Sit
             ))}
           </select>
         </Field>
-        <Field label="Horário / instruções de entrega" className="span-2">
-          <input placeholder="Ex.: entregas das 9h às 11h, porta de serviço" {...f.bind('deliveryNotes')} />
+      </div>
+      <h3 className="mt">Entregas</h3>
+      <div className="form-grid">
+        <Field label="Dia ótimo de entrega">
+          <select {...f.bind('deliveryDay')}>
+            <option value="">
+              {deliveryWeekday(f.values.visitDay, f.values.closingDay)
+                ? `Automático · ${deliveryWeekday(f.values.visitDay, f.values.closingDay)}`
+                : 'Automático (defina o dia de visita)'}
+            </option>
+            {WEEK_DAYS.map((d) => (
+              <option key={d}>{d}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="1.ª janela horária">
+          <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+            <input type="time" aria-label="Início da 1.ª janela" {...f.bind('deliveryWindowStart')} />
+            <span className="muted">às</span>
+            <input type="time" aria-label="Fim da 1.ª janela" {...f.bind('deliveryWindowEnd')} />
+          </div>
+        </Field>
+        <Field label="2.ª janela horária (opcional)">
+          <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+            <input type="time" aria-label="Início da 2.ª janela" {...f.bind('deliveryWindow2Start')} />
+            <span className="muted">às</span>
+            <input type="time" aria-label="Fim da 2.ª janela" {...f.bind('deliveryWindow2End')} />
+          </div>
+        </Field>
+        <Field label="Instruções de entrega" className="span-2">
+          <input placeholder="Ex.: porta de serviço, ligar antes de chegar" {...f.bind('deliveryNotes')} />
         </Field>
       </div>
+      <p className="muted small">
+        Vazio: usa os dados da ficha do cliente. Estes dados são usados no picking, no planeamento de transportes e nas restantes tarefas de entrega. Automático: dia a seguir à
+        visita; se o cliente fecha nesse dia, passa para o dia seguinte.
+      </p>
       <h3 className="mt">Contactos do estabelecimento</h3>
       {contacts.map((c, i) => (
         <div className="form-grid" key={i} style={{ marginBottom: 8 }}>

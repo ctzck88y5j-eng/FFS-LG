@@ -30,7 +30,7 @@ import { DocumentsService } from './documents.service';
 import { PrintService } from './print.service';
 import { compareLocation, locationLabel } from '../master-data/locations';
 import { distribute } from './picking-calc';
-import { optimalDelivery } from '../../common/delivery-day';
+import { customerDelivery, type DeliveryInfo, optimalDelivery, windowsText } from '../../common/delivery-day';
 
 /**
  * Picking das notas de encomenda de clientes.
@@ -174,13 +174,11 @@ export class PickingService {
         /** já passou por um picking com faltas (ficou pendente o que faltava) */
         hadShortage: sql<boolean>`exists (select 1 from picking_lines pl where pl.document_id = ${sql.raw('"documents"."id"')} and pl.shortage > 0)`,
         siteName: documents.siteName,
-        visitDay: sql<string>`max(coalesce(nullif(${customerSites.visitDay}, ''), ${customers.visitDay}))`,
-        closingDay: sql<string>`max(coalesce(nullif(${customerSites.closingDay}, ''), ${customers.closingDay}))`,
+        customerId: documents.customerId,
+        siteId: documents.siteId,
       })
       .from(documents)
       .leftJoin(stockReservations, eq(stockReservations.documentId, documents.id))
-      .leftJoin(customers, eq(customers.id, documents.customerId))
-      .leftJoin(customerSites, eq(customerSites.id, documents.siteId))
       .where(and(eq(documents.companyId, companyId), eq(documents.documentType, 'NE'), eq(documents.status, 'N')))
       .groupBy(documents.id)
       .orderBy(asc(documents.date), asc(documents.systemEntryDate), asc(documents.number));
@@ -189,7 +187,14 @@ export class PickingService {
       rows.map((r) => r.id),
     );
     const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Lisbon' }).format(new Date());
+    // dados de entrega lidos da ficha do cliente / estabelecimento (fonte única)
+    const info = new Map<string, DeliveryInfo | null>();
+    for (const r of rows) {
+      const k = `${r.customerId}|${r.siteId}`;
+      if (!info.has(k)) info.set(k, await customerDelivery(this.db, r.customerId, r.siteId));
+    }
     return rows.map((r) => {
+      const di = info.get(`${r.customerId}|${r.siteId}`);
       const list = inLists.get(r.id);
       const ordered = dec(r.ordered);
       const reserved = dec(r.reserved);
@@ -197,7 +202,11 @@ export class PickingService {
       return {
         ...r,
         /** dia ótimo de entrega: dia seguinte ao da visita (dia + 2 se o cliente fecha nesse dia) */
-        delivery: optimalDelivery(r.visitDay, r.closingDay, String(r.date), today),
+        delivery: di ? optimalDelivery(di.visitDay, di.closingDay, String(r.date), today, di.deliveryDay) : null,
+        visitDay: di?.visitDay ?? '',
+        closingDay: di?.closingDay ?? '',
+        deliveryWindows: di ? windowsText(di) : '',
+        deliveryNotes: di?.notes ?? '',
         /** voltou ao picking por falta de stock ou já teve parte faturada */
         partial: r.waiting || r.hadShortage || incomplete,
         stock: ordered.isZero() ? 'SEM ARTIGOS DE STOCK' : reserved.gte(ordered) ? 'COMPLETA' : reserved.isZero() ? 'SEM STOCK' : 'PARCIAL',
