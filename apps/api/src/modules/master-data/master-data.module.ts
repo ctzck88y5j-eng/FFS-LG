@@ -10,6 +10,7 @@ import { ImportHistoryController, ImportHistoryService } from './import-history'
 import { ProductsController, ProductsService } from './products';
 import { BrandsController, BrandsService, PartnersController, PartnersService, SalespeopleController, SalespeopleService } from './salespeople-brands';
 import { TaxesController, TaxesService } from './taxes';
+import { UnitTypesController, UnitTypesService } from './unit-types';
 import { ViesController, ViesService } from './vies';
 import { PostalCodesController, PostalCodesService } from './postal-codes';
 
@@ -30,6 +31,7 @@ import { PostalCodesController, PostalCodesService } from './postal-codes';
     ImportHistoryController,
     ViesController,
     PostalCodesController,
+    UnitTypesController,
   ],
   providers: [
     ExportService,
@@ -47,6 +49,7 @@ import { PostalCodesController, PostalCodesService } from './postal-codes';
     ImportHistoryService,
     ViesService,
     PostalCodesService,
+    UnitTypesService,
   ],
   exports: [CustomersService, CustomerSitesService, VehiclesService, ProductsService, FamiliesService],
 })

@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ColumnChart, fmtQty, Kpi, KpiGrid } from '../../components/charts';
 import { DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, useAction } from '../../components/ui';
-import { get, post, put } from '../../lib/api';
+import { del, get, post, put } from '../../lib/api';
+import { UNIT_PRESETS, type UnitType, useUnitPresets } from '../../lib/units';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../lib/auth';
 import { eur, monthName } from '../../lib/format';
 import { Bar, d2, hm, MOVE_KINDS, q2, St, TASK_KINDS, useWms, useWmsRefresh } from './common';
@@ -254,6 +256,7 @@ export function LogisticCatalog({ view, title, sub }: { view: CatalogView; title
         )}
       </PageHead>
       {view === 'codigos' && <ScanBox />}
+      {view === 'unidades' && <UnitTypesCard />}
       <Bar>
         <input style={{ maxWidth: 360 }} placeholder="Pesquisar artigo" value={q} onChange={(e) => setQ(e.target.value)} />
       </Bar>
@@ -277,12 +280,21 @@ export function LogisticCatalog({ view, title, sub }: { view: CatalogView; title
 }
 
 function UnitsEditor({ value, onChange, disabled, barcodes }: { value: any[]; onChange: (v: any[]) => void; disabled?: boolean; barcodes?: boolean }) {
-  const upd = (i: number, k: string, v: string) => onChange(value.map((u, j) => (j === i ? { ...u, [k]: v } : u)));
+  const presets = useUnitPresets();
+  const upd = (i: number, k: string, v: string) =>
+    onChange(value.map((u, j) => (j === i ? { ...u, [k]: v, ...(k === 'unit' ? { name: presets.find(([c]) => c === v)?.[1] ?? u.name } : {}) } : u)));
   return (
     <div style={{ display: 'grid', gap: 4 }}>
+      <datalist id="wms-unit-presets">
+        {presets.map(([c, n]) => (
+          <option key={c} value={c}>
+            {n}
+          </option>
+        ))}
+      </datalist>
       {value.map((u, i) => (
         <div key={i} className="row" style={{ gap: 4 }}>
-          <input disabled={disabled} style={{ width: 55 }} placeholder="CX" value={u.unit} onChange={(e) => upd(i, 'unit', e.target.value.toUpperCase())} />
+          <input disabled={disabled} list="wms-unit-presets" style={{ width: 70 }} placeholder="CX" value={u.unit} onChange={(e) => upd(i, 'unit', e.target.value.toUpperCase())} />
           <span>=</span>
           <input disabled={disabled} style={{ width: 55 }} inputMode="decimal" value={u.factor} onChange={(e) => upd(i, 'factor', e.target.value)} />
           {barcodes && (
@@ -583,5 +595,155 @@ export function Serials() {
         </Modal>
       )}
     </>
+  );
+}
+
+/** Unidades de medida e embalagens: as habituais e as criadas pela empresa (com «+ Nova») */
+function UnitTypesCard() {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const { data: custom = [] } = useQuery({ queryKey: ['unit-types'], queryFn: () => get<UnitType[]>('/unit-types') });
+  const empty = { code: '', name: '', kind: 'embalagem', lengthCm: '', widthCm: '', heightCm: '', tareKg: '' };
+  const [edit, setEdit] = useState<(typeof empty & { id?: string }) | null>(null);
+  const [open, setOpen] = useState(false);
+  const save = () =>
+    run(async () => {
+      const body = { ...edit!, code: edit!.code.trim().toUpperCase() } as any;
+      for (const k of ['lengthCm', 'widthCm', 'heightCm', 'tareKg']) body[k] = String(body[k] ?? '').replace(',', '.') || undefined;
+      delete body.id;
+      if (edit!.id) await put(`/unit-types/${edit!.id}`, body);
+      else await post('/unit-types', body);
+      qc.invalidateQueries({ queryKey: ['unit-types'] });
+      setEdit(null);
+    }, 'Unidade guardada');
+  const remove = (u: UnitType) =>
+    window.confirm(`Apagar a unidade ${u.code}?`) &&
+    run(async () => {
+      await del(`/unit-types/${u.id}`);
+      qc.invalidateQueries({ queryKey: ['unit-types'] });
+    }, 'Unidade apagada');
+  const dims = (u: UnitType) => [u.lengthCm, u.widthCm, u.heightCm].every((x) => x) && `${Number(u.lengthCm)}×${Number(u.widthCm)}×${Number(u.heightCm)} cm`;
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+        <div>
+          <h3 style={{ margin: 0 }}>Tipos de unidade e embalagem</h3>
+          <div className="muted small">
+            {UNIT_PRESETS.length} habituais (UN, CX, PAL…) e {custom.length} criada(s) pela empresa. As novas ficam logo disponíveis nas fichas dos artigos.
+          </div>
+        </div>
+        <div className="row" style={{ gap: 6 }}>
+          <button className="btn" onClick={() => setOpen((v) => !v)}>
+            {open ? 'Esconder lista' : 'Ver lista'}
+          </button>
+          {can('MANAGER') && (
+            <button className="btn primary" onClick={() => setEdit({ ...empty })}>
+              + Nova unidade / embalagem
+            </button>
+          )}
+        </div>
+      </div>
+      {open && (
+        <div className="mt">
+          <DataTable
+            rows={[
+              ...custom.map((u) => ({ ...u, own: true })),
+              ...UNIT_PRESETS.filter(([c]) => !custom.some((u) => u.code === c)).map(([code, name]) => ({ id: code, code, name, own: false })),
+            ]}
+            columns={[
+              { h: 'Código', r: (u: any) => <strong>{u.code}</strong> },
+              { h: 'Nome', r: (u: any) => u.name },
+              { h: 'Tipo', r: (u: any) => (u.own ? (u.kind === 'unidade' ? 'Unidade de medida' : 'Embalagem') : 'Habitual') },
+              { h: 'Dimensões', r: (u: any) => (u.own ? dims(u) || '' : '') },
+              { h: 'Tara', num: true, r: (u: any) => (u.own && u.tareKg ? `${Number(u.tareKg)} kg` : '') },
+              { h: 'Artigos', num: true, r: (u: any) => (u.own ? u.products : '') },
+              {
+                h: '',
+                r: (u: any) =>
+                  u.own && can('MANAGER') ? (
+                    <span className="row" style={{ gap: 4 }}>
+                      <button
+                        className="btn small"
+                        onClick={() =>
+                          setEdit({
+                            id: u.id,
+                            code: u.code,
+                            name: u.name,
+                            kind: u.kind,
+                            lengthCm: u.lengthCm ? String(Number(u.lengthCm)) : '',
+                            widthCm: u.widthCm ? String(Number(u.widthCm)) : '',
+                            heightCm: u.heightCm ? String(Number(u.heightCm)) : '',
+                            tareKg: u.tareKg ? String(Number(u.tareKg)) : '',
+                          })
+                        }
+                      >
+                        Editar
+                      </button>
+                      {!u.products && (
+                        <button className="btn small danger" onClick={() => remove(u)}>
+                          Apagar
+                        </button>
+                      )}
+                    </span>
+                  ) : null,
+              },
+            ]}
+          />
+        </div>
+      )}
+      {edit && (
+        <Modal
+          title={edit.id ? `Unidade ${edit.code}` : 'Nova unidade ou embalagem'}
+          onClose={() => setEdit(null)}
+          footer={
+            <button className="btn primary" disabled={busy || !edit.code.trim() || !edit.name.trim()} onClick={save}>
+              Guardar
+            </button>
+          }
+        >
+          <div className="form-grid">
+            <Field label="Código (curto, vai nos documentos)">
+              <input
+                value={edit.code}
+                maxLength={10}
+                disabled={!!edit.id}
+                autoCapitalize="characters"
+                placeholder="Ex.: CX12, BIB, GRB"
+                onChange={(e) => setEdit({ ...edit, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') })}
+              />
+            </Field>
+            <Field label="Nome">
+              <input value={edit.name} maxLength={60} placeholder="Ex.: Caixa de 12, Bag-in-box" onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+            </Field>
+            <Field label="Tipo">
+              <select value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })}>
+                <option value="embalagem">Embalagem (caixa, grade, palete…)</option>
+                <option value="unidade">Unidade de medida (kg, litro…)</option>
+              </select>
+            </Field>
+            {edit.kind === 'embalagem' && (
+              <>
+                <Field label="Comprimento (cm)">
+                  <input inputMode="decimal" value={edit.lengthCm} onChange={(e) => setEdit({ ...edit, lengthCm: e.target.value })} />
+                </Field>
+                <Field label="Largura (cm)">
+                  <input inputMode="decimal" value={edit.widthCm} onChange={(e) => setEdit({ ...edit, widthCm: e.target.value })} />
+                </Field>
+                <Field label="Altura (cm)">
+                  <input inputMode="decimal" value={edit.heightCm} onChange={(e) => setEdit({ ...edit, heightCm: e.target.value })} />
+                </Field>
+                <Field label="Tara — peso da embalagem vazia (kg)">
+                  <input inputMode="decimal" value={edit.tareKg} onChange={(e) => setEdit({ ...edit, tareKg: e.target.value })} />
+                </Field>
+              </>
+            )}
+          </div>
+          <p className="muted small">
+            Quantas unidades leva a embalagem define-se em cada artigo (ex.: CX12 = 12 garrafas), na coluna «Embalagens» desta página ou na ficha do artigo.
+          </p>
+        </Modal>
+      )}
+    </div>
   );
 }

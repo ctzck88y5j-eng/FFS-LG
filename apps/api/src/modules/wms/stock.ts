@@ -1,3 +1,4 @@
+import { changedUnits, usedUnits, productUsed } from '../../common/product-lock';
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Length, MaxLength, Min, ValidateNested } from 'class-validator';
@@ -177,6 +178,14 @@ export class WmsStockService {
       const v: Record<string, unknown> = { ...rest, updatedAt: new Date() };
       if (units) {
         for (const u of units) if (!u.unit?.trim() || !(Number(u.factor) > 0)) throw bad('Cada unidade precisa de código e fator maior que zero');
+        const [cur] = await this.core.db
+          .select({ code: products.code, units: products.units })
+          .from(products)
+          .where(and(eq(products.companyId, ctx.companyId), eq(products.id, id)));
+        if (cur && (await productUsed(this.core.db, id))) {
+          const ch = changedUnits(cur.units ?? [], units, await usedUnits(this.core.db, id));
+          if (ch.length) throw bad(`O artigo ${cur.code} já foi usado em documentos: não se pode alterar ${ch.join(', ')}. Pode acrescentar embalagens novas.`);
+        }
         v.units = units.map((u) => ({ unit: u.unit.trim().toUpperCase(), name: u.name ?? '', factor: String(u.factor), barcode: u.barcode ?? '' }));
       }
       const res = await this.core.db

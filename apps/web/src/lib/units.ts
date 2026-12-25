@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query';
+import { get } from './api';
+
 /** Unidades de medida mais comuns (código curto usado nos documentos e no SAF-T) */
 export const UNIT_PRESETS: Array<[string, string]> = [
   ['UN', 'Unidade'],
@@ -24,3 +27,22 @@ export const UNIT_PRESETS: Array<[string, string]> = [
   ['SRV', 'Serviço'],
 ];
 export const unitName = (code: string) => UNIT_PRESETS.find(([c]) => c === code.toUpperCase())?.[1] ?? '';
+
+export interface UnitType {
+  id: string;
+  code: string;
+  name: string;
+  kind: 'unidade' | 'embalagem';
+  lengthCm: string | null;
+  widthCm: string | null;
+  heightCm: string | null;
+  tareKg: string | null;
+  products: number;
+}
+
+/** Unidades habituais mais as criadas pela empresa (Logística › Unidades e embalagens) */
+export function useUnitPresets(): Array<[string, string]> {
+  const { data = [] } = useQuery({ queryKey: ['unit-types'], queryFn: () => get<UnitType[]>('/unit-types'), staleTime: 60_000 });
+  const custom = data.filter((u) => !UNIT_PRESETS.some(([c]) => c === u.code)).map((u) => [u.code, u.name] as [string, string]);
+  return [...UNIT_PRESETS, ...custom];
+}

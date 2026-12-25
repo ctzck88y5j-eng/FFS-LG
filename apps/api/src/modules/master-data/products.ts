@@ -8,6 +8,7 @@ import { bad, notFound } from '../../common/errors';
 import { likePattern, todayIso } from '../../common/util';
 import { resolvePrices } from '../sales/pricing';
 import { normalizeUnits } from '../../common/units';
+import { changedUnits, usedUnits, LOCK_HINT, productUsed } from '../../common/product-lock';
 import { type Database, InjectDb } from '../../database/database.module';
 import { FamiliesService } from './families';
 import { brands, customerPrices, partners, productLocations, warehouses, documentLines, products, stockLevels, supplierProducts, suppliers, taxRates } from '../../database/schema';
@@ -176,11 +177,16 @@ export class ProductsService {
     return p;
   }
 
-  /** Artigo com a localização em cada armazém. */
+  /** Já foi usado em algum documento (vendas, compras ou movimentos de stock)? */
+  isUsed(id: string) {
+    return productUsed(this.db, id);
+  }
+
+  /** Artigo com a localização em cada armazém e a indicação de já ter sido usado (campos bloqueados). */
   async detail(companyId: string, id: string) {
     const p = await this.get(companyId, id);
     const locations = await this.db.select().from(productLocations).where(eq(productLocations.productId, id));
-    return { ...p, locations };
+    return { ...p, locations, used: await this.isUsed(id), usedUnits: [...(await usedUnits(this.db, id))] };
   }
 
   private async saveLocations(companyId: string, productId: string, list?: LocationDto[]) {
@@ -261,12 +267,27 @@ export class ProductsService {
   async update(ctx: CompanyContext, user: AuthUser, id: string, dto: ProductDto) {
     const current = await this.get(ctx.companyId, id);
     await this.check(ctx.companyId, dto);
-    if (dto.code !== current.code) {
-      const [{ n }] = await this.db
-        .select({ n: sql<number>`count(*)::int` })
-        .from(documentLines)
-        .where(eq(documentLines.productId, id));
-      if (n > 0) throw bad('Não é possível alterar o código de um artigo já usado em documentos');
+    // Artigo já usado em documentos: o que o identifica fica fixo (os documentos emitidos e o SAF-T
+    // têm de continuar a corresponder ao artigo). Preços, família, stock mínimo, localizações… podem mudar.
+    if (await this.isUsed(id)) {
+      const changed: string[] = [];
+      if (dto.code !== current.code) changed.push('código');
+      if (dto.description.trim() !== current.description.trim()) changed.push('descrição');
+      if ((dto.type ?? current.type) !== current.type) changed.push('tipo');
+      if ((dto.unit ?? current.unit) !== current.unit) changed.push('unidade base');
+      if (dto.trackStock !== undefined && dto.trackStock !== current.trackStock) changed.push('controlo de stock');
+      if (dto.averageCost !== undefined && Number(dto.averageCost) !== Number(current.averageCost)) changed.push('custo médio');
+      changed.push(
+        ...changedUnits(
+          (current.units ?? []) as Array<{ unit: string; factor: string }>,
+          dto.units ?? (current.units as Array<{ unit: string; factor: string }>) ?? [],
+          await usedUnits(this.db, id),
+        ),
+      );
+      if (changed.length)
+        throw bad(
+          `Este artigo já foi usado em documentos: não se pode alterar ${[...new Set(changed)].join(', ')}. ` + 'Se precisar de outro artigo, crie um novo e inative este.',
+        );
     }
     const { locations, ...data } = dto;
     const [p] = await this.db
@@ -282,11 +303,7 @@ export class ProductsService {
 
   async remove(ctx: CompanyContext, user: AuthUser, id: string) {
     await this.get(ctx.companyId, id);
-    const [{ n }] = await this.db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(documentLines)
-      .where(eq(documentLines.productId, id));
-    if (n > 0) {
+    if (await this.isUsed(id)) {
       await this.db.update(products).set({ active: false }).where(eq(products.id, id));
       return { deactivated: true };
     }

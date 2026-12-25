@@ -4296,3 +4296,24 @@ export const execSettings = pgTable('exec_settings', {
   data: jsonb('data').$type<Record<string, unknown>>().notNull().default({}),
   updatedAt: updatedAt(),
 });
+
+/** Unidades de medida e embalagens criadas pela empresa (além das habituais: UN, CX, PAL…) */
+export const unitTypes = pgTable(
+  'unit_types',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    code: varchar('code', { length: 10 }).notNull(),
+    name: varchar('name', { length: 60 }).notNull(),
+    /** 'unidade' (medida) ou 'embalagem' (caixa, palete…) */
+    kind: varchar('kind', { length: 10 }).notNull().default('embalagem'),
+    lengthCm: numeric('length_cm', { precision: 10, scale: 2 }),
+    widthCm: numeric('width_cm', { precision: 10, scale: 2 }),
+    heightCm: numeric('height_cm', { precision: 10, scale: 2 }),
+    tareKg: numeric('tare_kg', { precision: 10, scale: 3 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('unit_types_company_code_idx').on(t.companyId, t.code)],
+);

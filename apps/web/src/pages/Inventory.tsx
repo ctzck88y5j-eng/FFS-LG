@@ -5,7 +5,7 @@ import { LossesReport, StockCountList } from './StockCounts';
 import { get, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dmy, eur, n2, qty, today } from '../lib/format';
-import { UNIT_PRESETS, unitName } from '../lib/units';
+import { UNIT_PRESETS, unitName, useUnitPresets } from '../lib/units';
 import { FamilySelect } from '../components/families';
 import { Badge, DataTable, Field, Modal, PageHead, ProductPicker, type ProductRef, Tabs, useAction, useForm } from '../components/ui';
 
@@ -34,13 +34,26 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
   const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: () => get('/brands') });
   const { data: supRaw = [] } = useQuery({ queryKey: ['suppliers', ''], queryFn: () => get<any>('/suppliers') });
   const suppliers: any[] = supRaw.rows ?? supRaw.items ?? supRaw;
+  const presets = useUnitPresets();
   const [otherUnit, setOtherUnit] = useState(!!initial?.unit && !UNIT_PRESETS.some(([c]) => c === initial.unit));
+  useEffect(() => {
+    if (initial?.unit && presets.some(([c]) => c === initial.unit)) setOtherUnit(false);
+  }, [presets.length]); // eslint-disable-line
   const { data: warehouses = [] } = useQuery({ queryKey: ['/inventory/warehouses'], queryFn: () => get('/inventory/warehouses') });
   // localização por armazém: lida do artigo completo
   const [locs, setLocs] = useState<Record<string, { aisle: string; rack: string; level: string }> | null>(initial?.id ? null : {});
+  // artigo já usado em documentos: código, descrição, tipo, unidades e custo ficam bloqueados
+  const [used, setUsed] = useState(false);
+  const [usedUnitCodes, setUsedUnitCodes] = useState<string[]>([]);
   useEffect(() => {
-    if (initial?.id) get(`/products/${initial.id}`).then((d: any) => setLocs(Object.fromEntries((d.locations ?? []).map((l: any) => [l.warehouseId, l]))));
+    if (initial?.id)
+      get(`/products/${initial.id}`).then((d: any) => {
+        setLocs(Object.fromEntries((d.locations ?? []).map((l: any) => [l.warehouseId, l])));
+        setUsed(!!d.used);
+        setUsedUnitCodes(d.usedUnits ?? []);
+      });
   }, [initial?.id]);
+  const lockedUnits = new Set<string>(usedUnitCodes);
   const setLoc = (wh: string, k: 'aisle' | 'rack' | 'level', v: string) => setLocs((x) => ({ ...(x ?? {}), [wh]: { aisle: '', rack: '', level: '', ...(x?.[wh] ?? {}), [k]: v } }));
   const activeWh = warehouses.filter((w: any) => w.active !== false);
   const [units, setUnits] = useState<Array<{ unit: string; name: string; factor: string; barcode: string }>>(
@@ -116,15 +129,21 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
         </button>
       }
     >
+      {used && (
+        <div className="alert" style={{ marginBottom: 12 }}>
+          🔒 Este artigo já foi usado em documentos: o código, a descrição, o tipo, a unidade base, as embalagens já usadas e o custo médio não podem ser alterados. Pode
+          acrescentar embalagens novas. Preços, IVA, família, fornecedor, stock mínimo e localizações continuam editáveis. Se precisar de outro artigo, crie um novo e inative este.
+        </div>
+      )}
       <div className="form-grid">
         <Field label="Código">
-          <input autoFocus {...f.bind('code')} />
+          <input autoFocus={!used} {...f.bind('code')} disabled={used} />
         </Field>
         <Field label="Descrição" className="span-2">
-          <input {...f.bind('description')} />
+          <input {...f.bind('description')} disabled={used} />
         </Field>
         <Field label="Tipo">
-          <select {...f.bind('type')}>
+          <select {...f.bind('type')} disabled={used}>
             {Object.entries(PRODUCT_TYPES).map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
@@ -134,6 +153,7 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
         </Field>
         <Field label="Unidade base (stock)">
           <select
+            disabled={used}
             value={otherUnit ? '__other' : (f.values.unit || 'UN').toUpperCase()}
             onChange={(e) => {
               if (e.target.value === '__other') {
@@ -145,7 +165,7 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
               }
             }}
           >
-            {UNIT_PRESETS.map(([c, n]) => (
+            {presets.map(([c, n]) => (
               <option key={c} value={c}>
                 {c} · {n}
               </option>
@@ -155,6 +175,7 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
           {otherUnit && (
             <input
               className="mt-s"
+              disabled={used}
               value={f.values.unit}
               maxLength={10}
               autoCapitalize="characters"
@@ -224,10 +245,10 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
           <input inputMode="decimal" {...f.bind('weightKg')} placeholder="Ex.: 1,3 (garrafa 75cl)" />
         </Field>
         <Field label="Custo médio">
-          <input inputMode="decimal" {...f.bind('averageCost')} />
+          <input inputMode="decimal" {...f.bind('averageCost')} disabled={used} />
         </Field>
       </div>
-      <UnitsEditor base={(f.values.unit || 'UN').toUpperCase()} units={units} setUnits={setUnits} price={f.values.price} weight={f.values.weightKg} />
+      <UnitsEditor base={(f.values.unit || 'UN').toUpperCase()} units={units} setUnits={setUnits} price={f.values.price} weight={f.values.weightKg} locked={lockedUnits} />
       {units.some((u) => u.unit.trim()) && (
         <div className="form-grid">
           {(
@@ -280,7 +301,7 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
       )}
       <div className="row mt">
         <label className="field check">
-          <input type="checkbox" {...f.check('trackStock')} disabled={f.values.type !== 'P'} /> Controla stock
+          <input type="checkbox" {...f.check('trackStock')} disabled={used || f.values.type !== 'P'} /> Controla stock
         </label>
         <label className="field check">
           <input type="checkbox" {...f.check('active')} /> Ativo
@@ -759,20 +780,23 @@ function UnitsEditor({
   setUnits,
   price,
   weight,
+  locked = new Set<string>(),
 }: {
+  locked?: Set<string>;
   base: string;
   units: Array<{ unit: string; name: string; factor: string; barcode: string }>;
   setUnits: (u: Array<{ unit: string; name: string; factor: string; barcode: string }>) => void;
   price: string;
   weight: string;
 }) {
+  const presets = useUnitPresets();
   const upd = (i: number, k: 'unit' | 'name' | 'factor' | 'barcode', v: string) => setUnits(units.map((u, j) => (j === i ? { ...u, [k]: v } : u)));
   const num = (v: string) => Number(String(v ?? '').replace(',', '.')) || 0;
   return (
     <div className="locations mt">
       <h4>Unidades de medida</h4>
       <datalist id="unit-presets">
-        {UNIT_PRESETS.map(([c, n]) => (
+        {presets.map(([c, n]) => (
           <option key={c} value={c}>
             {n}
           </option>
@@ -795,46 +819,53 @@ function UnitsEditor({
             </tr>
           </thead>
           <tbody>
-            {units.map((u, i) => (
-              <tr key={i}>
-                <td>
-                  <input
-                    value={u.unit}
-                    list="unit-presets"
-                    onChange={(e) => {
-                      const v = e.target.value.toUpperCase();
-                      setUnits(units.map((x, j) => (j === i ? { ...x, unit: v, name: x.name || unitName(v) } : x)));
-                    }}
-                    placeholder="CX"
-                    style={{ width: 80 }}
-                    aria-label="Unidade"
-                  />
-                </td>
-                <td>
-                  <input value={u.name} onChange={(e) => upd(i, 'name', e.target.value)} placeholder="Caixa" aria-label="Nome da unidade" />
-                </td>
-                <td className="num">
-                  <input
-                    inputMode="decimal"
-                    value={u.factor}
-                    onChange={(e) => upd(i, 'factor', e.target.value)}
-                    placeholder="6"
-                    style={{ width: 80, textAlign: 'right' }}
-                    aria-label="Fator"
-                  />
-                </td>
-                <td>
-                  <input value={u.barcode} onChange={(e) => upd(i, 'barcode', e.target.value)} placeholder="EAN da embalagem" aria-label="Código de barras" />
-                </td>
-                <td className="num muted">{n2(num(price) * num(u.factor))} €</td>
-                <td className="num muted">{num(weight) ? `${n2(num(weight) * num(u.factor))} kg` : ''}</td>
-                <td>
-                  <button className="btn small" onClick={() => setUnits(units.filter((_, j) => j !== i))} aria-label="Remover unidade">
-                    ✕
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {units.map((u, i) => {
+              const lk = locked.has(u.unit);
+              return (
+                <tr key={i}>
+                  <td>
+                    <input
+                      disabled={lk}
+                      value={u.unit}
+                      list="unit-presets"
+                      onChange={(e) => {
+                        const v = e.target.value.toUpperCase();
+                        setUnits(units.map((x, j) => (j === i ? { ...x, unit: v, name: x.name || unitName(v) || presets.find(([c]) => c === v)?.[1] || '' } : x)));
+                      }}
+                      placeholder="CX"
+                      style={{ width: 80 }}
+                      aria-label="Unidade"
+                    />
+                  </td>
+                  <td>
+                    <input value={u.name} onChange={(e) => upd(i, 'name', e.target.value)} placeholder="Caixa" aria-label="Nome da unidade" />
+                  </td>
+                  <td className="num">
+                    <input
+                      inputMode="decimal"
+                      disabled={lk}
+                      value={u.factor}
+                      onChange={(e) => upd(i, 'factor', e.target.value)}
+                      placeholder="6"
+                      style={{ width: 80, textAlign: 'right' }}
+                      aria-label="Fator"
+                    />
+                  </td>
+                  <td>
+                    <input value={u.barcode} onChange={(e) => upd(i, 'barcode', e.target.value)} placeholder="EAN da embalagem" aria-label="Código de barras" />
+                  </td>
+                  <td className="num muted">{n2(num(price) * num(u.factor))} €</td>
+                  <td className="num muted">{num(weight) ? `${n2(num(weight) * num(u.factor))} kg` : ''}</td>
+                  <td>
+                    {!lk && (
+                      <button className="btn small" onClick={() => setUnits(units.filter((_, j) => j !== i))} aria-label="Remover unidade">
+                        ✕
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
