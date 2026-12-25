@@ -5,7 +5,7 @@ import { get, openFile, post, put, qs } from '../lib/api';
 import { fmtKg, LoadMeter } from '../components/Load';
 import { OrderPreview } from '../components/OrderPreview';
 import { DELIVERY, DOC_NAMES, dmy, dmyhm, eur, MOVEMENT_TYPES, qty, STATUS } from '../lib/format';
-import { Badge, DataTable, Field, Loading, PageHead, PrintPage, useAction } from '../components/ui';
+import { Badge, DataTable, Field, Loading, Modal, PageHead, PrintPage, useAction } from '../components/ui';
 
 /** Lista de documentos de transporte */
 export function Guides() {
@@ -306,6 +306,9 @@ export function PickingView() {
   const { data: invoices = [] } = useQuery({ queryKey: ['picking-invoices', id], queryFn: () => get<any[]>(`/picking/${id}/invoices`), enabled: p?.status === 'DONE' });
   const { data: vehicles = [] } = useQuery<any[]>({ queryKey: ['vehicles'], queryFn: () => get('/vehicles') });
   const [preview, setPreview] = useState<string | null>(null);
+  /** Faltas a decidir antes de concluir o picking: manter pendente ou cancelar a linha */
+  const [shortages, setShortages] = useState<any[] | null>(null);
+  const [decisions, setDecisions] = useState<Record<string, 'KEEP' | 'CANCEL'>>({});
   if (!p) return <Loading />;
   const setVehicle = (vehicleId: string) =>
     run(async () => {
@@ -334,18 +337,44 @@ export function PickingView() {
   const open = p.status === 'OPEN';
   const val = (key: string, reserved: string, done: string | null) => (open ? (picked[key] ?? String(Number(reserved))) : String(Number(done ?? 0)));
   const complete = () =>
+    run(
+      async () => {
+        const body =
+          p.mode === 'TOTAL'
+            ? { products: p.products.map((x: any) => ({ productId: x.productId, picked: val(x.productId, x.reserved, null) || '0' })) }
+            : {
+                lines: p.orders.flatMap((o: any) =>
+                  o.lines.filter((l: any) => l.reservationId).map((l: any) => ({ reservationId: l.reservationId, picked: val(l.reservationId, l.reserved, null) || '0' })),
+                ),
+              };
+        const short = await post<any[]>(`/picking/${id}/shortages`, body);
+        if (short.length) {
+          setDecisions({});
+          setShortages(short);
+          return false;
+        }
+        await post(`/picking/${id}/complete`, body);
+        qc.invalidateQueries();
+        return true;
+      },
+      (done: boolean) => (done ? 'Picking concluído' : ''),
+    );
+  const pickedBody = () =>
+    p.mode === 'TOTAL'
+      ? { products: p.products.map((x: any) => ({ productId: x.productId, picked: val(x.productId, x.reserved, null) || '0' })) }
+      : {
+          lines: p.orders.flatMap((o: any) =>
+            o.lines.filter((l: any) => l.reservationId).map((l: any) => ({ reservationId: l.reservationId, picked: val(l.reservationId, l.reserved, null) || '0' })),
+          ),
+        };
+  const confirmShortages = () =>
     run(async () => {
-      const body =
-        p.mode === 'TOTAL'
-          ? { products: p.products.map((x: any) => ({ productId: x.productId, picked: val(x.productId, x.reserved, null) || '0' })) }
-          : {
-              lines: p.orders.flatMap((o: any) =>
-                o.lines.filter((l: any) => l.reservationId).map((l: any) => ({ reservationId: l.reservationId, picked: val(l.reservationId, l.reserved, null) || '0' })),
-              ),
-            };
-      await post(`/picking/${id}/complete`, body);
+      await post(`/picking/${id}/complete`, { ...pickedBody(), shortages: shortages!.map((x) => ({ lineId: x.lineId, action: decisions[x.lineId] })) });
+      setShortages(null);
       qc.invalidateQueries();
     }, 'Picking concluído');
+  const allDecided = !!shortages && shortages.every((x) => decisions[x.lineId]);
+  const setAll = (a: 'KEEP' | 'CANCEL') => setDecisions(Object.fromEntries((shortages ?? []).map((x) => [x.lineId, a])));
   const cancel = () =>
     run(async () => {
       if (!window.confirm('Cancelar esta lista de picking? As encomendas voltam a ficar por separar.')) return;
@@ -385,6 +414,85 @@ export function PickingView() {
     );
   return (
     <>
+      {shortages && (
+        <Modal
+          wide
+          title={`⚠ ${shortages.length} linha(s) com faltas`}
+          onClose={() => setShortages(null)}
+          footer={
+            <>
+              <button className="btn" onClick={() => setShortages(null)}>
+                Voltar ao picking
+              </button>
+              <button className="btn primary" disabled={busy || !allDecided} onClick={confirmShortages}>
+                Concluir picking
+              </button>
+            </>
+          }
+        >
+          <div className="alert error" style={{ marginBottom: 10 }}>
+            Estas linhas das encomendas não foram separadas por completo. Escolha para cada uma: <strong>manter pendente</strong> (a encomenda fica em aberto com o que falta e
+            volta a ser reservada quando houver stock) ou <strong>cancelar a linha</strong> (o que falta deixa de estar encomendado). Em ambos os casos a falta conta para o nível
+            de serviço (% de encomendas satisfeitas).
+          </div>
+          <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+            <button className="btn small" onClick={() => setAll('KEEP')}>
+              Manter todas pendentes
+            </button>
+            <button className="btn small" onClick={() => setAll('CANCEL')}>
+              Cancelar todas
+            </button>
+          </div>
+          <table className="table dt">
+            <thead>
+              <tr>
+                <th>Encomenda</th>
+                <th>Artigo</th>
+                <th className="num">Encomendado</th>
+                <th className="num">Separado</th>
+                <th className="num">Falta</th>
+                <th>Decisão</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shortages.map((x) => (
+                <tr key={x.lineId}>
+                  <td data-label="Encomenda">
+                    <strong>{x.fullNumber}</strong>
+                    <div className="muted small">{x.customerName}</div>
+                  </td>
+                  <td data-label="Artigo">
+                    {x.code} <span className="muted">{x.description}</span>
+                  </td>
+                  <td data-label="Encomendado" className="num">
+                    {qty(x.ordered)} {x.unit}
+                  </td>
+                  <td data-label="Separado" className="num">
+                    {qty(x.picked)}
+                  </td>
+                  <td data-label="Falta" className="num" style={{ color: 'var(--red)', fontWeight: 700 }}>
+                    {qty(x.missing)}
+                  </td>
+                  <td data-label="Decisão">
+                    <div className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                      <button className={`btn small${decisions[x.lineId] === 'KEEP' ? ' primary' : ''}`} onClick={() => setDecisions({ ...decisions, [x.lineId]: 'KEEP' })}>
+                        Manter pendente
+                      </button>
+                      <button
+                        className="btn small"
+                        style={decisions[x.lineId] === 'CANCEL' ? { background: 'var(--red)', borderColor: 'var(--red)', color: '#fff' } : undefined}
+                        onClick={() => setDecisions({ ...decisions, [x.lineId]: 'CANCEL' })}
+                      >
+                        Cancelar linha
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Modal>
+      )}
       {preview && <OrderPreview id={preview} onClose={() => setPreview(null)} />}
       <PageHead
         title={`Picking n.º ${p.number}`}

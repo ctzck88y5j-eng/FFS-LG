@@ -273,7 +273,8 @@ export class InventoryService {
    */
   async pendingByLine(tx: Tx, documentId: string) {
     const lines = await tx
-      .select({ id: documentLines.id, quantity: sql<string>`${documentLines.quantity} * ${documentLines.unitFactor}` })
+      // linhas canceladas (faltas no picking) deixam de estar pendentes nessa quantidade
+      .select({ id: documentLines.id, quantity: sql<string>`${documentLines.quantity} * ${documentLines.unitFactor} - ${documentLines.cancelledQuantity}` })
       .from(documentLines)
       .where(eq(documentLines.documentId, documentId));
     const done = await tx

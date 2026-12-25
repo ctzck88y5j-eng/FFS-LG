@@ -124,9 +124,15 @@ export class WmsIntelService {
         sql`select count(*)::int n, count(*) filter (where departed_at::date <= date)::int on_time from wms_shipments where company_id = ${c} and status = 'EXPEDIDA' and date between ${f} and ${t}`,
       ),
       this.resources.productivity(companyId, f, t),
-      this.one(sql`select coalesce(sum(r.ordered), 0)::float ordered, coalesce(sum(r.picked_quantity), 0)::float picked, count(distinct x.document_id)::int orders
-        from picking_lists l join picking_list_orders x on x.picking_id = l.id join stock_reservations r on r.document_id = x.document_id
-        where l.company_id = ${c} and l.status = 'DONE' and l.completed_at::date between ${f} and ${t}`),
+      // Nível de serviço: pelas linhas registadas nos pickings concluídos (falta = encomendado − separado)
+      this.one(sql`with pl as (
+          select x.document_id, x.ordered, x.picked, x.shortage, x.shortage_action from picking_lines x join picking_lists l on l.id = x.picking_id
+          where l.company_id = ${c} and l.status = 'DONE' and l.completed_at::date between ${f} and ${t})
+        select coalesce(sum(ordered), 0)::float ordered, coalesce(sum(picked), 0)::float picked, count(distinct document_id)::int orders,
+          (select count(*)::int from (select document_id from pl group by document_id having max(shortage) <= 0) o) orders_ok,
+          count(*)::int lines, count(*) filter (where shortage <= 0)::int lines_ok,
+          count(*) filter (where shortage_action = 'CANCEL')::int lines_cancelled, count(*) filter (where shortage_action = 'KEEP')::int lines_kept
+        from pl`),
       this.layout.capacity(companyId),
       this.core.settings(companyId),
     ]);
@@ -144,6 +150,10 @@ export class WmsIntelService {
       pickings: num(cycle.n),
       fillRatePct: pct(num(lines.picked), num(lines.ordered)),
       ordersPicked: num(lines.orders),
+      ordersSatisfiedPct: num(lines.orders) ? pct(num(lines.orders_ok), num(lines.orders)) : null,
+      linesSatisfiedPct: num(lines.lines) ? pct(num(lines.lines_ok), num(lines.lines)) : null,
+      linesCancelled: num(lines.lines_cancelled),
+      linesKept: num(lines.lines_kept),
       inventoryAccuracyPct: num((inv as Row).lines) ? pct(num((inv as Row).exact), num((inv as Row).lines)) : null,
       onTimeShippingPct: num(ship.n) ? pct(num(ship.on_time), num(ship.n)) : null,
       shipments: num(ship.n),

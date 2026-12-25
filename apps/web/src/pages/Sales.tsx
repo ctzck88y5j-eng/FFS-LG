@@ -1074,6 +1074,22 @@ export function DocumentView() {
             { h: 'Desc. 2', num: true, r: (l: any) => (Number(l.discount2Pct) ? pct(l.discount2Pct) : '') },
             { h: 'IVA', num: true, r: (l: any) => pct(l.taxPercentage) },
             { h: 'Total s/ IVA', num: true, r: (l: any) => eur(l.netAmount) },
+            ...(d.documentType === 'NE' && d.lines.some((l: any) => Number(l.cancelledQuantity) > 0)
+              ? [
+                  {
+                    h: 'Cancelado',
+                    num: true,
+                    r: (l: any) =>
+                      Number(l.cancelledQuantity) > 0 ? (
+                        <span style={{ color: 'var(--red)' }} title={l.cancelReason}>
+                          {qty(l.cancelledQuantity)}
+                        </span>
+                      ) : (
+                        ''
+                      ),
+                  },
+                ]
+              : []),
             ...(d.documentType === 'NE' && d.status === 'N'
               ? [
                   {

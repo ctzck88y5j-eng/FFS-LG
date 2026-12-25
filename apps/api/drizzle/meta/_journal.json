@@ -302,6 +302,13 @@
       "when": 1797906100291,
       "tag": "0042_unit_types",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797906200291,
+      "tag": "0043_picking_shortages",
+      "breakpoints": true
     }
   ]
 }

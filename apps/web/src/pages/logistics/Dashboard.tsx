@@ -171,7 +171,21 @@ export function WmsKpis() {
         <KpiGrid>
           <Kpi label="Dock-to-stock" value={k.dockToStockHours} fmt={fmtH} sub={`${k.receipts} receções fechadas`} hint="Da chegada à arrumação completa" invert />
           <Kpi label="Ciclo da encomenda" value={k.orderCycleHours} fmt={fmtH} sub={`${k.pickings} listas de picking`} hint="Da criação do picking ao embalamento" invert />
-          <Kpi label="Taxa de satisfação (fill rate)" value={k.fillRatePct} fmt={fmtPct} sub={`${k.ordersPicked} encomendas separadas`} />
+          <Kpi
+            label="Encomendas satisfeitas"
+            value={k.ordersSatisfiedPct}
+            fmt={fmtPct}
+            sub={`${k.ordersPicked} encomendas separadas`}
+            hint="Encomendas separadas completas, sem faltas (as faltas pendentes ou canceladas contam como não satisfeitas)"
+          />
+          <Kpi
+            label="Linhas satisfeitas"
+            value={k.linesSatisfiedPct}
+            fmt={fmtPct}
+            sub={`${k.linesCancelled} cancelada(s) · ${k.linesKept} pendente(s)`}
+            hint="Linhas separadas sem faltas"
+          />
+          <Kpi label="Taxa de satisfação (fill rate)" value={k.fillRatePct} fmt={fmtPct} hint="Quantidade separada face à encomendada" />
           <Kpi label="Exatidão do inventário" value={k.inventoryAccuracyPct} fmt={fmtPct} hint="Linhas contadas sem diferença" />
           <Kpi label="Expedições a horas" value={k.onTimeShippingPct} fmt={fmtPct} sub={`${k.shipments} expedições`} />
           <Kpi label="Linhas por hora" value={k.linesPerHour} fmt={(v) => v.toLocaleString('pt-PT', { maximumFractionDigits: 1 })} />

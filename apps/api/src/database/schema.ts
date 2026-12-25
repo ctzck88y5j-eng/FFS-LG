@@ -871,6 +871,9 @@ export const documentLines = pgTable(
     taxAmount: money('tax_amount'),
     exemptionCode: varchar('exemption_code', { length: 3 }),
     exemptionReason: varchar('exemption_reason', { length: 200 }),
+    /** Quantidade cancelada (em unidades base): falta no picking que não fica pendente */
+    cancelledQuantity: numeric('cancelled_quantity', { precision: 18, scale: 4 }).notNull().default('0'),
+    cancelReason: varchar('cancel_reason', { length: 200 }).notNull().default(''),
     originLineId: uuid('origin_line_id'),
     /** Custo unitário (custo médio do artigo na data da venda) — base da margem */
     /** Oferta (bónus) do mesmo artigo: linha a 100% de desconto, reposta pelo parceiro do artigo */
@@ -986,6 +989,9 @@ export const pickingLines = pgTable(
     ordered: qty('ordered'),
     reserved: qty('reserved'),
     picked: qty('picked'),
+    /** Falta no picking (encomendado − separado) e o que se decidiu: KEEP (fica pendente) ou CANCEL */
+    shortage: numeric('shortage', { precision: 18, scale: 4 }).notNull().default('0'),
+    shortageAction: varchar('shortage_action', { length: 8 }).notNull().default(''),
   },
   (t) => [uniqueIndex('picking_lines_uq').on(t.pickingId, t.lineId)],
 );

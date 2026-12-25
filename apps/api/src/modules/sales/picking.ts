@@ -9,7 +9,7 @@ import { AuditService } from '../../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { dec, s4 } from '../../common/util';
-import { type Database, InjectDb } from '../../database/database.module';
+import { type Database, InjectDb, type Tx } from '../../database/database.module';
 import { documentLines, documents, pickingLines, pickingListOrders, pickingLists, productLocations, products, stockReservations, vehicles } from '../../database/schema';
 import { loadCheck } from '../master-data/vehicles';
 import { CompaniesService } from '../../core/companies';
@@ -50,9 +50,15 @@ class InvoicePickingDto {
   /** FT fatura (por omissão) ou GT guia de transporte */
   @IsOptional() @IsIn(['FT', 'GT']) documentType?: 'FT' | 'GT';
 }
+class ShortageDecisionDto {
+  @IsUUID() lineId!: string;
+  @IsIn(['KEEP', 'CANCEL']) action!: 'KEEP' | 'CANCEL';
+}
 class CompletePickingDto {
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => PickedLineDto) lines?: PickedLineDto[];
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => PickedProductDto) products?: PickedProductDto[];
+  /** O que fazer a cada linha com falta: manter a encomenda pendente ou cancelar o que falta */
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ShortageDecisionDto) shortages?: ShortageDecisionDto[];
 }
 
 @Injectable()
@@ -406,41 +412,113 @@ export class PickingService {
    * Conclui o picking com as quantidades separadas. Modo TOTAL: por artigo (distribuídas pelas encomendas
    * mais antigas primeiro); modo ORDER: por linha. Sem quantidades, assume tudo o que estava reservado.
    */
+  /** Quantidades separadas por reserva (TOTAL: distribuídas pelas encomendas mais antigas; ORDER: por linha) */
+  private async pickedQuantities(tx: Tx, ctx: CompanyContext, id: string, dto: CompletePickingDto) {
+    const [list] = await tx
+      .select()
+      .from(pickingLists)
+      .where(and(eq(pickingLists.companyId, ctx.companyId), eq(pickingLists.id, id)))
+      .for('update');
+    if (!list) throw notFound('Lista de picking');
+    if (list.status !== 'OPEN') throw bad('A lista de picking já não está em preparação');
+    const res = await tx
+      .select({ r: stockReservations, date: documents.date, entry: documents.systemEntryDate, docStatus: documents.status })
+      .from(stockReservations)
+      .innerJoin(pickingListOrders, and(eq(pickingListOrders.documentId, stockReservations.documentId), eq(pickingListOrders.pickingId, id)))
+      .innerJoin(documents, eq(documents.id, stockReservations.documentId))
+      .orderBy(asc(documents.date), asc(documents.systemEntryDate), asc(documents.number));
+    const open = res.filter((x) => x.docStatus === 'N').map((x) => x.r);
+    const picked = new Map<string, Decimal>(open.map((r) => [r.id, dec(r.quantity)]));
+    if (dto.products?.length) {
+      for (const p of dto.products) {
+        const rs = open.filter((r) => r.productId === p.productId);
+        const total = rs.reduce((s, r) => s.plus(dec(r.quantity)), new Decimal(0));
+        if (dec(p.picked).gt(total)) throw bad(`Quantidade separada superior à reservada (${total.toString()})`);
+        distribute(
+          p.picked,
+          rs.map((r) => r.quantity),
+        ).forEach((q, i) => picked.set(rs[i].id, q));
+      }
+    }
+    for (const l of dto.lines ?? []) {
+      const r = open.find((x) => x.id === l.reservationId);
+      if (!r) continue;
+      if (dec(l.picked).gt(dec(r.quantity))) throw bad(`Quantidade separada superior à reservada (${dec(r.quantity).toString()})`);
+      if (dec(l.picked).lt(0)) throw bad('Quantidade inválida');
+      picked.set(r.id, dec(l.picked));
+    }
+    return { list, open, picked };
+  }
+
+  /** Linhas das encomendas que ficam com falta (encomendado − separado), para decidir antes de concluir */
+  private async shortageRows(tx: Tx, open: Array<typeof stockReservations.$inferSelect>, picked: Map<string, Decimal>) {
+    const short = open.filter((r) => dec(r.ordered).minus(picked.get(r.id)!).gt(0));
+    if (!short.length) return [];
+    const info = await tx
+      .select({
+        lineId: documentLines.id,
+        code: documentLines.productCode,
+        description: documentLines.description,
+        unit: products.unit,
+        fullNumber: documents.fullNumber,
+        customerName: documents.customerName,
+      })
+      .from(documentLines)
+      .innerJoin(documents, eq(documents.id, documentLines.documentId))
+      .leftJoin(products, eq(products.id, documentLines.productId))
+      .where(
+        inArray(
+          documentLines.id,
+          short.map((r) => r.lineId),
+        ),
+      );
+    const by = new Map(info.map((i) => [i.lineId, i]));
+    return short.map((r) => {
+      const i = by.get(r.lineId)!;
+      const q = picked.get(r.id)!;
+      return {
+        lineId: r.lineId,
+        documentId: r.documentId,
+        fullNumber: i.fullNumber,
+        customerName: i.customerName,
+        code: i.code,
+        description: i.description,
+        unit: i.unit ?? '',
+        ordered: dec(r.ordered).toString(),
+        picked: q.toString(),
+        missing: dec(r.ordered).minus(q).toString(),
+      };
+    });
+  }
+
+  /** Antes de concluir: as faltas que vão ficar (o ecrã pede a decisão de cada uma). Não grava nada. */
+  async shortages(ctx: CompanyContext, id: string, dto: CompletePickingDto) {
+    return this.db.transaction(async (tx) => {
+      const { open, picked } = await this.pickedQuantities(tx, ctx, id, dto);
+      return this.shortageRows(tx, open, picked);
+    });
+  }
+
+  /**
+   * Conclui o picking com as quantidades separadas. Modo TOTAL: por artigo (distribuídas pelas encomendas
+   * mais antigas primeiro); modo ORDER: por linha. Sem quantidades, assume tudo o que estava reservado.
+   * Cada linha com falta tem de ter uma decisão: KEEP (a encomenda fica pendente com o resto) ou CANCEL
+   * (o que falta é cancelado). Em ambos os casos a falta conta para o nível de serviço.
+   */
   async complete(ctx: CompanyContext, user: AuthUser, id: string, dto: CompletePickingDto) {
     return this.db.transaction(async (tx) => {
-      const [list] = await tx
-        .select()
-        .from(pickingLists)
-        .where(and(eq(pickingLists.companyId, ctx.companyId), eq(pickingLists.id, id)))
-        .for('update');
-      if (!list) throw notFound('Lista de picking');
-      if (list.status !== 'OPEN') throw bad('A lista de picking já não está em preparação');
-      const res = await tx
-        .select({ r: stockReservations, date: documents.date, entry: documents.systemEntryDate, docStatus: documents.status })
-        .from(stockReservations)
-        .innerJoin(pickingListOrders, and(eq(pickingListOrders.documentId, stockReservations.documentId), eq(pickingListOrders.pickingId, id)))
-        .innerJoin(documents, eq(documents.id, stockReservations.documentId))
-        .orderBy(asc(documents.date), asc(documents.systemEntryDate), asc(documents.number));
-      const open = res.filter((x) => x.docStatus === 'N').map((x) => x.r);
-      const picked = new Map<string, Decimal>(open.map((r) => [r.id, dec(r.quantity)]));
-      if (dto.products?.length) {
-        for (const p of dto.products) {
-          const rs = open.filter((r) => r.productId === p.productId);
-          const total = rs.reduce((s, r) => s.plus(dec(r.quantity)), new Decimal(0));
-          if (dec(p.picked).gt(total)) throw bad(`Quantidade separada superior à reservada (${total.toString()})`);
-          distribute(
-            p.picked,
-            rs.map((r) => r.quantity),
-          ).forEach((q, i) => picked.set(rs[i].id, q));
-        }
-      }
-      for (const l of dto.lines ?? []) {
-        const r = open.find((x) => x.id === l.reservationId);
-        if (!r) continue;
-        if (dec(l.picked).gt(dec(r.quantity))) throw bad(`Quantidade separada superior à reservada (${dec(r.quantity).toString()})`);
-        if (dec(l.picked).lt(0)) throw bad('Quantidade inválida');
-        picked.set(r.id, dec(l.picked));
-      }
+      const { list, open, picked } = await this.pickedQuantities(tx, ctx, id, dto);
+      const short = await this.shortageRows(tx, open, picked);
+      const decision = new Map((dto.shortages ?? []).map((d) => [d.lineId, d.action]));
+      const undecided = short.filter((x) => !decision.has(x.lineId));
+      if (undecided.length)
+        throw bad(
+          `Há ${undecided.length} linha(s) com falta: escolha para cada uma manter a encomenda pendente ou cancelar a linha (${undecided
+            .slice(0, 3)
+            .map((x) => `${x.fullNumber} · ${x.code}`)
+            .join(', ')}${undecided.length > 3 ? '…' : ''}).`,
+        );
+      const shortBy = new Map(short.map((x) => [x.lineId, x]));
       for (const r of open) {
         const q = picked.get(r.id)!;
         await tx
@@ -454,14 +532,34 @@ export class PickingService {
             ordered: r.ordered,
             reserved: r.quantity,
             picked: s4(q),
+            shortage: shortBy.get(r.lineId)?.missing ?? '0',
+            shortageAction: shortBy.has(r.lineId) ? (decision.get(r.lineId) ?? '') : '',
           })
           .onConflictDoNothing();
+        // falta cancelada: deixa de estar pendente na encomenda
+        if (shortBy.has(r.lineId) && decision.get(r.lineId) === 'CANCEL')
+          await tx
+            .update(documentLines)
+            .set({
+              cancelledQuantity: sql`${documentLines.cancelledQuantity} + ${shortBy.get(r.lineId)!.missing}`,
+              cancelReason: `Falta no picking n.º ${list.number}`,
+            })
+            .where(eq(documentLines.id, r.lineId));
         // o que não foi encontrado deixa de estar reservado
         // nada encontrado: a linha volta a ficar à espera de stock (não vai para a fatura)
         await tx
           .update(stockReservations)
           .set({ pickedQuantity: q.gt(0) ? s4(q) : null, quantity: s4(q), updatedAt: new Date() })
           .where(eq(stockReservations.id, r.id));
+      }
+      // encomendas sem nada separado e sem nada pendente (tudo cancelado): ficam concluídas
+      for (const docId of new Set(short.filter((x) => decision.get(x.lineId) === 'CANCEL').map((x) => x.documentId))) {
+        const anyPicked = open.some((r) => r.documentId === docId && picked.get(r.id)!.gt(0));
+        const pend = await this.inventory.pendingByLine(tx, docId);
+        if (!anyPicked && ![...pend.values()].some((q) => q.gt(0))) {
+          await this.inventory.releaseDocument(tx, docId);
+          await tx.update(documents).set({ status: 'F' }).where(eq(documents.id, docId));
+        }
       }
       await tx.update(pickingLists).set({ status: 'DONE', completedAt: new Date() }).where(eq(pickingLists.id, id));
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'UPDATE', entity: 'picking', entityId: id, data: { number: list.number, status: 'DONE' } }, tx);
@@ -531,6 +629,9 @@ export class PickingController {
   }
   @Post() create(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: CreatePickingDto) {
     return this.picking.create(c, u, dto);
+  }
+  @Post(':id/shortages') shortages(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CompletePickingDto) {
+    return this.picking.shortages(c, id, dto);
   }
   @Post(':id/complete') complete(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CompletePickingDto) {
     return this.picking.complete(c, u, id, dto);
