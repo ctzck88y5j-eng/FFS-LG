@@ -397,7 +397,7 @@ export function DataTable<T>({
   return (
     <Exportable title={exportTitle} disabled={noExport}>
       <div className="table-wrap">
-        <table>
+        <table className="dt">
           <thead>
             <tr>
               {columns.map((c) => (
@@ -411,7 +411,7 @@ export function DataTable<T>({
             {rows.map((t, i) => (
               <tr key={(t as { id?: string }).id ?? i} className={`${onRow ? 'click' : ''} ${rowClass?.(t) ?? ''}`} onClick={onRow ? () => onRow(t) : undefined}>
                 {columns.map((c) => (
-                  <td key={c.h} className={c.num ? 'num' : ''}>
+                  <td key={c.h} className={c.num ? 'num' : ''} data-label={c.h}>
                     {c.r(t)}
                   </td>
                 ))}

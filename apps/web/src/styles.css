@@ -3261,3 +3261,348 @@ pre.xml {
   position: absolute;
   display: block;
 }
+
+/* ═════════ Design responsivo: computador, tablet e smartphone ═════════ */
+.menu-toggle {
+  display: none;
+  font: inherit;
+  font-size: 20px;
+  line-height: 1;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  border: 1px solid var(--nav-border);
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  flex: none;
+}
+
+/* ecrãs táteis (iPad, iPhone, Android): letra de 16px nos campos evita o zoom automático e alvos maiores para o dedo */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  input,
+  select {
+    height: 40px;
+  }
+  .btn {
+    min-height: 38px;
+  }
+  .btn.small {
+    min-height: 32px;
+  }
+  .tabs button {
+    padding: 11px 14px;
+  }
+}
+
+/* computador grande: aproveita a largura */
+@media (min-width: 1600px) {
+  .content {
+    max-width: 1640px;
+  }
+}
+
+/* tablet (iPad na vertical e na horizontal) */
+@media (max-width: 1100px) {
+  .content {
+    padding: 16px 16px 40px;
+  }
+  .grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .grid-2,
+  .grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .modal-foot {
+    flex-wrap: wrap;
+  }
+}
+
+/* smartphone */
+@media (max-width: 760px) {
+  .menu-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .brand-logo {
+    display: none;
+  }
+  .appbar {
+    position: sticky;
+  }
+  .appbar-top {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .appbar-user {
+    gap: 6px;
+  }
+  .appbar-user select,
+  .appbar-user strong {
+    max-width: 38vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* menu principal escondido atrás do botão ☰; abre numa lista vertical */
+  .menu {
+    display: none;
+  }
+  .menu.mob-open {
+    display: flex;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding: 4px 10px 12px;
+    max-height: calc(100vh - 60px);
+    max-height: calc(100dvh - 60px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-top: 1px solid var(--nav-border);
+  }
+  .menu.mob-open .menu-top {
+    width: 100%;
+    justify-content: space-between;
+    font-size: 16px;
+    min-height: 46px;
+  }
+  .menu.mob-open .submenu {
+    position: static;
+    min-width: 0;
+    max-height: none;
+    box-shadow: none;
+    margin: 2px 0 8px;
+  }
+  .menu.mob-open .submenu a,
+  .menu.mob-open .submenu .submenu-head {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+
+  .content {
+    padding: 12px 10px 36px;
+  }
+  .page-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .page-head h1 {
+    font-size: 21px;
+  }
+  .page-head > :last-child:not(:first-child) {
+    width: 100%;
+  }
+  .form-grid {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px;
+  }
+  .grid-4,
+  .grid-kpi,
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .kpi {
+    padding: 10px 12px;
+  }
+  .menu.mob-open .submenu::before {
+    display: none;
+  }
+  .kpi .value {
+    font-size: 20px;
+  }
+  .card {
+    padding: 12px;
+  }
+  .card.flush {
+    padding: 0;
+  }
+
+  /* separadores numa só linha, a deslizar com o dedo */
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    margin-left: -10px;
+    margin-right: -10px;
+    padding: 0 10px;
+  }
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* janelas em ecrã inteiro */
+  .overlay {
+    padding: 0;
+    place-items: stretch;
+  }
+  .modal,
+  .modal.wide {
+    width: 100%;
+    max-height: none;
+    height: 100vh;
+    height: 100dvh;
+    border-radius: 0;
+  }
+  .modal-body {
+    padding: 14px;
+  }
+  .modal-foot {
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  }
+
+  /* tabelas de listagem em cartões: uma linha = um cartão, cada coluna com o seu título */
+  table.dt thead {
+    display: none;
+  }
+  table.dt,
+  table.dt tbody,
+  table.dt tr,
+  table.dt td {
+    display: block;
+    width: 100%;
+  }
+  table.dt tr {
+    border-bottom: 1px solid var(--line);
+    padding: 8px 12px;
+  }
+  table.dt td {
+    border: 0;
+    padding: 3px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    text-align: right;
+    white-space: normal;
+    min-height: 0;
+  }
+  table.dt td:empty {
+    display: none;
+  }
+  table.dt td::before {
+    content: attr(data-label);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--text-2);
+    text-align: left;
+    flex: none;
+    max-width: 45%;
+  }
+  table.dt td[data-label='']::before {
+    display: none;
+  }
+  /* a primeira coluna é o título do cartão */
+  table.dt td:first-child {
+    font-weight: 600;
+    font-size: 15px;
+    text-align: left;
+    justify-content: flex-start;
+  }
+  table.dt td:first-child::before {
+    display: none;
+  }
+  table.dt tr.click:active {
+    background: var(--primary-bg);
+  }
+  .export-bar {
+    padding: 6px 10px;
+  }
+}
+
+/* telemóveis pequenos */
+@media (max-width: 380px) {
+  .appbar-config,
+  .menu-search > button {
+    padding: 6px;
+  }
+  .grid-4,
+  .grid-kpi,
+  .kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* linhas do documento no telemóvel: cada linha é um cartão com os campos em grelha */
+@media (max-width: 760px) {
+  table.lines-cards thead {
+    display: none;
+  }
+  table.lines-cards,
+  table.lines-cards tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  table.lines-cards tr {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px 8px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  table.lines-cards td {
+    display: block;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  table.lines-cards td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 11px;
+    color: var(--text-2);
+    margin-bottom: 2px;
+  }
+  table.lines-cards .lc-pick {
+    grid-column: span 6;
+  }
+  table.lines-cards .lc-0 {
+    grid-column: span 2;
+  }
+  table.lines-cards .lc-1 {
+    grid-column: span 4;
+  }
+  table.lines-cards .lc-2,
+  table.lines-cards .lc-3,
+  table.lines-cards .lc-4,
+  table.lines-cards .lc-5,
+  table.lines-cards .lc-6,
+  table.lines-cards .lc-iva {
+    grid-column: span 2;
+  }
+  table.lines-cards .lc-iva,
+  table.lines-cards .lc-total {
+    text-align: left;
+    padding-top: 2px;
+  }
+  table.lines-cards .lc-total {
+    grid-column: span 4;
+    font-weight: 700;
+  }
+  table.lines-cards .line-acts {
+    grid-column: span 2;
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-end;
+    gap: 6px;
+  }
+  table.lines-cards td:empty:not(.line-acts) {
+    display: none;
+  }
+  .totals-box {
+    width: 100%;
+  }
+}

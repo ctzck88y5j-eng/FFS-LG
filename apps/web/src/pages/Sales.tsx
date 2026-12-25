@@ -649,7 +649,7 @@ export function DocumentForm() {
       <div className="card mt">
         <h2>Linhas</h2>
         <div className="table-wrap">
-          <table className="lines">
+          <table className="lines lines-cards">
             <thead>
               <tr>
                 <th style={{ width: 110 }}>Código</th>
@@ -684,12 +684,12 @@ export function DocumentForm() {
                   <tr key={l.key}>
                     {!l.productId ? (
                       // linha vazia: uma caixa larga para procurar pelo código ou por parte do nome
-                      <td colSpan={2}>
+                      <td colSpan={2} data-label="Artigo" className="lc-pick">
                         <ProductPicker value={null} onChange={(p) => pickProduct(l.key, p)} placeholder="Código ou parte do nome do artigo" customerId={suggestFor} />
                       </td>
                     ) : (
                       <>
-                        <td>
+                        <td data-label="Código" className="lc-0">
                           <ProductPicker
                             codeOnly
                             value={l.product ?? ({ id: l.productId, code: l.code, description: l.description } as ProductRef)}
@@ -698,7 +698,7 @@ export function DocumentForm() {
                             customerId={suggestFor}
                           />
                         </td>
-                        <td>
+                        <td data-label="Artigo" className="lc-1">
                           <input value={l.description} onChange={(e) => setLine(l.key, { description: e.target.value })} aria-label="Nome do artigo" />
                           {l.isOffer && <span className="offer-tag">🎁 Oferta · reposta pelo parceiro</span>}
                           {lowStock && (
@@ -719,20 +719,20 @@ export function DocumentForm() {
                         </td>
                       </>
                     )}
-                    <td>
+                    <td data-label="Qtd." className="lc-2">
                       <input className="right" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value.replace(',', '.') })} />
                     </td>
-                    <td>
+                    <td data-label="Un." className="lc-3">
                       <UnitSelect
                         product={l.product}
                         value={l.unit}
                         onChange={(unit, f, prev) => setLine(l.key, { unit, unitPrice: String(+((Number(l.unitPrice) / prev) * f).toFixed(4)) })}
                       />
                     </td>
-                    <td>
+                    <td data-label="Preço" className="lc-4">
                       <input className="right" inputMode="decimal" value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: e.target.value.replace(',', '.') })} />
                     </td>
-                    <td>
+                    <td data-label="Desc. 1 %" className="lc-5">
                       <input
                         className="right"
                         inputMode="decimal"
@@ -742,7 +742,7 @@ export function DocumentForm() {
                         onChange={(e) => setLine(l.key, { discountPct: e.target.value.replace(',', '.') })}
                       />
                     </td>
-                    <td>
+                    <td data-label="Desc. 2 %" className="lc-6">
                       <input
                         className="right"
                         inputMode="decimal"
@@ -752,8 +752,12 @@ export function DocumentForm() {
                         onChange={(e) => setLine(l.key, { discount2Pct: e.target.value.replace(',', '.') })}
                       />
                     </td>
-                    <td className="num">{l.productId ? pct(l.taxPercentage) : ''}</td>
-                    <td className="num">{c ? eur(c.net) : ''}</td>
+                    <td className="num lc-iva" data-label="IVA">
+                      {l.productId ? pct(l.taxPercentage) : ''}
+                    </td>
+                    <td className="num lc-total" data-label="Total s/ IVA">
+                      {c ? eur(c.net) : ''}
+                    </td>
                     <td className="line-acts">
                       {canOffer && l.productId && !l.isOffer && (
                         <button className="btn icon offer-btn" title="Acrescentar uma oferta deste artigo" aria-label="Oferta" onClick={() => addOffer(l.key)}>

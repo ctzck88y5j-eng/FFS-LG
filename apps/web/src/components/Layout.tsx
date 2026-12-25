@@ -117,12 +117,17 @@ export function Layout() {
   const { user, companies, company, selectCompany, logout, can, perm } = useAuth();
   const { pathname, search } = useLocation();
   const [open, setOpen] = useState<string | null>(null);
+  /** menu principal aberto no telemóvel (botão ☰) */
+  const [mob, setMob] = useState(false);
   const [alignRight, setAlignRight] = useState(false);
   // estado dos submenus: aberto/fechado por escolha do utilizador (sem escolha, abre o que contém a página atual)
   const [subs, setSubs] = useState<Record<string, boolean>>({});
   const navRef = useRef<HTMLElement>(null);
   // fecha o submenu ao mudar de página, ao tocar fora ou com Esc
-  useEffect(() => setOpen(null), [pathname, search]);
+  useEffect(() => {
+    setOpen(null);
+    setMob(false);
+  }, [pathname, search]);
   useEffect(() => setSubs({}), [open]);
   useEffect(() => {
     const close = (e: Event) => navRef.current && !navRef.current.contains(e.target as Node) && setOpen(null);
@@ -194,6 +199,9 @@ export function Layout() {
       <header className="appbar">
         <div className="appbar-top">
           <div className="brand">
+            <button type="button" className="menu-toggle" aria-label="Menu" aria-expanded={mob} onClick={() => setMob((v) => !v)}>
+              {mob ? '✕' : '☰'}
+            </button>
             <img className="brand-logo" src="/logo.svg" alt="" />
             <span className="brand-name">
               To <span className="brand-accent">Mate</span>
@@ -232,7 +240,7 @@ export function Layout() {
             </button>
           </div>
         </div>
-        <nav className="menu" ref={navRef} aria-label="Menu principal">
+        <nav className={`menu${mob ? ' mob-open' : ''}`} ref={navRef} aria-label="Menu principal">
           {groups.map((g) => {
             const active = g.items.some(hasActive);
             // menus com uma só opção são ligação direta
