@@ -281,6 +281,13 @@
       "when": 1797905800291,
       "tag": "0039_customer_credits",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797905900291,
+      "tag": "0040_platform",
+      "breakpoints": true
     }
   ]
 }

@@ -5,6 +5,7 @@ import { AuditModule } from './common/audit.service';
 import { AuthGuard } from './common/auth.guard';
 import { AuthModule } from './core/auth';
 import { CompaniesModule } from './core/companies';
+import { PlatformModule } from './core/platform';
 import { SandboxModule } from './core/sandbox.module';
 import { ProfilesModule } from './core/profiles';
 import { DatabaseModule } from './database/database.module';
@@ -34,6 +35,7 @@ import { TmsModule } from './modules/tms/tms.module';
     AuditModule,
     AuthModule,
     CompaniesModule,
+    PlatformModule,
     SandboxModule,
     ProfilesModule,
     SimulationModule,

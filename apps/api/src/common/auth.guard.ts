@@ -2,7 +2,7 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable, Unauthor
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { and, eq } from 'drizzle-orm';
-import { accessProfiles, companyUsers, users } from '../database/schema';
+import { accessProfiles, companies, companyUsers, users } from '../database/schema';
 import { type Database, InjectDb } from '../database/database.module';
 import { IS_PUBLIC, NO_COMPANY, ROLES, type Role } from './auth.decorators';
 import { LEVELS, MODULES, normalize, permissionsForRole, requirement } from './permissions';
@@ -49,6 +49,10 @@ export class AuthGuard implements CanActivate {
       .from(companyUsers)
       .where(and(eq(companyUsers.companyId, companyId), eq(companyUsers.userId, user.id)));
     if (!m) throw new ForbiddenException('Sem acesso a esta empresa');
+    // empresa suspensa pelo administrador da plataforma: só a própria plataforma entra (suporte)
+    const [co] = await this.db.select({ status: companies.status, reason: companies.suspendedReason }).from(companies).where(eq(companies.id, companyId));
+    if (co?.status === 'SUSPENDED' && !user.isPlatformAdmin)
+      throw new ForbiddenException(`Empresa suspensa${co.reason ? `: ${co.reason}` : ''}. Contacte o fornecedor do programa.`);
     let perms = permissionsForRole(m.role);
     let profile: typeof accessProfiles.$inferSelect | undefined;
     if (m.profileId) {

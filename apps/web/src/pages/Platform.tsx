@@ -1,0 +1,394 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { get, post, put } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction } from '../components/ui';
+import { InviteLink } from './Invite';
+
+type Tab = 'clientes' | 'produtor' | 'utilizadores';
+
+/**
+ * Administração da plataforma (fornecedor do programa): empresas-cliente, suspensão por falta de pagamento,
+ * limite de utilizadores, convites aos administradores e dados do produtor do software (certificação AT).
+ */
+export function Platform() {
+  const { user } = useAuth();
+  const [tab, setTab] = useState<Tab>('clientes');
+  if (!user?.isPlatformAdmin) return <div className="empty">Só para o administrador da plataforma.</div>;
+  return (
+    <>
+      <PageHead title="Administração da plataforma" sub="Empresas-cliente, acessos e dados do produtor do software" />
+      <Tabs<Tab>
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          ['clientes', 'Empresas-cliente'],
+          ['produtor', 'Dados do produtor (AT)'],
+          ['utilizadores', 'Utilizadores'],
+        ]}
+      />
+      {tab === 'clientes' && <Clients />}
+      {tab === 'produtor' && <Producer />}
+      {tab === 'utilizadores' && <PlatformUsers />}
+    </>
+  );
+}
+
+function Clients() {
+  const qc = useQueryClient();
+  const { reload } = useAuth();
+  const { run, busy } = useAction();
+  const { data = [] } = useQuery({ queryKey: ['platform-companies'], queryFn: () => get<any[]>('/platform/companies') });
+  const [show, setShow] = useState<'todas' | 'ativas' | 'suspensas'>('todas');
+  const [creating, setCreating] = useState<any>(null);
+  const [edit, setEdit] = useState<any>(null);
+  const [invite, setInvite] = useState<any>(null);
+  const main = data.filter((c) => !c.isSandbox && !c.certTest);
+  const rows = main.filter((c) => show === 'todas' || (show === 'ativas' ? c.status !== 'SUSPENDED' : c.status === 'SUSPENDED'));
+  const refresh = async () => {
+    await qc.invalidateQueries({ queryKey: ['platform-companies'] });
+    await reload();
+  };
+  return (
+    <>
+      <div className="grid grid-4" style={{ marginBottom: 12 }}>
+        <div className="kpi">
+          <div className="label">Empresas-cliente</div>
+          <div className="value">{main.length}</div>
+        </div>
+        <div className="kpi">
+          <div className="label">Ativas</div>
+          <div className="value">{main.filter((c) => c.status !== 'SUSPENDED').length}</div>
+        </div>
+        <div className="kpi">
+          <div className="label">Suspensas</div>
+          <div className="value">{main.filter((c) => c.status === 'SUSPENDED').length}</div>
+        </div>
+        <div className="kpi">
+          <div className="label">Utilizadores (clientes)</div>
+          <div className="value">{main.reduce((a, c) => a + Number(c.users), 0)}</div>
+        </div>
+      </div>
+      <div className="card flush">
+        <div className="row" style={{ padding: 12, gap: 8 }}>
+          <button
+            className="btn primary"
+            onClick={() => setCreating({ name: '', taxId: '', fiscalRegion: 'PT', adminEmail: '', adminName: '', maxUsers: 0, platformNotes: '', joinAsSupport: false })}
+          >
+            + Nova empresa-cliente
+          </button>
+          <select style={{ width: 'auto' }} value={show} onChange={(e) => setShow(e.target.value as never)}>
+            <option value="todas">Todas</option>
+            <option value="ativas">Ativas</option>
+            <option value="suspensas">Suspensas</option>
+          </select>
+        </div>
+        <DataTable
+          rows={rows}
+          onRow={(c: any) => setEdit({ ...c, suspendedReason: c.suspendedReason ?? '' })}
+          columns={[
+            { h: 'Empresa', r: (c: any) => <b>{c.name}</b> },
+            { h: 'NIF', r: (c: any) => c.taxId },
+            { h: 'Estado', r: (c: any) => (c.status === 'SUSPENDED' ? <Badge color="red" label="Suspensa" /> : <Badge color="green" label="Ativa" />) },
+            { h: 'Administradores', r: (c: any) => c.admins || (c.pendingInvites ? <span className="muted">convite pendente</span> : <span className="muted">—</span>) },
+            { h: 'Utilizadores', r: (c: any) => `${c.users}${c.maxUsers ? ` / ${c.maxUsers}` : ''}${c.pendingInvites ? ` (+${c.pendingInvites} conv.)` : ''}`, num: true },
+            { h: 'Documentos', r: (c: any) => c.documents, num: true },
+            { h: 'Último doc.', r: (c: any) => (c.lastDocument ? new Date(c.lastDocument).toLocaleDateString('pt-PT') : '—') },
+            { h: 'Cliente desde', r: (c: any) => new Date(c.createdAt).toLocaleDateString('pt-PT') },
+            { h: 'Suporte', r: (c: any) => (c.member ? <Badge color="blue" label="Tem acesso" /> : '') },
+          ]}
+        />
+      </div>
+
+      {creating && (
+        <Modal
+          title="Nova empresa-cliente"
+          onClose={() => setCreating(null)}
+          footer={
+            <button
+              className="btn primary"
+              disabled={busy || !creating.name || !creating.taxId || !creating.adminEmail}
+              onClick={() =>
+                run(async () => {
+                  const r = await post('/platform/companies', { ...creating, maxUsers: Number(creating.maxUsers) || 0 });
+                  setCreating(null);
+                  setInvite({ ...r.invite, company: r.company.name });
+                  await refresh();
+                }, 'Empresa criada')
+              }
+            >
+              Criar e gerar convite
+            </button>
+          }
+        >
+          <div className="form-grid">
+            <Field label="Nome / firma">
+              <input value={creating.name} onChange={(e) => setCreating({ ...creating, name: e.target.value })} />
+            </Field>
+            <Field label="NIF">
+              <input inputMode="numeric" maxLength={9} value={creating.taxId} onChange={(e) => setCreating({ ...creating, taxId: e.target.value })} />
+            </Field>
+            <Field label="Espaço fiscal">
+              <select value={creating.fiscalRegion} onChange={(e) => setCreating({ ...creating, fiscalRegion: e.target.value })}>
+                <option value="PT">Continente</option>
+                <option value="PT-AC">Açores</option>
+                <option value="PT-MA">Madeira</option>
+              </select>
+            </Field>
+            <Field label="Limite de utilizadores (0 = sem limite)">
+              <input type="number" min={0} value={creating.maxUsers} onChange={(e) => setCreating({ ...creating, maxUsers: e.target.value })} />
+            </Field>
+            <Field label="Email do administrador do cliente">
+              <input type="email" value={creating.adminEmail} onChange={(e) => setCreating({ ...creating, adminEmail: e.target.value })} />
+            </Field>
+            <Field label="Nome do administrador">
+              <input value={creating.adminName} onChange={(e) => setCreating({ ...creating, adminName: e.target.value })} />
+            </Field>
+          </div>
+          <Field label="Notas internas (plano, contrato, contactos — o cliente não as vê)">
+            <textarea rows={3} value={creating.platformNotes} onChange={(e) => setCreating({ ...creating, platformNotes: e.target.value })} />
+          </Field>
+          <label className="check mt">
+            <input type="checkbox" checked={creating.joinAsSupport} onChange={(e) => setCreating({ ...creating, joinAsSupport: e.target.checked })} /> Ter também acesso a esta
+            empresa (suporte e configuração inicial)
+          </label>
+          <p className="muted small">
+            A empresa é criada com o plano de contas, taxas de IVA, séries e perfis de acesso. O administrador do cliente recebe uma ligação de convite para criar a sua conta;
+            depois convida a sua equipa em Configuração → Utilizadores.
+          </p>
+        </Modal>
+      )}
+
+      {edit && (
+        <Modal
+          title={edit.name}
+          onClose={() => setEdit(null)}
+          footer={
+            <>
+              {edit.member ? (
+                <button
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => run(async () => (await post(`/platform/companies/${edit.id}/leave`), await refresh(), setEdit(null)), 'Acesso de suporte retirado')}
+                >
+                  Sair do suporte
+                </button>
+              ) : (
+                <button
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => run(async () => (await post(`/platform/companies/${edit.id}/join`), await refresh(), setEdit(null)), 'Tem acesso à empresa (suporte)')}
+                >
+                  Entrar como suporte
+                </button>
+              )}
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() => {
+                  const email = prompt('Email do novo administrador do cliente:');
+                  if (email)
+                    run(async () => {
+                      const r = await post(`/platform/companies/${edit.id}/invite`, { email });
+                      setInvite({ ...r, company: edit.name });
+                      setEdit(null);
+                      await refresh();
+                    });
+                }}
+              >
+                Convidar administrador
+              </button>
+              <button
+                className="btn primary"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    await put(`/platform/companies/${edit.id}`, {
+                      status: edit.status,
+                      suspendedReason: edit.suspendedReason,
+                      maxUsers: Number(edit.maxUsers) || 0,
+                      platformNotes: edit.platformNotes ?? '',
+                    });
+                    setEdit(null);
+                    await refresh();
+                  }, 'Guardado')
+                }
+              >
+                Guardar
+              </button>
+            </>
+          }
+        >
+          <p className="muted">
+            NIF {edit.taxId} · {edit.users} utilizador(es) · {edit.documents} documento(s) · administradores: {edit.admins || '—'}
+          </p>
+          <div className="form-grid">
+            <Field label="Estado">
+              <select value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value })}>
+                <option value="ACTIVE">Ativa</option>
+                <option value="SUSPENDED">Suspensa (sem acesso)</option>
+              </select>
+            </Field>
+            <Field label="Limite de utilizadores (0 = sem limite)">
+              <input type="number" min={0} value={edit.maxUsers} onChange={(e) => setEdit({ ...edit, maxUsers: e.target.value })} />
+            </Field>
+          </div>
+          {edit.status === 'SUSPENDED' && (
+            <Field label="Motivo mostrado ao cliente">
+              <input
+                maxLength={200}
+                placeholder="Ex.: mensalidade em atraso"
+                value={edit.suspendedReason}
+                onChange={(e) => setEdit({ ...edit, suspendedReason: e.target.value })}
+              />
+            </Field>
+          )}
+          <Field label="Notas internas (o cliente não as vê)">
+            <textarea rows={4} value={edit.platformNotes ?? ''} onChange={(e) => setEdit({ ...edit, platformNotes: e.target.value })} />
+          </Field>
+          {edit.status === 'SUSPENDED' && (
+            <div className="alert">
+              Com a empresa suspensa, os utilizadores do cliente deixam de entrar (os dados ficam guardados). A lei obriga a conservar os documentos durante 10 anos: se o contrato
+              terminar, entregue ao cliente o SAF-T e as cópias dos documentos.
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {invite && (
+        <Modal title="Convite criado" onClose={() => setInvite(null)}>
+          <InviteLink path={invite.path} email={invite.email} company={invite.company} />
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function Producer() {
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const { data } = useQuery({ queryKey: ['platform-producer'], queryFn: () => get('/platform/producer') });
+  const [v, setV] = useState<any>(null);
+  if (!data) return null;
+  const f = v ?? {
+    softwareName: data.saved?.softwareName ?? '',
+    producerName: data.saved?.producerName ?? '',
+    producerTaxId: data.saved?.producerTaxId ?? '',
+    certificateNumber: data.saved?.certificateNumber ?? '',
+  };
+  const e = data.effective;
+  const set = (k: string, x: string) => setV({ ...f, [k]: x });
+  return (
+    <div className="grid grid-2">
+      <div className="card">
+        <h2>Dados do produtor do software</h2>
+        <p className="muted small">
+          Aparecem no SAF-T (ProductCompanyTaxID, ProductID, SoftwareCertificateNumber), na comunicação das séries à AT e no rodapé de todos os documentos («Processado por programa
+          certificado n.º …/AT»). Valem para todas as empresas desta instalação. Campos vazios usam as variáveis do servidor.
+        </p>
+        <div className="form-grid">
+          <Field label="Nome do programa">
+            <input maxLength={100} placeholder={e.name} value={f.softwareName} onChange={(x) => set('softwareName', x.target.value)} />
+          </Field>
+          <Field label="Empresa produtora (a sua empresa)">
+            <input maxLength={200} value={f.producerName} onChange={(x) => set('producerName', x.target.value)} />
+          </Field>
+          <Field label="NIF do produtor">
+            <input inputMode="numeric" maxLength={9} placeholder={e.producerTaxId} value={f.producerTaxId} onChange={(x) => set('producerTaxId', x.target.value)} />
+          </Field>
+          <Field label="N.º do certificado da AT">
+            <input
+              inputMode="numeric"
+              maxLength={6}
+              placeholder="0 = ainda não certificado"
+              value={f.certificateNumber}
+              onChange={(x) => set('certificateNumber', x.target.value)}
+            />
+          </Field>
+        </div>
+        <button
+          className="btn primary mt"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              await put('/platform/producer', f);
+              setV(null);
+              qc.invalidateQueries({ queryKey: ['platform-producer'] });
+            }, 'Dados do produtor guardados')
+          }
+        >
+          Guardar
+        </button>
+      </div>
+      <div className="card">
+        <h2>Em uso agora</h2>
+        <table className="kv">
+          <tbody>
+            <tr>
+              <th>Programa</th>
+              <td>
+                {e.name} {e.version}
+              </td>
+            </tr>
+            <tr>
+              <th>Produtor</th>
+              <td>{e.producerName || <span className="muted">—</span>}</td>
+            </tr>
+            <tr>
+              <th>NIF do produtor</th>
+              <td>{e.producerTaxId === '999999990' ? <Badge color="red" label="Por preencher" /> : e.producerTaxId}</td>
+            </tr>
+            <tr>
+              <th>Certificado AT</th>
+              <td>{e.certificateNumber && e.certificateNumber !== '0' ? `n.º ${e.certificateNumber}/AT` : <Badge color="orange" label="Ainda não certificado" />}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div className="alert info mt">
+          <b>Pedido de certificação:</b> preencha primeiro o NIF do produtor (o da sua empresa). Depois use Financeiro → Fiscal → Certificação para gerar o kit de testes e o SAF-T
+          de teste. O n.º do certificado só se preenche quando a AT o atribuir; a partir daí aparece em todos os documentos novos.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PlatformUsers() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const { run } = useAction();
+  const { data = [] } = useQuery({ queryKey: ['platform-users'], queryFn: () => get<any[]>('/platform/users') });
+  const toggle = (u: any, k: 'isPlatformAdmin' | 'active') =>
+    run(async () => {
+      await put(`/platform/users/${u.id}`, { [k]: !u[k] });
+      qc.invalidateQueries({ queryKey: ['platform-users'] });
+    });
+  return (
+    <div className="card flush">
+      <DataTable
+        rows={data}
+        columns={[
+          { h: 'Nome', r: (u: any) => u.name },
+          { h: 'Email', r: (u: any) => u.email },
+          { h: 'Empresas', r: (u: any) => u.companies || <span className="muted">—</span> },
+          {
+            h: 'Administrador da plataforma',
+            r: (u: any) => (
+              <label className="check">
+                <input type="checkbox" checked={u.isPlatformAdmin} disabled={u.id === user?.id} onChange={() => toggle(u, 'isPlatformAdmin')} /> {u.isPlatformAdmin ? 'Sim' : 'Não'}
+              </label>
+            ),
+          },
+          {
+            h: 'Conta',
+            r: (u: any) => (
+              <label className="check">
+                <input type="checkbox" checked={u.active} disabled={u.id === user?.id} onChange={() => toggle(u, 'active')} /> {u.active ? 'Ativa' : 'Bloqueada'}
+              </label>
+            ),
+          },
+        ]}
+      />
+    </div>
+  );
+}

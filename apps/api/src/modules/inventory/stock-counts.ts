@@ -8,7 +8,6 @@ import { AuditService } from '../../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { dec, s2, s4, s6, todayIso } from '../../common/util';
-import { config } from '../../config';
 import { type Database, InjectDb } from '../../database/database.module';
 import { companies, productFamilies, productLocations, products, stockCountLines, stockCounts, stockLevels, stockMovements, users, warehouses } from '../../database/schema';
 import { buildTree, subtreeIds } from '../master-data/families';
@@ -16,6 +15,7 @@ import { compareLocation, locationLabel } from '../master-data/locations';
 import { trainingMark } from '../sales/pdf.service';
 import { InventoryService } from './inventory.service';
 import { COUNT_REASONS, GAIN_CATEGORY, LOSS_CATEGORY } from './reasons';
+import { software } from '../../common/software';
 
 export class CreateCountDto {
   @IsUUID() warehouseId: string;
@@ -383,7 +383,7 @@ export class StockCountsService {
     const [co] = await this.db.select().from(companies).where(eq(companies.id, companyId));
     const [author] = c.createdBy ? await this.db.select({ name: users.name }).from(users).where(eq(users.id, c.createdBy)) : [];
     return new Promise((resolve, reject) => {
-      const doc = new PDFDocument({ size: 'A4', margin: 36, bufferPages: true, info: { Title: `Inventário ${c.year}/${c.number}`, Producer: config.software.name } });
+      const doc = new PDFDocument({ size: 'A4', margin: 36, bufferPages: true, info: { Title: `Inventário ${c.year}/${c.number}`, Producer: software().name } });
       const chunks: Buffer[] = [];
       doc.on('data', (b) => chunks.push(b));
       doc.on('end', () => resolve(Buffer.concat(chunks)));

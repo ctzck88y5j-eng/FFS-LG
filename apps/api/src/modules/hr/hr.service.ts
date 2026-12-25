@@ -7,7 +7,6 @@ import { AuditService } from '../../common/audit.service';
 import type { AuthUser, CompanyContext } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { dec, likePattern, s2, todayIso } from '../../common/util';
-import { config } from '../../config';
 import { type Database, InjectDb, type Tx } from '../../database/database.module';
 import { absences, commissionStatements, companies, employees, hrContracts, hrSalaryChanges, hrSettings, irsBrackets, payrollRuns, payslips } from '../../database/schema';
 import { parseCsv, parseNumber } from '../master-data/import';
@@ -16,6 +15,7 @@ import { TreasuryService } from '../treasury/treasury.service';
 import { isSalesRole, syncSalesperson } from './sales-staff';
 import { COMMISSION_LABEL, commissionAdjustments } from './commissions';
 import { ABSENCE_TYPES, type Adjustment, computePayslip, eachDay, isBusinessDay, nationalHolidays, type PayslipItem } from './payroll-calc';
+import { software } from '../../common/software';
 
 export type EmployeeInput = Partial<Omit<typeof employees.$inferInsert, 'id' | 'companyId' | 'createdAt' | 'updatedAt'>> & { name: string; hireDate: string };
 
@@ -660,7 +660,7 @@ export class HrService {
     const LIGHT = '#eef1e4';
 
     return new Promise((resolve, reject) => {
-      const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Producer: config.software.name, Title: `Recibos ${run.month}/${run.year}` } });
+      const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Producer: software().name, Title: `Recibos ${run.month}/${run.year}` } });
       const chunks: Buffer[] = [];
       doc.on('data', (c) => chunks.push(c));
       doc.on('end', () => resolve(Buffer.concat(chunks)));

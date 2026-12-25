@@ -149,6 +149,17 @@ export class DocumentsController {
     return this.svc.list(c.companyId, { type, customerId, status, from, to, q, open: open === '1', salespersonId: portfolioOf(c) ?? salespersonId, deliveryStatus });
   }
 
+  /** Pré-visualização do layout de impressão (Configurações → Empresa → Impressão) */
+  @Get('print-sample') async printSample(@Company() c: CompanyContext, @Query('layout') layout: string, @Query('color') color: string, @Res() res: Response) {
+    const o: Record<string, string> = {};
+    if (['classico', 'moderno', 'simples'].includes(layout)) o.layout = layout;
+    if (color != null && /^(#[0-9a-fA-F]{6})?$/.test(color)) o.color = color;
+    const buf = await this.print.sample(c.companyId, o);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="pre-visualizacao.pdf"');
+    res.send(buf);
+  }
+
   @Get('balances') balances(
     @Company() c: CompanyContext,
     @Query('from') from: string,

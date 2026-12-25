@@ -7,11 +7,11 @@ import { validateSaft } from './fiscal/saft-validate';
 import type { XMLBuilder } from 'xmlbuilder2/lib/interfaces';
 import { bad } from '../../common/errors';
 import { dec, todayIso } from '../../common/util';
-import { config } from '../../config';
 import { type Database, InjectDb } from '../../database/database.module';
 import { companies, customers, documentLines, documents, products, receiptLines, receipts, suppliers, taxRates, users } from '../../database/schema';
 import { DOCUMENT_TYPES, type DocumentType } from './fiscal/document-types';
 import { formatSystemEntryDate } from './fiscal/signature';
+import { software } from '../../common/software';
 
 const a2 = (v: Decimal.Value) => new Decimal(v).toFixed(2);
 const a6 = (v: Decimal.Value) => new Decimal(v).toDecimalPlaces(6).toString();
@@ -91,10 +91,10 @@ export class SaftService {
     h.ele('CurrencyCode').txt('EUR');
     h.ele('DateCreated').txt(todayIso());
     h.ele('TaxEntity').txt('Global');
-    h.ele('ProductCompanyTaxID').txt(config.software.producerTaxId);
-    h.ele('SoftwareCertificateNumber').txt(config.software.certificateNumber || '0');
-    h.ele('ProductID').txt(`${config.software.name}/${config.software.name}`);
-    h.ele('ProductVersion').txt(config.software.version);
+    h.ele('ProductCompanyTaxID').txt(software().producerTaxId);
+    h.ele('SoftwareCertificateNumber').txt(software().certificateNumber || '0');
+    h.ele('ProductID').txt(`${software().name}/${software().name}`);
+    h.ele('ProductVersion').txt(software().version);
     if (company.phone) h.ele('Telephone').txt(company.phone.slice(0, 20));
     if (company.email) h.ele('Email').txt(company.email);
     if (company.website) h.ele('Website').txt(company.website);

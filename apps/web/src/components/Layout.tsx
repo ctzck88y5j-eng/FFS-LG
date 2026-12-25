@@ -221,6 +221,11 @@ export function Layout() {
                 ⚙<span> Configuração</span>
               </NavLink>
             )}
+            {user?.isPlatformAdmin && (
+              <NavLink to="/plataforma" className={() => `appbar-config${pathname === '/plataforma' ? ' active' : ''}`} title="Administração da plataforma">
+                🏢<span> Plataforma</span>
+              </NavLink>
+            )}
             <span className="appbar-name">{user?.name}</span>
             <button className="btn small" onClick={logout}>
               Sair

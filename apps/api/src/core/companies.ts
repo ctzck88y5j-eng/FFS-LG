@@ -1,16 +1,18 @@
-import { Body, Controller, Delete, Get, Injectable, Module, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Injectable, Module, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
-import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUUID, Length, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { and, eq, sql } from 'drizzle-orm';
 import { AuditService } from '../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, NoCompany, Roles } from '../common/auth.decorators';
 import { bad, notFound } from '../common/errors';
 import { type Database, InjectDb } from '../database/database.module';
-import { accessProfiles, companies, companyUsers, documents, users } from '../database/schema';
+import { accessProfiles, companies, companyUsers, documents, invites, users } from '../database/schema';
 import { normalize } from '../common/permissions';
 import { isValidPortugueseNif } from '../modules/sales/fiscal/nif';
 import { setupCompany } from './company-setup';
 import { seedProfiles } from './profiles';
+import { checkUserLimit, createInvite } from './invites';
+import { DEFAULT_GOODS_TEXT, DEFAULT_PRINT, DEFAULT_RGPD_TEXT, type PrintSettings, printSettingsOf } from './print-settings';
 
 class CompanyDto {
   @IsString() @Length(2, 200) name: string;
@@ -37,6 +39,35 @@ class AddUserDto {
   @IsOptional() @IsUUID() salespersonId?: string | null;
 }
 
+class InviteDto {
+  @IsEmail() email: string;
+  @IsOptional() @IsString() @MaxLength(200) name?: string;
+  @IsOptional() @IsIn(['ADMIN', 'MANAGER', 'USER']) role?: 'ADMIN' | 'MANAGER' | 'USER';
+  @IsOptional() @IsUUID() profileId?: string | null;
+  @IsOptional() @IsString() @MaxLength(60) jobTitle?: string;
+  @IsOptional() @IsUUID() salespersonId?: string | null;
+}
+
+class LogoDto {
+  /** data URL PNG ou JPEG; null retira o logótipo */
+  @ValidateIf((o) => o.logo !== null)
+  @IsString()
+  @Matches(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/, { message: 'O logótipo tem de ser uma imagem PNG ou JPEG' })
+  @MaxLength(1_500_000, { message: 'O logótipo é demasiado grande (máx. ~1 MB)' })
+  logo: string | null;
+}
+
+class PrintDto {
+  @IsOptional() @IsIn(['classico', 'moderno', 'simples']) layout?: PrintSettings['layout'];
+  @IsOptional() @Matches(/^(#[0-9a-fA-F]{6})?$/, { message: 'Cor inválida' }) color?: string;
+  @IsOptional() @IsBoolean() showRgpd?: boolean;
+  @IsOptional() @IsString() @MaxLength(1200) rgpdText?: string;
+  @IsOptional() @IsBoolean() showGoods?: boolean;
+  @IsOptional() @IsString() @MaxLength(600) goodsText?: string;
+  @IsOptional() @IsBoolean() goodsOnGuides?: boolean;
+  @IsOptional() @IsString() @MaxLength(600) footerText?: string;
+}
+
 class UpdateMemberDto {
   @IsOptional() @IsIn(['ADMIN', 'MANAGER', 'USER']) role?: 'ADMIN' | 'MANAGER' | 'USER';
   @IsOptional() @IsUUID() profileId?: string | null;
@@ -58,6 +89,8 @@ export class CompaniesService {
   }
 
   async create(userId: string, dto: CompanyDto) {
+    const [u] = await this.db.select({ a: users.isPlatformAdmin }).from(users).where(eq(users.id, userId));
+    if (!u?.a) throw new ForbiddenException('Só o administrador da plataforma pode criar empresas (Administração da plataforma)');
     if (!isValidPortugueseNif(dto.taxId)) throw bad('NIF inválido');
     return this.db.transaction(async (tx) => {
       const [c] = await tx.insert(companies).values(dto).returning();
@@ -127,6 +160,13 @@ export class CompaniesService {
   async addMember(ctx: CompanyContext, actor: string, dto: AddUserDto) {
     const email = dto.email.toLowerCase();
     let [u] = await this.db.select().from(users).where(eq(users.email, email));
+    const [already] = u
+      ? await this.db
+          .select({ id: companyUsers.userId })
+          .from(companyUsers)
+          .where(and(eq(companyUsers.companyId, ctx.companyId), eq(companyUsers.userId, u.id)))
+      : [];
+    if (!already && !u?.isPlatformAdmin) await checkUserLimit(this.db, ctx.companyId, 1, email);
     if (!u) {
       if (!dto.password || !dto.name) throw bad('Utilizador novo: indique nome e palavra-passe (mín. 8 carateres)');
       [u] = await this.db
@@ -154,6 +194,62 @@ export class CompaniesService {
     await this.audit.log({ companyId: ctx.companyId, userId: actor, action: 'UPDATE_MEMBER', entity: 'user', entityId: userId, data: dto });
   }
 
+  // ── convites ──
+  async invite(ctx: CompanyContext, actor: string, dto: InviteDto) {
+    const acc = await this.resolveAccess(ctx.companyId, dto);
+    const inv = await createInvite(this.db, {
+      companyId: ctx.companyId,
+      email: dto.email,
+      name: dto.name,
+      role: acc.role,
+      profileId: acc.profileId,
+      jobTitle: dto.jobTitle,
+      salespersonId: dto.salespersonId ?? null,
+      createdBy: actor,
+    });
+    await this.audit.log({ companyId: ctx.companyId, userId: actor, action: 'INVITE', entity: 'invite', entityId: inv.id, data: { email: inv.email, role: acc.role } });
+    return inv;
+  }
+
+  invites(companyId: string) {
+    return this.db
+      .select({
+        id: invites.id,
+        email: invites.email,
+        name: invites.name,
+        role: invites.role,
+        jobTitle: invites.jobTitle,
+        expiresAt: invites.expiresAt,
+        createdAt: invites.createdAt,
+      })
+      .from(invites)
+      .where(and(eq(invites.companyId, companyId), sql`${invites.acceptedAt} is null and ${invites.revokedAt} is null and ${invites.expiresAt} > now()`))
+      .orderBy(sql`${invites.createdAt} desc`);
+  }
+
+  async revokeInvite(ctx: CompanyContext, actor: string, id: string) {
+    await this.db
+      .update(invites)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(invites.id, id), eq(invites.companyId, ctx.companyId)));
+    await this.audit.log({ companyId: ctx.companyId, userId: actor, action: 'REVOKE_INVITE', entity: 'invite', entityId: id });
+  }
+
+  // ── logótipo e impressão ──
+  async setLogo(ctx: CompanyContext, actor: string, logo: string | null) {
+    await this.db.update(companies).set({ logo, updatedAt: new Date() }).where(eq(companies.id, ctx.companyId));
+    await this.audit.log({ companyId: ctx.companyId, userId: actor, action: logo ? 'SET_LOGO' : 'REMOVE_LOGO', entity: 'company', entityId: ctx.companyId });
+    return { ok: true };
+  }
+
+  async setPrint(ctx: CompanyContext, actor: string, dto: PrintDto) {
+    const c = await this.get(ctx.companyId);
+    const next = { ...DEFAULT_PRINT, ...((c.printSettings ?? {}) as Partial<PrintSettings>), ...dto };
+    await this.db.update(companies).set({ printSettings: next, updatedAt: new Date() }).where(eq(companies.id, ctx.companyId));
+    await this.audit.log({ companyId: ctx.companyId, userId: actor, action: 'UPDATE_PRINT', entity: 'company', entityId: ctx.companyId, data: dto });
+    return next;
+  }
+
   async removeMember(ctx: CompanyContext, actor: string, userId: string) {
     if (userId === actor) throw bad('Não pode remover-se a si próprio');
     await this.db.delete(companyUsers).where(and(eq(companyUsers.companyId, ctx.companyId), eq(companyUsers.userId, userId)));
@@ -168,8 +264,10 @@ export class CompaniesController {
     private readonly audit: AuditService,
   ) {}
 
-  @Get() get(@Company() ctx: CompanyContext) {
-    return this.svc.get(ctx.companyId);
+  @Get() async get(@Company() ctx: CompanyContext) {
+    // as notas internas do fornecedor do programa não são mostradas ao cliente
+    const { platformNotes: _n, ...c } = await this.svc.get(ctx.companyId);
+    return { ...c, printSettings: printSettingsOf(c), defaults: { rgpdText: DEFAULT_RGPD_TEXT, goodsText: DEFAULT_GOODS_TEXT } };
   }
 
   @Roles('ADMIN') @Put() update(@Company() ctx: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: CompanyDto) {
@@ -199,6 +297,26 @@ export class CompaniesController {
 
   @Roles('ADMIN') @Delete('members/:userId') removeMember(@Company() ctx: CompanyContext, @CurrentUser() u: AuthUser, @Param('userId', ParseUUIDPipe) userId: string) {
     return this.svc.removeMember(ctx, u.id, userId);
+  }
+
+  @Roles('ADMIN') @Post('invites') invite(@Company() ctx: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: InviteDto) {
+    return this.svc.invite(ctx, u.id, dto);
+  }
+
+  @Roles('ADMIN') @Get('invites') invites(@Company() ctx: CompanyContext) {
+    return this.svc.invites(ctx.companyId);
+  }
+
+  @Roles('ADMIN') @Delete('invites/:id') revokeInvite(@Company() ctx: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.revokeInvite(ctx, u.id, id);
+  }
+
+  @Roles('ADMIN') @Put('logo') logo(@Company() ctx: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: LogoDto) {
+    return this.svc.setLogo(ctx, u.id, dto.logo);
+  }
+
+  @Roles('ADMIN') @Put('print') print(@Company() ctx: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: PrintDto) {
+    return this.svc.setPrint(ctx, u.id, dto);
   }
 
   @Roles('MANAGER') @Get('audit') auditLog(@Company() ctx: CompanyContext) {

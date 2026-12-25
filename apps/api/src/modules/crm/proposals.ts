@@ -7,11 +7,11 @@ import PDFDocument from 'pdfkit';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { addDays, dec, todayIso } from '../../common/util';
-import { config } from '../../config';
 import { type Database, InjectDb } from '../../database/database.module';
 import { attachments, companies, customers, leads, proposals, proposalTemplates, users } from '../../database/schema';
 import { computeTotals } from '../sales/fiscal/totals';
 import { trainingMark } from '../sales/pdf.service';
+import { software } from '../../common/software';
 
 export const FOLDERS = ['documentos', 'propostas'] as const;
 export const PROPOSAL_STATUS = ['Rascunho', 'Enviada', 'Aceite', 'Recusada'] as const;
@@ -376,7 +376,7 @@ const num = (v: unknown, d = 2) => new Intl.NumberFormat('pt-PT', { maximumFract
 /** PDF da proposta: cabeçalho da empresa, destinatário, texto de abertura, artigos, totais, condições e fecho. */
 export function renderProposal(c: typeof companies.$inferSelect, p: typeof proposals.$inferSelect, author: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Title: `Proposta ${p.year}/${p.number}`, Producer: config.software.name } });
+    const doc = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Title: `Proposta ${p.year}/${p.number}`, Producer: software().name } });
     const chunks: Buffer[] = [];
     doc.on('data', (b) => chunks.push(b));
     doc.on('end', () => resolve(Buffer.concat(chunks)));

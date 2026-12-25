@@ -42,6 +42,7 @@ import { computeTotals } from './fiscal/totals';
 import { SigningService } from './signing.service';
 import { loadCheck } from '../master-data/vehicles';
 import { AtService, INVOICE_TYPES, TRANSPORT_TYPES } from './at/at.service';
+import { software } from '../../common/software';
 
 export interface IssueLineInput {
   productId: string;
@@ -540,7 +541,7 @@ export class DocumentsService {
         taxTotal: totals.taxTotal,
         grossTotal: totals.grossTotal,
         hashExcerpt: hashExcerpt(hash),
-        certificateNumber: config.software.certificateNumber,
+        certificateNumber: software().certificateNumber,
       });
 
       const warehouseId = info.stockEffect !== 0 || movement ? (input.warehouseId ?? (await this.inventory.defaultWarehouse(ctx.companyId, tx)).id) : (input.warehouseId ?? null);

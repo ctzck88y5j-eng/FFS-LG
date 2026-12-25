@@ -68,6 +68,17 @@ export const companies = pgTable('companies', {
   /** Empresa para os documentos de teste do pedido de certificação à AT */
   certTest: boolean('cert_test').notNull().default(false),
   sandboxOfId: uuid('sandbox_of_id'),
+  /** Estado na plataforma: ACTIVE ou SUSPENDED (suspensa pelo administrador da plataforma) */
+  status: varchar('status', { length: 12 }).notNull().default('ACTIVE'),
+  suspendedReason: varchar('suspended_reason', { length: 200 }).notNull().default(''),
+  /** Limite de utilizadores (0 = sem limite) */
+  maxUsers: integer('max_users').notNull().default(0),
+  /** Notas internas do administrador da plataforma (plano, contrato, contactos) */
+  platformNotes: text('platform_notes').notNull().default(''),
+  /** Logótipo para os documentos (data URL PNG/JPEG) */
+  logo: text('logo'),
+  /** Impressão: layout dos documentos e textos (RGPD, bens à disposição) */
+  printSettings: jsonb('print_settings').notNull().default({}),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -78,7 +89,39 @@ export const users = pgTable('users', {
   name: varchar('name', { length: 200 }).notNull(),
   passwordHash: text('password_hash').notNull(),
   active: boolean('active').notNull().default(true),
+  /** Administrador da plataforma (produtor do software): cria e suspende empresas-cliente */
+  isPlatformAdmin: boolean('is_platform_admin').notNull().default(false),
   createdAt: createdAt(),
+});
+
+/** Convites: a entrada de utilizadores novos é só por convite (ligação com validade) */
+export const invites = pgTable('invites', {
+  id: id(),
+  tokenHash: varchar('token_hash', { length: 64 }).notNull().unique(),
+  email: varchar('email', { length: 200 }).notNull(),
+  name: varchar('name', { length: 200 }).notNull().default(''),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  role: roleEnum('role').notNull().default('USER'),
+  profileId: uuid('profile_id'),
+  jobTitle: varchar('job_title', { length: 60 }).notNull().default(''),
+  salespersonId: uuid('salesperson_id'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  createdAt: createdAt(),
+});
+
+/** Dados do produtor do software (uma só linha): aparecem no SAF-T, nos documentos e na comunicação de séries */
+export const platformSettings = pgTable('platform_settings', {
+  id: integer('id').primaryKey().default(1),
+  softwareName: varchar('software_name', { length: 100 }).notNull().default(''),
+  producerName: varchar('producer_name', { length: 200 }).notNull().default(''),
+  producerTaxId: varchar('producer_tax_id', { length: 20 }).notNull().default(''),
+  certificateNumber: varchar('certificate_number', { length: 20 }).notNull().default(''),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const companyUsers = pgTable(

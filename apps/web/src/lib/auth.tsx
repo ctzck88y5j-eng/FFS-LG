@@ -9,15 +9,20 @@ export interface CompanyRef {
   role: 'ADMIN' | 'MANAGER' | 'USER';
   isSandbox?: boolean;
   sandboxOfId?: string | null;
+  /** ACTIVE ou SUSPENDED (suspensa pelo administrador da plataforma) */
+  status?: string;
+  suspendedReason?: string;
 }
 interface AuthState {
-  user: { id: string; name: string; email: string } | null;
+  user: { id: string; name: string; email: string; isPlatformAdmin?: boolean } | null;
   companies: CompanyRef[];
   company: CompanyRef | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (data: Record<string, string>) => Promise<void>;
   logout: () => void;
+  /** Entrar com uma sessão já obtida (ex.: ao aceitar um convite) */
+  enterWithToken: (token: string, companyId?: string) => Promise<void>;
   selectCompany: (id: string) => void;
   reload: () => Promise<void>;
   can: (role: 'ADMIN' | 'MANAGER') => boolean;
@@ -92,6 +97,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     register: async (data) => {
       const r = await post('/auth/register', data);
       session.token = r.token;
+      await reload();
+    },
+    enterWithToken: async (token, companyId) => {
+      session.token = token;
+      if (companyId) session.companyId = companyId;
+      qc.clear();
       await reload();
     },
     logout: () => {

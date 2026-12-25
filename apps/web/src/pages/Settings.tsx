@@ -84,19 +84,222 @@ function CompanyTab() {
   const { data } = useQuery({ queryKey: ['company'], queryFn: () => get('/company') });
   if (!data) return null;
   return (
-    <CompanyForm
-      key={data.updatedAt}
-      data={data}
-      readOnly={!can('ADMIN')}
-      busy={busy}
-      onSave={(v) =>
-        run(async () => {
-          await put('/company', v);
-          qc.invalidateQueries({ queryKey: ['company'] });
-          await reload();
-        }, 'Dados da empresa guardados')
+    <>
+      <CompanyForm
+        key={data.updatedAt}
+        data={data}
+        readOnly={!can('ADMIN')}
+        busy={busy}
+        onSave={(v) =>
+          run(async () => {
+            await put('/company', v);
+            qc.invalidateQueries({ queryKey: ['company'] });
+            await reload();
+          }, 'Dados da empresa guardados')
+        }
+      />
+      <div className="grid grid-2 mt">
+        <LogoCard logo={data.logo} readOnly={!can('ADMIN')} />
+        <PrintCard key={JSON.stringify(data.printSettings)} data={data} readOnly={!can('ADMIN')} />
+      </div>
+    </>
+  );
+}
+
+/** Lê a imagem e reduz para no máximo 800 × 240 px (o PDF só precisa disso) */
+function shrinkImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 800 / img.width, 240 / img.height);
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * k));
+      c.height = Math.max(1, Math.round(img.height * k));
+      const ctx = c.getContext('2d')!;
+      const jpeg = file.type === 'image/jpeg';
+      if (jpeg) {
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, c.width, c.height);
       }
-    />
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(jpeg ? c.toDataURL('image/jpeg', 0.9) : c.toDataURL('image/png'));
+    };
+    img.onerror = () => reject(new Error('Não foi possível ler a imagem (use PNG ou JPEG)'));
+    img.src = url;
+  });
+}
+
+function LogoCard({ logo, readOnly }: { logo: string | null; readOnly: boolean }) {
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const save = (v: string | null) =>
+    run(
+      async () => {
+        await put('/company/logo', { logo: v });
+        qc.invalidateQueries({ queryKey: ['company'] });
+      },
+      v ? 'Logótipo guardado' : 'Logótipo retirado',
+    );
+  return (
+    <div className="card">
+      <h2>Logótipo</h2>
+      <p className="muted small">
+        Aparece no cabeçalho de faturas, notas de crédito, guias, recibos e restantes documentos. Use PNG (com fundo transparente) ou JPEG, de preferência horizontal.
+      </p>
+      <div className="logo-preview">{logo ? <img src={logo} alt="Logótipo" /> : <span className="muted">Sem logótipo</span>}</div>
+      {!readOnly && (
+        <div className="row" style={{ gap: 8 }}>
+          <label className="btn primary">
+            {logo ? 'Mudar logótipo' : 'Importar logótipo'}
+            <input
+              type="file"
+              accept="image/png,image/jpeg"
+              hidden
+              disabled={busy}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                try {
+                  save(await shrinkImage(file));
+                } catch (err) {
+                  alert((err as Error).message);
+                }
+              }}
+            />
+          </label>
+          {logo && (
+            <button className="btn" disabled={busy} onClick={() => confirm('Retirar o logótipo dos documentos?') && save(null)}>
+              Retirar
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const LAYOUTS: Array<{ id: 'classico' | 'moderno' | 'simples'; name: string; text: string }> = [
+  { id: 'classico', name: 'Clássico', text: 'Cores suaves, caixa do cliente com fundo' },
+  { id: 'moderno', name: 'Moderno', text: 'Faixa e bloco de cor com o título' },
+  { id: 'simples', name: 'Simples', text: 'Preto e branco, sem fundos (poupa tinta)' },
+];
+
+function LayoutMini({ id, color }: { id: string; color: string }) {
+  const accent = id === 'simples' ? '#111' : color || (id === 'moderno' ? '#0f5c8c' : '#5f6f2a');
+  const soft = id === 'simples' ? 'transparent' : `color-mix(in srgb, ${accent} 12%, white)`;
+  return (
+    <div className="layout-mini">
+      {id === 'moderno' && <i style={{ left: 0, right: 0, top: 0, height: 4, background: accent }} />}
+      <i style={{ left: 6, top: 9, width: 34, height: 7, background: '#cfd4da', borderRadius: 2 }} />
+      <i style={{ left: 6, top: 19, width: 24, height: 3, background: '#e3e6ea' }} />
+      {id === 'moderno' ? (
+        <i style={{ right: 6, top: 8, width: 36, height: 16, background: accent, borderRadius: 3 }} />
+      ) : (
+        <i style={{ right: 6, top: 9, width: 26, height: 6, background: accent, borderRadius: 1 }} />
+      )}
+      <i style={{ right: 6, top: 29, width: 40, height: 14, background: soft, border: id === 'simples' ? '1px solid #111' : 'none', borderRadius: 2 }} />
+      <i
+        style={{
+          left: 6,
+          right: 6,
+          top: 48,
+          height: 5,
+          background: id === 'simples' ? 'transparent' : id === 'moderno' ? accent : `color-mix(in srgb, ${accent} 60%, black)`,
+          borderTop: id === 'simples' ? '1px solid #111' : 'none',
+          borderBottom: id === 'simples' ? '1px solid #111' : 'none',
+        }}
+      />
+      <i style={{ left: 6, right: 6, top: 57, height: 2, background: '#eceef1' }} />
+      <i style={{ right: 6, top: 63, width: 26, height: 6, background: id === 'simples' ? 'transparent' : accent, border: id === 'simples' ? '1px solid #111' : 'none' }} />
+    </div>
+  );
+}
+
+function PrintCard({ data, readOnly }: { data: any; readOnly: boolean }) {
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const [v, setV] = useState<any>({ ...data.printSettings });
+  const set = (k: string, x: unknown) => setV({ ...v, [k]: x });
+  const d = data.defaults ?? {};
+  return (
+    <div className="card">
+      <h2>Impressão dos documentos</h2>
+      <div className="layout-choices">
+        {LAYOUTS.map((l) => (
+          <button key={l.id} type="button" disabled={readOnly} className={`layout-choice${v.layout === l.id ? ' active' : ''}`} onClick={() => set('layout', l.id)}>
+            <LayoutMini id={l.id} color={v.color} />
+            <b>{l.name}</b>
+            <div className="muted small">{l.text}</div>
+          </button>
+        ))}
+      </div>
+      {v.layout !== 'simples' && (
+        <div className="row mt" style={{ gap: 8, alignItems: 'center' }}>
+          <span>Cor de destaque</span>
+          <input
+            type="color"
+            style={{ width: 56, height: 34, padding: 2, flex: 'none' }}
+            disabled={readOnly}
+            value={v.color || (v.layout === 'moderno' ? '#0f5c8c' : '#5f6f2a')}
+            onChange={(e) => set('color', e.target.value)}
+          />
+          {v.color && (
+            <button className="btn small" disabled={readOnly} onClick={() => set('color', '')}>
+              Cor original
+            </button>
+          )}
+        </div>
+      )}
+      <h3 className="mt">Textos nos documentos</h3>
+      <label className="check" style={{ display: 'flex', marginTop: 6 }}>
+        <input type="checkbox" disabled={readOnly} checked={v.showGoods} onChange={(e) => set('showGoods', e.target.checked)} /> Bens colocados à disposição do cliente (faturas e
+        notas de débito)
+      </label>
+      {v.showGoods && (
+        <>
+          <textarea rows={2} disabled={readOnly} placeholder={d.goodsText} value={v.goodsText} onChange={(e) => set('goodsText', e.target.value)} style={{ width: '100%' }} />
+          <label className="check" style={{ display: 'flex', marginTop: 6 }}>
+            <input type="checkbox" disabled={readOnly} checked={v.goodsOnGuides} onChange={(e) => set('goodsOnGuides', e.target.checked)} /> Também nas guias de transporte e de
+            remessa
+          </label>
+        </>
+      )}
+      <label className="check" style={{ display: 'flex', marginTop: 12 }}>
+        <input type="checkbox" disabled={readOnly} checked={v.showRgpd} onChange={(e) => set('showRgpd', e.target.checked)} /> Proteção de dados (RGPD) nos documentos dos clientes
+      </label>
+      {v.showRgpd && (
+        <textarea rows={4} disabled={readOnly} placeholder={d.rgpdText} value={v.rgpdText} onChange={(e) => set('rgpdText', e.target.value)} style={{ width: '100%' }} />
+      )}
+      <Field label="Texto livre no fim dos documentos (opcional, ex.: condições de venda)">
+        <textarea rows={2} disabled={readOnly} maxLength={600} value={v.footerText} onChange={(e) => set('footerText', e.target.value)} />
+      </Field>
+      <p className="muted small">
+        Deixe o texto vazio para usar o texto-modelo (em cinzento). Pode usar {'{empresa}'}, {'{nif}'}, {'{email}'}, {'{telefone}'} e, nos bens, {'{data}'} — a data da fatura ou do
+        início do transporte (art. 36.º, n.º 5, al. f) do CIVA).
+      </p>
+      <div className="row" style={{ gap: 8 }}>
+        {!readOnly && (
+          <button
+            className="btn primary"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                await put('/company/print', v);
+                qc.invalidateQueries({ queryKey: ['company'] });
+              }, 'Impressão guardada')
+            }
+          >
+            Guardar
+          </button>
+        )}
+        <button className="btn" onClick={() => run(() => openFile(`/documents/print-sample?layout=${v.layout}&color=${encodeURIComponent(v.color || '')}`))}>
+          Pré-visualizar com a última fatura
+        </button>
+      </div>
+    </div>
   );
 }
 

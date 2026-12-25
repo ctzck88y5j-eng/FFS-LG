@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, post, put } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { Badge, DataTable, Field, Modal, useAction } from '../../components/ui';
+import { InviteLink } from '../Invite';
 
 const ROLES: Record<string, string> = { ADMIN: 'Administrador', MANAGER: 'Gestor', USER: 'Utilizador' };
 const LEVEL_COLORS = ['', 'gray', 'blue', 'green'];
@@ -16,9 +17,11 @@ function useProfiles() {
 
 export function UsersTab() {
   const qc = useQueryClient();
-  const { can, user } = useAuth();
+  const { can, user, company } = useAuth();
   const { run, busy } = useAction();
   const { data } = useQuery({ queryKey: ['members'], queryFn: () => get('/company/members') });
+  const { data: invites = [] } = useQuery({ queryKey: ['invites'], queryFn: () => get<any[]>('/company/invites'), enabled: can('ADMIN') });
+  const [sent, setSent] = useState<any>(null);
   const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get('/salespeople') });
   const { profiles, meta } = useProfiles();
   const [edit, setEdit] = useState<any>(null);
@@ -27,13 +30,17 @@ export function UsersTab() {
   const needsSalesperson = edit && (isSalesJob(edit.jobTitle) || chosen?.permissions?.rights?.portfolio);
   const fresh = () => {
     const def = profiles.find((p: any) => p.systemKey === 'vendedor') ?? profiles[0];
-    setEdit({ email: '', name: '', password: '', profileId: def?.id ?? '', jobTitle: '', salespersonId: '' });
+    setEdit({ email: '', name: '', password: '', profileId: def?.id ?? '', jobTitle: '', salespersonId: '', invite: true });
   };
   const save = () =>
     run(async () => {
       const body = { profileId: edit.profileId || null, jobTitle: edit.jobTitle ?? '', salespersonId: needsSalesperson ? edit.salespersonId || null : null };
       if (edit.userId) await put(`/company/members/${edit.userId}`, body);
-      else await post('/company/members', { email: edit.email, name: edit.name || undefined, password: edit.password || undefined, ...body });
+      else if (edit.invite) {
+        const r = await post('/company/invites', { email: edit.email, name: edit.name || undefined, ...body });
+        setSent(r);
+        qc.invalidateQueries({ queryKey: ['invites'] });
+      } else await post('/company/members', { email: edit.email, name: edit.name || undefined, password: edit.password || undefined, ...body });
       qc.invalidateQueries({ queryKey: ['members'] });
       qc.invalidateQueries({ queryKey: ['profiles'] });
       qc.invalidateQueries({ queryKey: ['profile-me'] });
@@ -48,7 +55,7 @@ export function UsersTab() {
         <div className="row" style={{ padding: 12 }}>
           {can('ADMIN') && (
             <button className="btn primary" onClick={fresh}>
-              + Adicionar utilizador
+              + Convidar utilizador
             </button>
           )}
         </div>
@@ -64,9 +71,50 @@ export function UsersTab() {
           ]}
         />
       </div>
+      {can('ADMIN') && invites.length > 0 && (
+        <div className="card flush mt">
+          <h2 style={{ padding: '12px 12px 0' }}>Convites pendentes</h2>
+          <DataTable
+            rows={invites}
+            noExport
+            columns={[
+              { h: 'Email', r: (i: any) => i.email },
+              { h: 'Nome', r: (i: any) => i.name || <span className="muted">—</span> },
+              { h: 'Função', r: (i: any) => i.jobTitle || <span className="muted">—</span> },
+              { h: 'Válido até', r: (i: any) => new Date(i.expiresAt).toLocaleDateString('pt-PT') },
+              {
+                h: '',
+                r: (i: any) => (
+                  <button
+                    className="btn small"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (confirm(`Anular o convite de ${i.email}?`))
+                        run(async () => {
+                          await del(`/company/invites/${i.id}`);
+                          qc.invalidateQueries({ queryKey: ['invites'] });
+                        }, 'Convite anulado');
+                    }}
+                  >
+                    Anular
+                  </button>
+                ),
+              },
+            ]}
+          />
+          <p className="muted small" style={{ padding: '0 12px 12px' }}>
+            Se a pessoa perdeu a ligação, convide de novo o mesmo email: o convite anterior deixa de valer.
+          </p>
+        </div>
+      )}
+      {sent && (
+        <Modal title="Convite criado" onClose={() => setSent(null)}>
+          <InviteLink path={sent.path} email={sent.email} company={company?.name} />
+        </Modal>
+      )}
       {edit && (
         <Modal
-          title={edit.userId ? edit.name : 'Adicionar utilizador'}
+          title={edit.userId ? edit.name : 'Convidar utilizador'}
           onClose={() => setEdit(null)}
           footer={
             <>
@@ -86,7 +134,7 @@ export function UsersTab() {
                 </button>
               )}
               <button className="btn primary" disabled={busy || !edit.profileId} onClick={save}>
-                Guardar
+                {!edit.userId && edit.invite ? 'Criar convite' : 'Guardar'}
               </button>
             </>
           }
@@ -100,9 +148,17 @@ export function UsersTab() {
                 <Field label="Nome (utilizador novo)">
                   <input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
                 </Field>
-                <Field label="Palavra-passe (utilizador novo, mín. 8)">
-                  <input type="password" autoComplete="new-password" value={edit.password} onChange={(e) => setEdit({ ...edit, password: e.target.value })} />
+                <Field label="Forma de entrada">
+                  <select value={edit.invite ? 'i' : 'p'} onChange={(e) => setEdit({ ...edit, invite: e.target.value === 'i' })}>
+                    <option value="i">Convite por ligação (a pessoa cria a palavra-passe)</option>
+                    <option value="p">Definir já a palavra-passe</option>
+                  </select>
                 </Field>
+                {!edit.invite && (
+                  <Field label="Palavra-passe (utilizador novo, mín. 8)">
+                    <input type="password" autoComplete="new-password" value={edit.password} onChange={(e) => setEdit({ ...edit, password: e.target.value })} />
+                  </Field>
+                )}
               </>
             )}
             <Field label="Função">

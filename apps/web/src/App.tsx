@@ -4,6 +4,7 @@ import { Loading } from './components/ui';
 import { useAuth } from './lib/auth';
 import { financeRoutes } from './pages/finance';
 import { Login } from './pages/Login';
+import { InviteAccept } from './pages/Invite';
 import { execRoutes } from './pages/executive';
 import { hrRoutes } from './pages/hr';
 import { logisticsRoutes } from './pages/logistics';
@@ -56,14 +57,52 @@ const DocumentForm = lazyNamed(mSales, 'DocumentForm');
 const DocumentList = lazyNamed(mSales, 'DocumentList');
 const DocumentView = lazyNamed(mSales, 'DocumentView');
 const Receipts = lazyNamed(mSales, 'Receipts');
+const mPlatform = () => import('./pages/Platform');
+const Platform = lazyNamed(mPlatform, 'Platform');
 const mSettings = () => import('./pages/Settings');
 const Settings = lazyNamed(mSettings, 'Settings');
 
 export function App() {
-  const { user, loading, company } = useAuth();
+  const { user, loading, company, companies, selectCompany, logout } = useAuth();
+  // ligação de convite: página pública, mesmo com outra sessão aberta
+  const invite = /^\/convite\/([\w-]+)$/.exec(window.location.pathname);
+  if (invite) return <InviteAccept token={invite[1]} />;
   if (loading) return <Loading />;
   if (!user) return <Login />;
-  if (!company) return <div className="empty">Não tem acesso a nenhuma empresa. Peça acesso a um administrador.</div>;
+  if (!company && user.isPlatformAdmin)
+    return (
+      <div className="page-solo">
+        <Platform />
+      </div>
+    );
+  if (!company) return <div className="empty">Não tem acesso a nenhuma empresa. Peça um convite ao administrador da sua empresa.</div>;
+  if (company.status === 'SUSPENDED' && !user.isPlatformAdmin) {
+    const others = companies.filter((c) => c.id !== company.id && c.status !== 'SUSPENDED');
+    return (
+      <div className="login">
+        <div className="card">
+          <h2>Empresa suspensa</h2>
+          <p>
+            O acesso a <b>{company.name}</b> está suspenso{company.suspendedReason ? `: ${company.suspendedReason}` : ''}. Os dados estão guardados. Contacte o fornecedor do
+            programa.
+          </p>
+          {others.length > 0 && (
+            <select onChange={(e) => e.target.value && selectCompany(e.target.value)} defaultValue="">
+              <option value="">Mudar para outra empresa…</option>
+              {others.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <button className="btn mt" onClick={logout}>
+            Sair
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <Routes>
       <Route element={<Layout />}>
@@ -104,6 +143,7 @@ export function App() {
         <Route path="correcoes" element={<Corrections />} />
         <Route path="relatorios" element={<Reports />} />
         <Route path="configuracao" element={<Settings />} />
+        <Route path="plataforma" element={<Platform />} />
         <Route path="*" element={<Navigate to="/" />} />
       </Route>
     </Routes>

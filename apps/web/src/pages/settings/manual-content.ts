@@ -28,6 +28,15 @@ export const MANUAL: ManualModule[] = [
             ],
           },
           { tip: 'No iPad ou iPhone pode usar «Partilhar › Adicionar ao ecrã principal» no Safari para abrir o programa como uma aplicação.' },
+          {
+            tip: 'Novos utilizadores entram por convite: em Configuração › Utilizadores › Convidar utilizador, indique o e-mail, a função e o perfil e envie a ligação gerada (copiar ou enviar por e-mail). A pessoa abre a ligação, cria a sua palavra-passe e entra já na empresa. A ligação vale 7 dias e só pode ser usada uma vez.',
+          },
+          {
+            tip: 'Logótipo e aspeto dos documentos: em Configuração › Empresa importe o logótipo (PNG ou JPEG) e escolha o layout de impressão — Clássico, Moderno ou Simples (preto e branco) — e a cor de destaque. Aí define também os textos impressos: a data em que os bens foram colocados à disposição do cliente (art. 36.º, n.º 5, al. f) do CIVA), a informação de proteção de dados (RGPD) e um texto livre, como as condições de venda. «Pré-visualizar» mostra a última fatura com o layout escolhido.',
+          },
+          {
+            tip: 'Administração da plataforma (só para o fornecedor do programa): o botão «🏢 Plataforma» cria empresas-cliente e gera o convite para o administrador de cada uma, define o limite de utilizadores, suspende ou reativa o acesso e guarda os dados do produtor do software (NIF e n.º do certificado da AT), que aparecem no SAF-T e no rodapé de todos os documentos.',
+          },
         ],
       },
       {

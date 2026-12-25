@@ -17,6 +17,7 @@ import { SaftService } from './saft.service';
 import { SeriesService } from './series';
 import { SigningService } from './signing.service';
 import type { DocumentType } from './fiscal/document-types';
+import { software } from '../../common/software';
 
 const NOTE = 'Teste de certificação';
 
@@ -112,16 +113,16 @@ export class CertificationService {
     const pending = ser.find((x) => x.atStatus === 'POR_COMUNICAR')?.n ?? 0;
     const chain = await this.chain(companyId);
     const brokenChains = chain.filter((c) => c.broken);
-    const cert = config.software.certificateNumber;
+    const cert = software().certificateNumber;
     const checks = [
       {
         key: 'producer',
         label: 'NIF do produtor do software',
-        ok: config.software.producerTaxId !== '999999990',
-        detail: config.software.producerTaxId,
-        fix: 'Variável SOFTWARE_PRODUCER_TAX_ID no Render',
+        ok: software().producerTaxId !== '999999990',
+        detail: software().producerTaxId,
+        fix: 'Administração da plataforma → Dados do produtor',
       },
-      { key: 'software', label: 'Nome e versão do programa', ok: true, detail: `${config.software.name} ${config.software.version}`, fix: 'SOFTWARE_NAME e SOFTWARE_VERSION' },
+      { key: 'software', label: 'Nome e versão do programa', ok: true, detail: `${software().name} ${software().version}`, fix: 'Administração da plataforma → Dados do produtor' },
       {
         key: 'key',
         label: 'Chave privada de assinatura',

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { notFound } from '../../common/errors';
 import { PDFDocument } from 'pdf-lib';
 import { AuditService } from '../../common/audit.service';
 import { type Database, InjectDb } from '../../database/database.module';
@@ -83,6 +84,21 @@ export class PrintService {
     for (const l of labels) parts.push(await this.pdf.receipt(company, r, reprint ? `${l} · ${REPRINT}` : l));
     await this.audit.log({ companyId, userId, action: 'PRINT', entity: 'receipt', entityId: id, data: { copies: labels, reprint } });
     return { buf: await this.merge(parts), doc: r };
+  }
+
+  /** Pré-visualização do layout de impressão com a última fatura da empresa (não conta como impressão) */
+  async sample(companyId: string, overrides: Record<string, unknown>) {
+    const [last] = await this.db
+      .select({ id: documents.id })
+      .from(documents)
+      .where(and(eq(documents.companyId, companyId), inArray(documents.documentType, ['FT', 'FR', 'FS']), eq(documents.status, 'N')))
+      .orderBy(desc(documents.systemEntryDate))
+      .limit(1);
+    if (!last) throw notFound('Fatura para a pré-visualização (emita uma fatura primeiro)');
+    const d = await this.docs.get(companyId, last.id);
+    const company = await this.companies.get(companyId);
+    const printSettings = { ...((company.printSettings ?? {}) as object), ...overrides };
+    return this.pdf.document({ ...company, printSettings }, d, 'Pré-visualização');
   }
 
   /** Vários documentos num só PDF (ex.: faturas de uma lista de picking) */

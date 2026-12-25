@@ -1,7 +1,6 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, Length, MaxLength, Min } from 'class-validator';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { config } from '../../config';
 import { todayIso } from '../../common/util';
 import { AtService } from './at/at.service';
 import { post } from './at/at-soap';
@@ -24,6 +23,7 @@ import { type Database, InjectDb } from '../../database/database.module';
 import { atSeriesEvents, companies, documentSeries } from '../../database/schema';
 import { isValidSeriesCode, isValidValidationCode } from './fiscal/atcud';
 import { SERIES_TYPES } from './fiscal/document-types';
+import { software } from '../../common/software';
 
 class SeriesDto {
   @IsIn(Object.keys(SERIES_TYPES)) documentType: string;
@@ -207,7 +207,7 @@ export class SeriesService {
     if (s.external) throw bad('Série de outro programa: não se comunica');
     if (s.atStatus !== 'POR_COMUNICAR') throw bad('Esta série já foi comunicada (ou está finalizada / anulada)');
     if (s.nextNumber > s.startNumber) throw bad('A série já tem documentos emitidos sem código de validação: crie uma série nova e comunique-a antes de emitir');
-    const r = await this.call(ctx, user, s, 'REGISTAR', registerBody(this.info(s), config.software.certificateNumber), () => ({
+    const r = await this.call(ctx, user, s, 'REGISTAR', registerBody(this.info(s), software().certificateNumber), () => ({
       code: '2001',
       message: 'Série registada com sucesso (simulação)',
       validationCode: simulatedCode(`${ctx.companyId}|${s.documentType}|${s.code}`),

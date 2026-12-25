@@ -2,12 +2,13 @@ import { Injectable } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
-import { config } from '../../config';
 import type { companies } from '../../database/schema';
 import { DOCUMENT_TYPES, type DocumentType, PAYMENT_METHODS } from './fiscal/document-types';
 import { hashExcerpt } from './fiscal/signature';
 import type { DocumentsService } from './documents.service';
 import type { ReceiptsService } from './receipts.service';
+import { software } from '../../common/software';
+import { DEFAULT_GOODS_TEXT, DEFAULT_RGPD_TEXT, fillText, type PrintSettings, printSettingsOf } from '../../core/print-settings';
 
 type Company = typeof companies.$inferSelect;
 type Doc = Awaited<ReturnType<DocumentsService['get']>>;
@@ -18,6 +19,48 @@ const NAVY = '#2f3a1a';
 const GREY = '#5c6670';
 const LIGHT = '#eef1e4';
 
+/** Mistura duas cores #rrggbb (r = parte da segunda) */
+function mix(a: string, b: string, r: number) {
+  const p = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return (
+    '#' +
+    x
+      .map((v, i) =>
+        Math.round(v + (y[i] - v) * r)
+          .toString(16)
+          .padStart(2, '0'),
+      )
+      .join('')
+  );
+}
+
+interface Theme {
+  layout: PrintSettings['layout'];
+  accent: string;
+  dark: string;
+  /** fundo das caixas (null = só contorno) */
+  box: string | null;
+  stripe: string | null;
+}
+
+export function themeFor(ps: PrintSettings): Theme {
+  if (ps.layout === 'simples') return { layout: 'simples', accent: '#111111', dark: '#111111', box: null, stripe: null };
+  const custom = /^#[0-9a-fA-F]{6}$/.test(ps.color) ? ps.color.toLowerCase() : '';
+  if (ps.layout === 'moderno') {
+    const accent = custom || '#0f5c8c';
+    return { layout: 'moderno', accent, dark: mix(accent, '#000000', 0.55), box: mix(accent, '#ffffff', 0.92), stripe: mix(accent, '#ffffff', 0.96) };
+  }
+  if (!custom) return { layout: 'classico', accent: BLUE, dark: NAVY, box: LIGHT, stripe: '#f8f9f4' };
+  return { layout: 'classico', accent: custom, dark: mix(custom, '#000000', 0.5), box: mix(custom, '#ffffff', 0.9), stripe: mix(custom, '#ffffff', 0.96) };
+}
+
+/** Imagem do logótipo (data URL PNG/JPEG) */
+function logoBuffer(c: Company): Buffer | null {
+  const m = /^data:image\/(png|jpeg);base64,(.+)$/.exec(c.logo ?? '');
+  return m ? Buffer.from(m[2], 'base64') : null;
+}
+
 const eur = (v: Decimal.Value) => new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(new Decimal(v).toNumber()) + ' €';
 const num = (v: Decimal.Value, d = 2) => new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: d }).format(new Decimal(v).toNumber());
 const price = (v: Decimal.Value) => new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(new Decimal(v).toNumber());
@@ -25,14 +68,14 @@ const dmy = (iso?: string | null) => (iso ? `${iso.slice(8, 10)}-${iso.slice(5, 
 
 export function certificationText(hash: string) {
   const excerpt = hashExcerpt(hash);
-  const cert = config.software.certificateNumber;
-  return cert && cert !== '0' ? `${excerpt}-Processado por programa certificado n.º ${cert}/AT` : `${excerpt}-Processado por programa não certificado (${config.software.name})`;
+  const cert = software().certificateNumber;
+  return cert && cert !== '0' ? `${excerpt}-Processado por programa certificado n.º ${cert}/AT` : `${excerpt}-Processado por programa não certificado (${software().name})`;
 }
 
 /** Recibos (sem assinatura no SAF-T): só a menção do programa */
 export function certificationNote() {
-  const cert = config.software.certificateNumber;
-  return cert && cert !== '0' ? `Processado por programa certificado n.º ${cert}/AT` : `Processado por programa não certificado (${config.software.name})`;
+  const cert = software().certificateNumber;
+  return cert && cert !== '0' ? `Processado por programa certificado n.º ${cert}/AT` : `Processado por programa não certificado (${software().name})`;
 }
 
 export const TRAINING_TEXT = 'Documento emitido para fins de formação — sem valor fiscal';
@@ -54,9 +97,66 @@ export function trainingMark(doc: PDFKit.PDFDocument) {
 
 @Injectable()
 export class PdfService {
+  /** Tema do documento em construção (as construções são síncronas, uma de cada vez) */
+  private t: Theme = themeFor(printSettingsOf({}));
+
+  /** Cabeçalho de tabela: barra de cor (clássico/moderno) ou linhas (simples). Deixa a cor do texto pronta. */
+  private bar(doc: PDFKit.PDFDocument, x: number, y: number, w: number, h: number) {
+    if (this.t.layout === 'simples') {
+      doc
+        .moveTo(x, y)
+        .lineTo(x + w, y)
+        .moveTo(x, y + h)
+        .lineTo(x + w, y + h)
+        .lineWidth(0.8)
+        .strokeColor('#111111')
+        .stroke();
+      doc.fillColor('#111111');
+    } else {
+      doc.rect(x, y, w, h).fill(this.t.layout === 'moderno' ? this.t.accent : this.t.dark);
+      doc.fillColor('#fff');
+    }
+  }
+
+  /** Caixa do total: cheia (clássico/moderno) ou com contorno (simples) */
+  private totalBox(doc: PDFKit.PDFDocument, x: number, y: number, w: number, h: number) {
+    if (this.t.layout === 'simples') {
+      doc.rect(x, y, w, h).lineWidth(1.2).strokeColor('#111111').stroke();
+      doc.fillColor('#111111');
+    } else {
+      doc.rect(x, y, w, h).fill(this.t.accent);
+      doc.fillColor('#fff');
+    }
+  }
+
+  /** Textos legais no fim do documento: bens colocados à disposição, RGPD e texto livre */
+  private legalTexts(doc: PDFKit.PDFDocument, c: Company, y: number, opts: { customer: boolean; goodsDate?: string | null }) {
+    const ps = printSettingsOf(c);
+    const vars = { empresa: c.name, nif: c.taxId, email: c.email || 'os contactos da empresa', telefone: c.phone, data: dmy(opts.goodsDate ?? '') };
+    const parts: Array<{ text: string; bold?: boolean }> = [];
+    if (opts.goodsDate && ps.showGoods) parts.push({ text: fillText(ps.goodsText.trim() || DEFAULT_GOODS_TEXT, vars), bold: true });
+    if (opts.customer && ps.showRgpd) parts.push({ text: fillText(ps.rgpdText.trim() || DEFAULT_RGPD_TEXT, vars) });
+    if (ps.footerText.trim()) parts.push({ text: fillText(ps.footerText.trim(), vars) });
+    if (!parts.length) return;
+    doc.fontSize(6.8);
+    const h = parts.reduce((a, p) => a + doc.font(p.bold ? 'Helvetica-Bold' : 'Helvetica').heightOfString(p.text, { width: 515 }) + 3, 6);
+    if (y + h > 792) {
+      doc.addPage();
+      y = 40;
+    }
+    doc.moveTo(40, y).lineTo(555, y).lineWidth(0.5).strokeColor('#d8dde6').stroke();
+    y += 5;
+    for (const p of parts) {
+      doc
+        .font(p.bold ? 'Helvetica-Bold' : 'Helvetica')
+        .fillColor(p.bold ? '#222' : GREY)
+        .text(p.text, 40, y, { width: 515 });
+      y = doc.y + 3;
+    }
+  }
   private toBuffer(build: (doc: PDFKit.PDFDocument) => Promise<void> | void): Promise<Buffer> {
     return new Promise((resolve, reject) => {
-      const doc = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Producer: config.software.name, Creator: config.software.name } });
+      const doc = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Producer: software().name, Creator: software().name } });
       const chunks: Buffer[] = [];
       doc.on('data', (c) => chunks.push(c));
       doc.on('end', () => resolve(Buffer.concat(chunks)));
@@ -68,23 +168,57 @@ export class PdfService {
   }
 
   private header(doc: PDFKit.PDFDocument, c: Company, title: string, fullNumber: string, copy: string, atcud: string, status: string) {
-    doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(16).text(c.name, 40, 40, { width: 300 });
-    doc.font('Helvetica').fontSize(8.5).fillColor(GREY);
-    const lines = [c.address, [c.postalCode, c.city].filter(Boolean).join(' '), `NIF ${c.taxId}`, [c.phone, c.email].filter(Boolean).join(' · '), c.website].filter(Boolean);
-    doc.text(lines.join('\n'), 40, doc.y + 4, { width: 300 });
+    this.t = themeFor(printSettingsOf(c));
+    const T = this.t;
+    if (T.layout === 'moderno') doc.rect(0, 0, doc.page.width, 10).fill(T.accent);
+    const logo = logoBuffer(c);
+    if (logo) {
+      // logótipo por cima dos dados da empresa (mais compactos, para caberem antes do cliente)
+      try {
+        doc.image(logo, 40, 34, { fit: [190, 46] });
+      } catch {
+        /* imagem inválida: segue sem logótipo */
+      }
+      doc.fillColor(T.dark).font('Helvetica-Bold').fontSize(11).text(c.name, 40, 84, { width: 280, height: 14, ellipsis: true, lineBreak: false });
+      doc.font('Helvetica').fontSize(7.5).fillColor(GREY);
+      const lines = [
+        [c.address, [c.postalCode, c.city].filter(Boolean).join(' ')].filter(Boolean).join(', '),
+        `NIF ${c.taxId}`,
+        [c.phone, c.email, c.website].filter(Boolean).join(' · '),
+      ].filter(Boolean);
+      doc.text(lines.join('\n'), 40, 99, { width: 280, height: 34, ellipsis: true });
+    } else {
+      doc.fillColor(T.dark).font('Helvetica-Bold').fontSize(16).text(c.name, 40, 40, { width: 280 });
+      doc.font('Helvetica').fontSize(8.5).fillColor(GREY);
+      const lines = [c.address, [c.postalCode, c.city].filter(Boolean).join(' '), `NIF ${c.taxId}`, [c.phone, c.email].filter(Boolean).join(' · '), c.website].filter(Boolean);
+      doc.text(lines.join('\n'), 40, doc.y + 4, { width: 280 });
+    }
 
-    doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(15).text(title, 330, 40, { width: 225, align: 'right' });
-    doc
-      .fillColor(NAVY)
-      .fontSize(11)
-      .text(fullNumber, 330, doc.y + 2, { width: 225, align: 'right' });
-    doc
-      .font('Helvetica')
-      .fontSize(8.5)
-      .fillColor(GREY)
-      .text(`ATCUD: ${atcud}`, 330, doc.y + 2, { width: 225, align: 'right' });
-    if (copy.includes('2.ª via')) doc.font('Helvetica-Bold').fillColor(NAVY);
-    doc.text(copy, 330, doc.y + 2, { width: 225, align: 'right' });
+    if (T.layout === 'moderno') {
+      // bloco de cor com o título, o número e o ATCUD
+      doc.roundedRect(330, 32, 225, 76, 5).fill(T.accent);
+      doc.fillColor('#fff').font('Helvetica-Bold').fontSize(14).text(title, 340, 40, { width: 205, align: 'right' });
+      doc.fontSize(11).text(fullNumber, 340, doc.y + 2, { width: 205, align: 'right' });
+      doc
+        .font('Helvetica')
+        .fontSize(8.5)
+        .text(`ATCUD: ${atcud}`, 340, doc.y + 2, { width: 205, align: 'right' });
+      doc.font(copy.includes('2.ª via') ? 'Helvetica-Bold' : 'Helvetica').text(copy, 340, doc.y + 2, { width: 205, align: 'right' });
+    } else {
+      doc.fillColor(T.accent).font('Helvetica-Bold').fontSize(15).text(title, 330, 40, { width: 225, align: 'right' });
+      doc
+        .fillColor(T.dark)
+        .fontSize(11)
+        .text(fullNumber, 330, doc.y + 2, { width: 225, align: 'right' });
+      doc
+        .font('Helvetica')
+        .fontSize(8.5)
+        .fillColor(GREY)
+        .text(`ATCUD: ${atcud}`, 330, doc.y + 2, { width: 225, align: 'right' });
+      if (copy.includes('2.ª via')) doc.font('Helvetica-Bold').fillColor(T.dark);
+      doc.text(copy, 330, doc.y + 2, { width: 225, align: 'right' });
+      if (T.layout === 'simples') doc.moveTo(330, 114).lineTo(555, 114).lineWidth(0.8).strokeColor('#111111').stroke();
+    }
     doc.font('Helvetica').fillColor(GREY);
     if (status === 'A') {
       doc
@@ -105,14 +239,15 @@ export class PdfService {
     y: number,
     d: { label?: string; customerName: string; customerTaxId: string; customerAddress?: string; customerPostalCode?: string; customerCity?: string; customerCountry?: string },
   ) {
-    doc.roundedRect(330, y, 225, 78, 4).fillAndStroke(LIGHT, LIGHT);
+    if (this.t.box) doc.roundedRect(330, y, 225, 78, 4).fillAndStroke(this.t.box, this.t.box);
+    else doc.roundedRect(330, y, 225, 78, 4).lineWidth(0.8).strokeColor('#111111').stroke();
     doc
       .fillColor(GREY)
       .font('Helvetica')
       .fontSize(7.5)
       .text(d.label ?? 'CLIENTE', 340, y + 8);
     doc
-      .fillColor(NAVY)
+      .fillColor(this.t.dark)
       .font('Helvetica-Bold')
       .fontSize(10)
       .text(d.customerName, 340, y + 19, { width: 205 });
@@ -186,7 +321,7 @@ export class PdfService {
           .font('Helvetica')
           .fontSize(7.5)
           .text(isMov ? 'ESTABELECIMENTO' : 'LOCAL DE ENTREGA · ESTABELECIMENTO', 340, 219, { width: 205, lineBreak: false });
-        doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(9).text(d.siteName, 340, 229, { width: 205, height: 11, ellipsis: true, lineBreak: false });
+        doc.fillColor(this.t.dark).font('Helvetica-Bold').fontSize(9).text(d.siteName, 340, 229, { width: 205, height: 11, ellipsis: true, lineBreak: false });
         if (where) doc.fillColor('#222').font('Helvetica').fontSize(8).text(where, 340, 241, { width: 205, height: 20, ellipsis: true });
         shift = 50;
       }
@@ -238,8 +373,8 @@ export class PdfService {
         { k: 'Total', x: 485, w: 70, a: 'right' as const },
       ];
       const drawHead = (y: number) => {
-        doc.rect(40, y, 515, 18).fill(NAVY);
-        doc.fillColor('#fff').font('Helvetica-Bold').fontSize(8);
+        this.bar(doc, 40, y, 515, 18);
+        doc.font('Helvetica-Bold').fontSize(8);
         cols.forEach((c) => doc.text(c.k, c.x + 2, y + 5, { width: c.w - 4, align: c.a }));
         return y + 22;
       };
@@ -254,7 +389,7 @@ export class PdfService {
           y = drawHead(40);
           doc.font('Helvetica').fontSize(8.5);
         }
-        if (i % 2 === 1) doc.rect(40, y - 3, 515, h).fill('#f8f9f4');
+        if (i % 2 === 1 && this.t.stripe) doc.rect(40, y - 3, 515, h).fill(this.t.stripe);
         doc.fillColor('#222');
         const vals = [
           l.productCode,
@@ -321,8 +456,8 @@ export class PdfService {
       let yy = ty;
       for (const [k, v, strong] of totals) {
         if (strong) {
-          doc.rect(355, yy - 4, 200, 22).fill(BLUE);
-          doc.fillColor('#fff').font('Helvetica-Bold').fontSize(11);
+          this.totalBox(doc, 355, yy - 4, 200, 22);
+          doc.font('Helvetica-Bold').fontSize(11);
           doc.text(k, 362, yy + 1).text(v, 420, yy + 1, { width: 128, align: 'right' });
           yy += 24;
         } else {
@@ -348,7 +483,7 @@ export class PdfService {
       if ((d as { manualRef?: string | null }).manualRef) {
         doc
           .font('Helvetica-Bold')
-          .fillColor(NAVY)
+          .fillColor(this.t.dark)
           .text(`Cópia do documento original-${(d as { manualRef?: string }).manualRef}`, 145, ny, { width: 410 });
         doc.font('Helvetica');
         ny = doc.y + 4;
@@ -357,6 +492,15 @@ export class PdfService {
       if (info?.category === 'working' || isMov) doc.fillColor(GREY).text('Este documento não serve de fatura.', 145, doc.y + 4, { width: 410 });
       const legal = [company.shareCapital && `Capital social: ${company.shareCapital}`, company.commercialRegistry].filter(Boolean).join(' · ');
       if (legal) doc.fillColor(GREY).text(legal, 145, doc.y + 4, { width: 410 });
+      // bens colocados à disposição (faturas e notas de débito; guias se configurado) e RGPD (documentos a clientes)
+      const ps = printSettingsOf(company);
+      const goods =
+        !d.supplierId && !imported && (['FT', 'FS', 'FR', 'ND'].includes(d.documentType) || (isMov && ps.goodsOnGuides))
+          ? d.movementStartTime
+            ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Lisbon' }).format(new Date(d.movementStartTime))
+            : d.date
+          : null;
+      this.legalTexts(doc, company, Math.max(doc.y, !company.isSandbox && qr ? qy + 92 : 0) + 10, { customer: !d.supplierId, goodsDate: goods });
 
       this.footer(
         doc,
@@ -379,8 +523,8 @@ export class PdfService {
         ['Pagamento', PAYMENT_METHODS[r.paymentMethod] ?? r.paymentMethod],
       ]);
       let y = 225;
-      doc.rect(40, y, 515, 18).fill(NAVY);
-      doc.fillColor('#fff').font('Helvetica-Bold').fontSize(8);
+      this.bar(doc, 40, y, 515, 18);
+      doc.font('Helvetica-Bold').fontSize(8);
       doc
         .text('Documento', 44, y + 5)
         .text('Data', 200, y + 5)
@@ -412,9 +556,8 @@ export class PdfService {
         }
         y += 4;
       }
-      doc.rect(355, y, 200, 22).fill(BLUE);
+      this.totalBox(doc, 355, y, 200, 22);
       doc
-        .fillColor('#fff')
         .font('Helvetica-Bold')
         .fontSize(11)
         .text(excess > 0 || used > 0 ? 'Valor recebido' : 'Total recebido', 362, y + 5)
@@ -444,6 +587,7 @@ export class PdfService {
           .font('Helvetica')
           .fontSize(8.5)
           .text(r.notes, 40, y + 55, { width: 515 });
+      this.legalTexts(doc, company, Math.max(doc.y, y + 40) + 24, { customer: true });
       this.footer(doc, company.isSandbox ? TRAINING_TEXT : certificationNote(), company.isSandbox);
     });
   }

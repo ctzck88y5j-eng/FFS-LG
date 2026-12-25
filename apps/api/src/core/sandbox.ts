@@ -32,7 +32,7 @@ export const CHILD_TABLES: Record<string, { fk: string; parent: string }> = {
   wms_receipt_lines: { fk: 'receipt_id', parent: 'wms_receipts' },
 };
 /** Tabelas globais ou que não se copiam */
-export const SKIP = new Set(['companies', 'users', 'exemption_reasons', 'audit_logs', '__drizzle_migrations', 'at_settings', 'at_submissions']);
+export const SKIP = new Set(['companies', 'users', 'exemption_reasons', 'audit_logs', '__drizzle_migrations', 'at_settings', 'at_submissions', 'platform_settings', 'invites']);
 
 type Row = Record<string, any>;
 const q = async (tx: Tx, query: ReturnType<typeof sql>): Promise<Row[]> => {

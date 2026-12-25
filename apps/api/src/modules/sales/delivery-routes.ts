@@ -13,6 +13,7 @@ import { customers, deliveryRoutePickings, deliveryRoutes, deliveryRouteStops, d
 import { CompaniesService } from '../../core/companies';
 import { trainingMark } from './pdf.service';
 import { orderByDistance, splitAddress } from '../../common/geo-pt';
+import { software } from '../../common/software';
 
 class CreateRouteDto {
   @IsArray() @ArrayMinSize(1) @IsUUID('all', { each: true }) pickingIds!: string[];
@@ -555,7 +556,7 @@ export class DeliveryRoutesService {
     const eur = (v: Decimal.Value) => new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(new Decimal(v).toNumber()) + ' €';
     const dmy = (iso: string) => `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}`;
     return new Promise<Buffer>((resolve, reject) => {
-      const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 30, bufferPages: true, info: { Producer: config.software.name } });
+      const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 30, bufferPages: true, info: { Producer: software().name } });
       const chunks: Buffer[] = [];
       doc.on('data', (c) => chunks.push(c));
       doc.on('end', () => resolve(Buffer.concat(chunks)));
