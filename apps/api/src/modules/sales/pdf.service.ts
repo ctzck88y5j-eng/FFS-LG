@@ -364,13 +364,14 @@ export class PdfService {
 
       // Tabela de linhas
       const cols = [
-        { k: 'Código', x: 40, w: 62, a: 'left' as const },
-        { k: 'Descrição', x: 104, w: 196, a: 'left' as const },
-        { k: 'Qtd.', x: 300, w: 45, a: 'right' as const },
-        { k: 'Preço', x: 347, w: 60, a: 'right' as const },
-        { k: 'Desc.', x: 409, w: 36, a: 'right' as const },
-        { k: 'IVA', x: 447, w: 36, a: 'right' as const },
-        { k: 'Total', x: 485, w: 70, a: 'right' as const },
+        // a coluna dos descontos tem largura para os dois descontos lado a lado (ex.: «10% + 5%»)
+        { k: 'Código', x: 40, w: 58, a: 'left' as const },
+        { k: 'Descrição', x: 100, w: 170, a: 'left' as const },
+        { k: 'Qtd.', x: 270, w: 48, a: 'right' as const },
+        { k: 'Preço', x: 320, w: 54, a: 'right' as const },
+        { k: 'Descontos', x: 376, w: 70, a: 'right' as const },
+        { k: 'IVA', x: 448, w: 34, a: 'right' as const },
+        { k: 'Total', x: 484, w: 71, a: 'right' as const },
       ];
       const drawHead = (y: number) => {
         this.bar(doc, 40, y, 515, 18);
@@ -405,7 +406,7 @@ export class PdfService {
           l.exemptionCode ? l.exemptionCode : `${num(l.taxPercentage)}%`,
           eur(l.netAmount),
         ];
-        cols.forEach((c, j) => doc.text(vals[j], c.x + 2, y, { width: c.w - 4, align: c.a }));
+        cols.forEach((c, j) => doc.text(vals[j], c.x + 2, y, { width: c.w - 4, align: c.a, lineBreak: j <= 1 }));
         y += h;
       });
 
