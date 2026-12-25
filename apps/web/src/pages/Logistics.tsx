@@ -231,7 +231,25 @@ export function Picking() {
               w: 36,
               r: (o: any) => <input type="checkbox" disabled={!canPick(o)} checked={sel.has(o.id)} onChange={() => toggle(o.id)} onClick={(e) => e.stopPropagation()} />,
             },
-            { h: 'Encomenda', r: (o: any) => <strong>{o.fullNumber}</strong> },
+            {
+              h: 'Encomenda',
+              r: (o: any) => (
+                <>
+                  <strong>{o.fullNumber}</strong>
+                  {o.partial && (
+                    <span className="pick-partial" title="Parcialmente satisfeita: voltou ao picking por falta de stock" aria-label="Parcialmente satisfeita">
+                      {' '}
+                      ⚠
+                    </span>
+                  )}
+                  {o.partial && (
+                    <div className="small" style={{ color: 'var(--orange, #c77700)' }}>
+                      parcialmente satisfeita
+                    </div>
+                  )}
+                </>
+              ),
+            },
             {
               h: 'Ver',
               w: 44,
@@ -252,6 +270,19 @@ export function Picking() {
             { h: 'Data', r: (o: any) => dmy(o.date) },
             { h: 'Cliente', r: (o: any) => o.customerName },
             { h: 'Localidade', r: (o: any) => o.customerCity },
+            {
+              h: 'Entrega ótima',
+              r: (o: any) =>
+                o.delivery ? (
+                  <span title={`Visita: ${o.visitDay}${o.closingDay ? ` · fecha: ${o.closingDay}` : ''}`}>
+                    <strong>{o.delivery.weekday}</strong> <span className="muted small">{dmy(o.delivery.date)}</span>
+                  </span>
+                ) : (
+                  <span className="muted small" title="Defina o dia de visita na ficha do cliente ou do estabelecimento">
+                    sem dia de visita
+                  </span>
+                ),
+            },
             { h: 'Por entregar', num: true, r: (o: any) => qty(o.ordered) },
             { h: 'Reservado', num: true, r: (o: any) => qty(o.reserved) },
             { h: 'Stock', r: (o: any) => <Badge label={o.stock.toLowerCase()} color={STOCK_COLORS[o.stock] ?? ''} /> },

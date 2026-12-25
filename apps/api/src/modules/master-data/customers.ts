@@ -42,6 +42,7 @@ export class CustomerDto {
   @IsOptional() @IsUUID() territoryId?: string | null;
   @IsOptional() @IsString() @MaxLength(20) channel?: string;
   @IsOptional() @IsString() visitDay?: string;
+  @IsOptional() @IsString() closingDay?: string;
   @IsOptional() @IsInt() visitOrder?: number | null;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ContactDto) contacts?: ContactDto[];
   @IsOptional() @IsString() notes?: string;

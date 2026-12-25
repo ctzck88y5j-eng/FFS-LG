@@ -10,7 +10,19 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../
 import { bad, notFound } from '../../common/errors';
 import { dec, s4 } from '../../common/util';
 import { type Database, InjectDb, type Tx } from '../../database/database.module';
-import { documentLines, documents, pickingLines, pickingListOrders, pickingLists, productLocations, products, stockReservations, vehicles } from '../../database/schema';
+import {
+  customerSites,
+  customers,
+  documentLines,
+  documents,
+  pickingLines,
+  pickingListOrders,
+  pickingLists,
+  productLocations,
+  products,
+  stockReservations,
+  vehicles,
+} from '../../database/schema';
 import { loadCheck } from '../master-data/vehicles';
 import { CompaniesService } from '../../core/companies';
 import { InventoryService } from '../inventory/inventory.service';
@@ -18,6 +30,7 @@ import { DocumentsService } from './documents.service';
 import { PrintService } from './print.service';
 import { compareLocation, locationLabel } from '../master-data/locations';
 import { distribute } from './picking-calc';
+import { optimalDelivery } from '../../common/delivery-day';
 
 /**
  * Picking das notas de encomenda de clientes.
@@ -158,9 +171,16 @@ export class PickingService {
         picked: sql<string | null>`sum(${stockReservations.pickedQuantity})`,
         lines: sql<number>`count(${stockReservations.id})::int`,
         waiting: sql<boolean>`exists (select 1 from documents c where c.origin_document_id = ${sql.raw('"documents"."id"')} and c.status <> 'A' and c.document_type in ('FT','FS','FR','GT','GR'))`,
+        /** já passou por um picking com faltas (ficou pendente o que faltava) */
+        hadShortage: sql<boolean>`exists (select 1 from picking_lines pl where pl.document_id = ${sql.raw('"documents"."id"')} and pl.shortage > 0)`,
+        siteName: documents.siteName,
+        visitDay: sql<string>`max(coalesce(nullif(${customerSites.visitDay}, ''), ${customers.visitDay}))`,
+        closingDay: sql<string>`max(coalesce(nullif(${customerSites.closingDay}, ''), ${customers.closingDay}))`,
       })
       .from(documents)
       .leftJoin(stockReservations, eq(stockReservations.documentId, documents.id))
+      .leftJoin(customers, eq(customers.id, documents.customerId))
+      .leftJoin(customerSites, eq(customerSites.id, documents.siteId))
       .where(and(eq(documents.companyId, companyId), eq(documents.documentType, 'NE'), eq(documents.status, 'N')))
       .groupBy(documents.id)
       .orderBy(asc(documents.date), asc(documents.systemEntryDate), asc(documents.number));
@@ -168,16 +188,22 @@ export class PickingService {
       companyId,
       rows.map((r) => r.id),
     );
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Lisbon' }).format(new Date());
     return rows.map((r) => {
       const list = inLists.get(r.id);
       const ordered = dec(r.ordered);
       const reserved = dec(r.reserved);
+      const incomplete = !!list && list.status === 'DONE' && r.picked == null;
       return {
         ...r,
+        /** dia ótimo de entrega: dia seguinte ao da visita (dia + 2 se o cliente fecha nesse dia) */
+        delivery: optimalDelivery(r.visitDay, r.closingDay, String(r.date), today),
+        /** voltou ao picking por falta de stock ou já teve parte faturada */
+        partial: r.waiting || r.hadShortage || incomplete,
         stock: ordered.isZero() ? 'SEM ARTIGOS DE STOCK' : reserved.gte(ordered) ? 'COMPLETA' : reserved.isZero() ? 'SEM STOCK' : 'PARCIAL',
         picking: list ? { id: list.id, number: list.number, status: list.status } : null,
         /** separada mas incompleta: pode voltar ao picking quando houver stock */
-        incomplete: !!list && list.status === 'DONE' && r.picked == null,
+        incomplete,
         /** separada e à espera da fatura */
         ready: r.picked != null && dec(r.picked).gt(0),
       };

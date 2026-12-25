@@ -279,6 +279,8 @@ export const customers = pgTable(
     segment: varchar('segment', { length: 60 }).notNull().default(''),
     subsegment: varchar('subsegment', { length: 60 }).notNull().default(''),
     visitDay: varchar('visit_day', { length: 15 }).notNull().default(''),
+    /** Dia de fecho (descanso semanal): não se entrega nesse dia */
+    closingDay: varchar('closing_day', { length: 15 }).notNull().default(''),
     visitOrder: integer('visit_order'),
     /** Contactos: [{role:'Dono'|'Comprador', name, phone, email, birthday}] */
     contacts: jsonb('contacts')
@@ -322,6 +324,8 @@ export const customerSites = pgTable(
       .default(sql`'[]'::jsonb`),
     salespersonId: uuid('salesperson_id').references(() => salespeople.id),
     visitDay: varchar('visit_day', { length: 15 }).notNull().default(''),
+    /** Dia de fecho (descanso semanal): não se entrega nesse dia */
+    closingDay: varchar('closing_day', { length: 15 }).notNull().default(''),
     visitOrder: integer('visit_order'),
     /** Horário / instruções de entrega */
     deliveryNotes: text('delivery_notes').notNull().default(''),

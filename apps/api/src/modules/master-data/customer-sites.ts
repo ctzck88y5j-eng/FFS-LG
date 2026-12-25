@@ -42,6 +42,7 @@ export class SiteDto {
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ContactDto) contacts?: ContactDto[];
   @IsOptional() @IsUUID() salespersonId?: string | null;
   @IsOptional() @IsString() visitDay?: string;
+  @IsOptional() @IsString() closingDay?: string;
   @IsOptional() @IsInt() visitOrder?: number | null;
   @IsOptional() @IsString() deliveryNotes?: string;
   @IsOptional() @IsBoolean() isDefault?: boolean;

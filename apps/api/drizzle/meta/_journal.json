@@ -309,6 +309,13 @@
       "when": 1797906200291,
       "tag": "0043_picking_shortages",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797906300291,
+      "tag": "0044_closing_day",
+      "breakpoints": true
     }
   ]
 }

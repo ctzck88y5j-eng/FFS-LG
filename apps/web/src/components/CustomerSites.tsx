@@ -21,6 +21,7 @@ export type Site = {
   salespersonId: string | null;
   salespersonName?: string | null;
   visitDay: string;
+  closingDay?: string;
   visitOrder: number | null;
   deliveryNotes: string;
   isDefault: boolean;
@@ -54,6 +55,7 @@ const blank = {
   email: '',
   salespersonId: '',
   visitDay: '',
+  closingDay: '',
   visitOrder: '',
   deliveryNotes: '',
   isDefault: false,
@@ -96,6 +98,7 @@ function SiteForm({ customer, initial, onClose }: { customer: any; initial?: Sit
         contacts: contacts.filter((c) => c.name),
         salespersonId: v.salespersonId || null,
         visitDay: v.visitDay,
+        closingDay: v.closingDay ?? '',
         visitOrder: v.visitOrder ? Number(v.visitOrder) : null,
         deliveryNotes: v.deliveryNotes,
         isDefault: !!v.isDefault,
@@ -171,6 +174,14 @@ function SiteForm({ customer, initial, onClose }: { customer: any; initial?: Sit
         </Field>
         <Field label="Ordem na rota">
           <input type="number" min={1} {...f.bind('visitOrder')} />
+        </Field>
+        <Field label="Dia de fecho (descanso semanal)">
+          <select {...f.bind('closingDay')}>
+            <option value="">—</option>
+            {['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'].map((d) => (
+              <option key={d}>{d}</option>
+            ))}
+          </select>
         </Field>
         <Field label="Horário / instruções de entrega" className="span-2">
           <input placeholder="Ex.: entregas das 9h às 11h, porta de serviço" {...f.bind('deliveryNotes')} />

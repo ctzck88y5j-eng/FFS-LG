@@ -34,6 +34,7 @@ const blank = {
   priceListId: '',
   territoryId: '',
   visitDay: '',
+  closingDay: '',
   visitOrder: '',
   notes: '',
   active: true,
@@ -176,6 +177,14 @@ export function CustomerForm({ initial, onClose, onSaved }: { initial?: any; onC
         </Field>
         <Field label="Ordem na rota">
           <input type="number" min={1} {...f.bind('visitOrder')} />
+        </Field>
+        <Field label="Dia de fecho (descanso semanal)">
+          <select {...f.bind('closingDay')}>
+            <option value="">—</option>
+            {['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'].map((d) => (
+              <option key={d}>{d}</option>
+            ))}
+          </select>
         </Field>
       </div>
       <h3 className="mt">Contactos (dono e compradores)</h3>
@@ -336,6 +345,7 @@ export function CustomerView() {
             {c.visitDay || '—'}
             {c.visitOrder ? ` · ${c.visitOrder}.º` : ''}
           </div>
+          {c.closingDay && <div className="delta">Fecha: {c.closingDay}</div>}
           <div className="delta">{[c.segment, c.subsegment].filter(Boolean).join(' · ')}</div>
         </div>
       </div>
