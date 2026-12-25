@@ -12,7 +12,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { Injectable, Logger } from '@nestjs/common';
 import Decimal from 'decimal.js';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
+import { aiMonthUsage, recordAiUsage, type AiCall } from './ai-usage';
 import { z } from 'zod';
 import { bad } from '../../common/errors';
 import { type Database, InjectDb } from '../../database/database.module';
@@ -183,12 +184,25 @@ export class InvoiceReaderService {
     return row;
   }
 
+  /** Contador do mês para a própria empresa: leituras, condições e lista */
+  async usage(companyId: string, month?: string) {
+    const m = month && /^\d{4}-\d{2}$/.test(month) ? month : undefined;
+    const sum = await aiMonthUsage(this.db, companyId, m);
+    const r = await this.db.execute(sql`
+      select a.created_at as "at", a.kind, a.ok, a.reference, a.error, u.name as "user", c.is_sandbox as "sandbox"
+      from ai_usage a left join users u on u.id = a.user_id join companies c on c.id = a.company_id
+      where a.billing_company_id = ${sum.billingCompanyId}
+        and to_char(a.created_at at time zone 'Europe/Lisbon', 'YYYY-MM') = ${sum.month}
+      order by a.created_at desc limit 500`);
+    return { aiAvailable: this.aiAvailable, ...sum, list: r.rows };
+  }
+
   private anthropic() {
     if (!this.client) this.client = new Anthropic({ timeout: 120_000 });
     return this.client;
   }
 
-  async read(companyId: string, input: { qr?: string; mediaType?: string; data?: string; kind?: 'invoice' | 'transport' }): Promise<ReadResult> {
+  async read(companyId: string, input: { qr?: string; mediaType?: string; data?: string; kind?: 'invoice' | 'transport' }, userId?: string): Promise<ReadResult> {
     const warnings: string[] = [];
     const transport = input.kind === 'transport';
     const qr = input.qr ? parseQrCodeString(input.qr) : null;
@@ -197,13 +211,25 @@ export class InvoiceReaderService {
 
     // Linhas pelo Claude (opcional)
     let ai: ExtractedInvoice | null = null;
+    let overLimit = false;
     if (input.data && this.aiAvailable) {
       if (!ALLOWED_MEDIA.includes(input.mediaType as Media)) throw bad('Formato não suportado: use PDF, JPEG, PNG ou WebP.');
-      try {
-        ai = await this.extract(input.mediaType as Media, input.data, transport ? TRANSPORT_PROMPT : PROMPT);
-      } catch (e) {
-        this.logger.warn(`Leitura das linhas falhou: ${(e as Error).message}`);
-        warnings.push(this.explain(e));
+      const month = await aiMonthUsage(this.db, companyId);
+      if (month.limit > 0 && month.reads >= month.limit) {
+        overLimit = true;
+        warnings.push(
+          `Foi atingido o limite de ${month.limit} leituras automáticas deste mês: as linhas não foram lidas. Pode lançá-las à mão ou pedir ao fornecedor do programa para aumentar o limite.`,
+        );
+      } else {
+        const call: AiCall = { companyId, userId, kind: transport ? 'transport' : 'invoice', mediaType: input.mediaType ?? '' };
+        try {
+          ai = await this.extract(input.mediaType as Media, input.data, transport ? TRANSPORT_PROMPT : PROMPT, call);
+          await recordAiUsage(this.db, { ...call, ok: true, reference: qr?.fullNumber ?? ai.documentNumber ?? '' });
+        } catch (e) {
+          this.logger.warn(`Leitura das linhas falhou: ${(e as Error).message}`);
+          warnings.push(this.explain(e));
+          await recordAiUsage(this.db, { ...call, ok: false, error: (e as Error).message, reference: qr?.fullNumber ?? '' }).catch(() => undefined);
+        }
       }
     } else if (input.data && !qr) {
       warnings.push(
@@ -281,8 +307,10 @@ export class InvoiceReaderService {
       }
       const missing = lines.filter((l) => !l.productId).length;
       if (missing) warnings.push(`${missing} linha(s) sem artigo correspondente: escolha o artigo em cada uma.`);
-    } else if (qr && !this.aiAvailable && !transport) {
-      warnings.push('As linhas não são lidas automaticamente: falta configurar a chave da API Claude (ANTHROPIC_API_KEY). Pode lançar pelos totais da fatura (botão abaixo) ou escolher os artigos nas linhas.');
+    } else if (qr && !this.aiAvailable && !transport && !overLimit) {
+      warnings.push(
+        'As linhas não são lidas automaticamente: falta configurar a chave da API Claude (ANTHROPIC_API_KEY). Pode lançar pelos totais da fatura (botão abaixo) ou escolher os artigos nas linhas.',
+      );
     }
 
     const expected = qr ? { taxes: qr.taxes, grossTotal: qr.grossTotal } : ai?.grossTotal != null ? { taxes: [], grossTotal: new Decimal(ai.grossTotal).toFixed(2) } : null;
@@ -305,7 +333,7 @@ export class InvoiceReaderService {
   }
 
   /** Pede ao Claude as linhas da fatura, com saída estruturada. */
-  private async extract(mediaType: Media, data: string, prompt: string): Promise<ExtractedInvoice> {
+  private async extract(mediaType: Media, data: string, prompt: string, call: AiCall): Promise<ExtractedInvoice> {
     const file =
       mediaType === 'application/pdf'
         ? ({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } } as const)
@@ -318,6 +346,9 @@ export class InvoiceReaderService {
       output_config: { effort: 'medium', format: betaZodOutputFormat(InvoiceSchema) },
       messages: [{ role: 'user', content: [file, { type: 'text', text: prompt }] }],
     });
+    call.model = response.model;
+    call.inputTokens = response.usage.input_tokens + (response.usage.cache_creation_input_tokens ?? 0) + (response.usage.cache_read_input_tokens ?? 0);
+    call.outputTokens = response.usage.output_tokens;
     if (response.stop_reason === 'refusal') throw new Error('O pedido de leitura foi recusado.');
     if (response.stop_reason === 'max_tokens') throw new Error('O documento é demasiado longo para ler de uma vez.');
     if (!response.parsed_output) throw new Error('Não foi possível interpretar a resposta.');

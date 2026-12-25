@@ -1,5 +1,6 @@
-import { Body, Controller, ForbiddenException, Get, Injectable, Module, OnModuleInit, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
-import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, Length, Max, MaxLength, Min } from 'class-validator';
+import { Body, Controller, ForbiddenException, Get, Injectable, Module, OnModuleInit, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import Decimal from 'decimal.js';
+import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { and, eq, sql } from 'drizzle-orm';
 import { AuditService } from '../common/audit.service';
 import { type AuthUser, CurrentUser, NoCompany } from '../common/auth.decorators';
@@ -8,6 +9,7 @@ import { loadSoftware, software } from '../common/software';
 import { type Database, InjectDb } from '../database/database.module';
 import { accessProfiles, companies, companyUsers, invites, platformSettings, users } from '../database/schema';
 import { isValidPortugueseNif } from '../modules/sales/fiscal/nif';
+import { billable, currentMonth } from '../modules/purchases/ai-usage';
 import { createInvite } from './invites';
 import { setupCompany } from './company-setup';
 import { seedProfiles } from './profiles';
@@ -29,6 +31,15 @@ class UpdateClientDto {
   @IsOptional() @IsString() @MaxLength(200) suspendedReason?: string;
   @IsOptional() @IsInt() @Min(0) @Max(10000) maxUsers?: number;
   @IsOptional() @IsString() platformNotes?: string;
+  /** Leituras automáticas: preço próprio (null = o da plataforma), incluídas (null = as da plataforma) e limite mensal (0 = sem limite) */
+  @IsOptional() @ValidateIf((_, v) => v !== null) @Matches(/^\d{1,4}([.,]\d{1,4})?$/) aiPricePerRead?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsInt() @Min(0) @Max(1_000_000) aiIncludedReads?: number | null;
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) aiMonthlyLimit?: number;
+}
+
+class AiPricingDto {
+  @Matches(/^\d{1,4}([.,]\d{1,4})?$/) pricePerRead: string;
+  @IsInt() @Min(0) @Max(1_000_000) includedReads: number;
 }
 
 class InviteAdminDto {
@@ -77,7 +88,7 @@ export class PlatformService implements OnModuleInit {
     const rows = await this.db.execute(sql`
       select c.id, c.name, c.tax_id as "taxId", c.status, c.suspended_reason as "suspendedReason", c.max_users as "maxUsers",
              c.platform_notes as "platformNotes", c.is_sandbox as "isSandbox", c.cert_test as "certTest", c.sandbox_of_id as "sandboxOfId",
-             c.created_at as "createdAt",
+             c.created_at as "createdAt", c.ai_price_per_read as "aiPricePerRead", c.ai_included_reads as "aiIncludedReads", c.ai_monthly_limit as "aiMonthlyLimit",
              (select count(*)::int from company_users cu join users u on u.id = cu.user_id where cu.company_id = c.id and not u.is_platform_admin) as users,
              (select count(*)::int from invites i where i.company_id = c.id and i.accepted_at is null and i.revoked_at is null and i.expires_at > now()) as "pendingInvites",
              (select count(*)::int from documents d where d.company_id = c.id) as documents,
@@ -133,6 +144,9 @@ export class PlatformService implements OnModuleInit {
     }
     if (dto.maxUsers != null) set.maxUsers = dto.maxUsers;
     if (dto.platformNotes != null) set.platformNotes = dto.platformNotes;
+    if (dto.aiPricePerRead !== undefined) set.aiPricePerRead = dto.aiPricePerRead == null ? null : dto.aiPricePerRead.replace(',', '.');
+    if (dto.aiIncludedReads !== undefined) set.aiIncludedReads = dto.aiIncludedReads;
+    if (dto.aiMonthlyLimit != null) set.aiMonthlyLimit = dto.aiMonthlyLimit;
     const [c] = await this.db.update(companies).set(set).where(eq(companies.id, id)).returning();
     if (!c) throw notFound('Empresa');
     // as empresas de testes acompanham o estado da empresa principal
@@ -209,6 +223,76 @@ export class PlatformService implements OnModuleInit {
     return { effective: await loadSoftware(this.db) };
   }
 
+  /** Leituras automáticas do mês por empresa-cliente: quantas, custo na API e valor a debitar */
+  async aiUsage(userId: string, month?: string) {
+    await this.assert(userId);
+    const m = month && /^\d{4}-\d{2}$/.test(month) ? month : currentMonth();
+    const [p] = await this.db.select({ price: platformSettings.aiPricePerRead, included: platformSettings.aiIncludedReads }).from(platformSettings);
+    const defPrice = new Decimal(p?.price ?? '0.20').toFixed(4);
+    const defIncluded = p?.included ?? 0;
+    const r = await this.db.execute(sql`
+      select c.id, c.name, c.tax_id as "taxId", c.status, c.ai_price_per_read as "price", c.ai_included_reads as "included", c.ai_monthly_limit as "limit",
+             coalesce(u.reads, 0)::int as reads, coalesce(u.failed, 0)::int as failed,
+             coalesce(u.input_tokens, 0)::bigint as "inputTokens", coalesce(u.output_tokens, 0)::bigint as "outputTokens",
+             coalesce(u.cost_usd, 0)::text as "costUsd"
+      from companies c
+      left join (
+        select billing_company_id, count(*) filter (where ok) as reads, count(*) filter (where not ok) as failed,
+               sum(input_tokens) as input_tokens, sum(output_tokens) as output_tokens, sum(cost_usd) as cost_usd
+        from ai_usage where to_char(created_at at time zone 'Europe/Lisbon', 'YYYY-MM') = ${m}
+        group by billing_company_id
+      ) u on u.billing_company_id = c.id
+      where not c.is_sandbox and not c.cert_test
+      order by coalesce(u.reads, 0) desc, c.name`);
+    type Row = {
+      id: string;
+      name: string;
+      taxId: string;
+      status: string;
+      price: string | null;
+      included: number | null;
+      limit: number;
+      reads: number;
+      failed: number;
+      inputTokens: string;
+      outputTokens: string;
+      costUsd: string;
+    };
+    const rows = (r.rows as Row[]).map((x) => {
+      const price = x.price != null ? new Decimal(x.price).toFixed(4) : defPrice;
+      const included = x.included ?? defIncluded;
+      return {
+        ...x,
+        inputTokens: Number(x.inputTokens),
+        outputTokens: Number(x.outputTokens),
+        price,
+        included,
+        custom: x.price != null || x.included != null,
+        ...billable(x.reads, included, price),
+      };
+    });
+    const sum = (f: (x: (typeof rows)[number]) => string | number) => rows.reduce((t, x) => t.plus(f(x)), new Decimal(0));
+    return {
+      month: m,
+      pricePerRead: defPrice,
+      includedReads: defIncluded,
+      rows,
+      totals: {
+        reads: sum((x) => x.reads).toNumber(),
+        billable: sum((x) => x.billable).toNumber(),
+        amount: sum((x) => x.amount).toFixed(2),
+        costUsd: sum((x) => x.costUsd).toFixed(2),
+      },
+    };
+  }
+
+  async saveAiPricing(userId: string, dto: AiPricingDto) {
+    await this.assert(userId);
+    const values = { id: 1, aiPricePerRead: dto.pricePerRead.replace(',', '.'), aiIncludedReads: dto.includedReads, updatedAt: new Date() };
+    await this.db.insert(platformSettings).values(values).onConflictDoUpdate({ target: platformSettings.id, set: values });
+    return this.aiUsage(userId);
+  }
+
   async users(userId: string) {
     await this.assert(userId);
     const rows = await this.db.execute(sql`
@@ -271,6 +355,12 @@ export class PlatformController {
   }
   @NoCompany() @Put('producer') saveProducer(@CurrentUser() u: AuthUser, @Body() dto: ProducerDto) {
     return this.svc.saveProducer(u.id, dto);
+  }
+  @NoCompany() @Get('ai-usage') aiUsage(@CurrentUser() u: AuthUser, @Query('month') month?: string) {
+    return this.svc.aiUsage(u.id, month);
+  }
+  @NoCompany() @Put('ai-pricing') aiPricing(@CurrentUser() u: AuthUser, @Body() dto: AiPricingDto) {
+    return this.svc.saveAiPricing(u.id, dto);
   }
   @NoCompany() @Get('users') users(@CurrentUser() u: AuthUser) {
     return this.svc.users(u.id);

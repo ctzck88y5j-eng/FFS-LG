@@ -3,9 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, post, put } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction } from '../components/ui';
+import { eur } from '../lib/format';
 import { InviteLink } from './Invite';
 
-type Tab = 'clientes' | 'produtor' | 'utilizadores';
+type Tab = 'clientes' | 'leituras' | 'produtor' | 'utilizadores';
 
 /**
  * Administração da plataforma (fornecedor do programa): empresas-cliente, suspensão por falta de pagamento,
@@ -23,11 +24,13 @@ export function Platform() {
         onChange={setTab}
         tabs={[
           ['clientes', 'Empresas-cliente'],
+          ['leituras', 'Leituras de faturas (débito)'],
           ['produtor', 'Dados do produtor (AT)'],
           ['utilizadores', 'Utilizadores'],
         ]}
       />
       {tab === 'clientes' && <Clients />}
+      {tab === 'leituras' && <AiReads />}
       {tab === 'produtor' && <Producer />}
       {tab === 'utilizadores' && <PlatformUsers />}
     </>
@@ -208,6 +211,9 @@ function Clients() {
                       suspendedReason: edit.suspendedReason,
                       maxUsers: Number(edit.maxUsers) || 0,
                       platformNotes: edit.platformNotes ?? '',
+                      aiPricePerRead: String(edit.aiPricePerRead ?? '').trim() === '' ? null : String(edit.aiPricePerRead).trim(),
+                      aiIncludedReads: String(edit.aiIncludedReads ?? '').trim() === '' ? null : Number(edit.aiIncludedReads),
+                      aiMonthlyLimit: Number(edit.aiMonthlyLimit) || 0,
                     });
                     setEdit(null);
                     await refresh();
@@ -231,6 +237,18 @@ function Clients() {
             </Field>
             <Field label="Limite de utilizadores (0 = sem limite)">
               <input type="number" min={0} value={edit.maxUsers} onChange={(e) => setEdit({ ...edit, maxUsers: e.target.value })} />
+            </Field>
+          </div>
+          <h3 className="mt">Leituras automáticas de faturas</h3>
+          <div className="form-grid">
+            <Field label="Preço por leitura € (vazio = o da plataforma)">
+              <input inputMode="decimal" placeholder="da plataforma" value={edit.aiPricePerRead ?? ''} onChange={(e) => setEdit({ ...edit, aiPricePerRead: e.target.value })} />
+            </Field>
+            <Field label="Leituras incluídas por mês (vazio = as da plataforma)">
+              <input type="number" min={0} placeholder="da plataforma" value={edit.aiIncludedReads ?? ''} onChange={(e) => setEdit({ ...edit, aiIncludedReads: e.target.value })} />
+            </Field>
+            <Field label="Limite de leituras por mês (0 = sem limite)">
+              <input type="number" min={0} value={edit.aiMonthlyLimit ?? 0} onChange={(e) => setEdit({ ...edit, aiMonthlyLimit: e.target.value })} />
             </Field>
           </div>
           {edit.status === 'SUSPENDED' && (
@@ -258,6 +276,128 @@ function Clients() {
       {invite && (
         <Modal title="Convite criado" onClose={() => setInvite(null)}>
           <InviteLink path={invite.path} email={invite.email} company={invite.company} />
+        </Modal>
+      )}
+    </>
+  );
+}
+
+/** Contador mensal das leituras automáticas (Claude) por empresa-cliente, para debitar no fim do mês */
+function AiReads() {
+  const qc = useQueryClient();
+  const { run, busy } = useAction();
+  const now = new Date().toISOString().slice(0, 7);
+  const [month, setMonth] = useState(now);
+  const [pricing, setPricing] = useState<{ pricePerRead: string; includedReads: string } | null>(null);
+  const { data } = useQuery({ queryKey: ['platform-ai-usage', month], queryFn: () => get<any>(`/platform/ai-usage?month=${month}`) });
+  const usd = (v: unknown) => `${Number(v ?? 0).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} US$`;
+  return (
+    <>
+      <div className="row" style={{ gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+        <Field label="Mês">
+          <input type="month" value={month} max={now} onChange={(e) => e.target.value && setMonth(e.target.value)} />
+        </Field>
+        <div className="muted small" style={{ alignSelf: 'end', flex: 1 }}>
+          Preço geral: <strong>{eur(data?.pricePerRead)}</strong> por leitura (sem IVA) · {data?.includedReads ?? 0} leituras incluídas por mês. Cada empresa pode ter condições
+          próprias (Empresas-cliente › empresa).
+        </div>
+        <button
+          className="btn"
+          style={{ alignSelf: 'end' }}
+          onClick={() => setPricing({ pricePerRead: String(data?.pricePerRead ?? '0.20').replace('.', ','), includedReads: String(data?.includedReads ?? 0) })}
+        >
+          Preço geral…
+        </button>
+      </div>
+      <div className="grid grid-4" style={{ marginBottom: 12 }}>
+        <div className="kpi">
+          <div className="label">Leituras no mês</div>
+          <div className="value">{data?.totals.reads ?? 0}</div>
+        </div>
+        <div className="kpi">
+          <div className="label">A debitar</div>
+          <div className="value">{data?.totals.billable ?? 0}</div>
+        </div>
+        <div className="kpi">
+          <div className="label">Valor a faturar (sem IVA)</div>
+          <div className="value">{eur(data?.totals.amount)}</div>
+        </div>
+        <div className="kpi">
+          <div className="label">Custo estimado da API</div>
+          <div className="value">{usd(data?.totals.costUsd)}</div>
+        </div>
+      </div>
+      <div className="card flush">
+        <DataTable
+          rows={data?.rows}
+          exportTitle={`Leituras de faturas ${month}`}
+          empty="Sem empresas-cliente."
+          columns={[
+            {
+              h: 'Empresa',
+              r: (c: any) => (
+                <>
+                  {c.name}
+                  {c.status === 'SUSPENDED' && (
+                    <>
+                      {' '}
+                      <Badge label="Suspensa" color="red" />
+                    </>
+                  )}
+                  {c.custom && (
+                    <>
+                      {' '}
+                      <Badge label="Condições próprias" />
+                    </>
+                  )}
+                </>
+              ),
+            },
+            { h: 'NIF', r: (c: any) => c.taxId },
+            { h: 'Leituras', r: (c: any) => c.reads, num: true },
+            { h: 'Falhadas', r: (c: any) => c.failed || '', num: true },
+            { h: 'Incluídas', r: (c: any) => c.included, num: true },
+            { h: 'A debitar', r: (c: any) => c.billable, num: true },
+            { h: 'Preço', r: (c: any) => eur(c.price), num: true },
+            { h: 'Valor', r: (c: any) => <strong>{eur(c.amount)}</strong>, num: true },
+            { h: 'Custo API', r: (c: any) => usd(c.costUsd), num: true },
+            { h: 'Limite', r: (c: any) => (c.limit ? `${c.reads}/${c.limit}` : '—'), num: true },
+          ]}
+        />
+      </div>
+      <p className="muted small mt">
+        Conta cada fatura ou guia lida pelo Claude com sucesso (as leituras falhadas e a leitura só do código QR não contam). As leituras feitas na empresa de testes contam na
+        empresa principal. O custo da API é uma estimativa, para controlar a margem. Exporte para Excel e fature o valor a cada cliente no fim do mês.
+      </p>
+      {pricing && (
+        <Modal
+          title="Preço geral das leituras"
+          onClose={() => setPricing(null)}
+          footer={
+            <button
+              className="btn primary"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await put('/platform/ai-pricing', { pricePerRead: pricing.pricePerRead.trim(), includedReads: Number(pricing.includedReads) || 0 });
+                  setPricing(null);
+                  await qc.invalidateQueries({ queryKey: ['platform-ai-usage'] });
+                }, 'Guardado')
+              }
+            >
+              Guardar
+            </button>
+          }
+        >
+          <div className="form-grid">
+            <Field label="Preço por leitura (€, sem IVA)">
+              <input inputMode="decimal" value={pricing.pricePerRead} onChange={(e) => setPricing({ ...pricing, pricePerRead: e.target.value })} />
+            </Field>
+            <Field label="Leituras incluídas por mês">
+              <input type="number" min={0} value={pricing.includedReads} onChange={(e) => setPricing({ ...pricing, includedReads: e.target.value })} />
+            </Field>
+          </div>
+          <p className="muted small">Aplica-se a todas as empresas sem condições próprias, incluindo ao mês já em curso.</p>
         </Modal>
       )}
     </>

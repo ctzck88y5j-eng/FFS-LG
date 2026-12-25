@@ -87,12 +87,16 @@ export class PurchasesController {
   @Get('read-invoice') readStatus() {
     return { aiAvailable: this.reader.aiAvailable };
   }
+  /** Contador das leituras automáticas do mês (o que vai ser debitado) */
+  @Get('read-invoice/usage') usage(@Company() c: CompanyContext, @Query('month') month?: string) {
+    return this.reader.usage(c.companyId, month);
+  }
   /** Artigo genérico para lançar pelos totais do QR (uma linha por taxa de IVA) */
   @Post('read-invoice/generic-item') genericItem(@Company() c: CompanyContext) {
     return this.reader.genericItem(c.companyId);
   }
-  @Post('read-invoice') read(@Company() c: CompanyContext, @Body() dto: ReadInvoiceDto) {
-    return this.reader.read(c.companyId, dto);
+  @Post('read-invoice') read(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: ReadInvoiceDto) {
+    return this.reader.read(c.companyId, dto, u.id);
   }
 
   @Post('preview') preview(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: PurchaseDto) {

@@ -79,6 +79,11 @@ export const companies = pgTable('companies', {
   logo: text('logo'),
   /** Impressão: layout dos documentos e textos (RGPD, bens à disposição) */
   printSettings: jsonb('print_settings').notNull().default({}),
+  /** Leituras automáticas de faturas (Claude): preço e leituras incluídas próprios (null = valores da plataforma) */
+  aiPricePerRead: numeric('ai_price_per_read', { precision: 10, scale: 4 }),
+  aiIncludedReads: integer('ai_included_reads'),
+  /** Máximo de leituras automáticas por mês (0 = sem limite) */
+  aiMonthlyLimit: integer('ai_monthly_limit').notNull().default(0),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -121,7 +126,35 @@ export const platformSettings = pgTable('platform_settings', {
   producerName: varchar('producer_name', { length: 200 }).notNull().default(''),
   producerTaxId: varchar('producer_tax_id', { length: 20 }).notNull().default(''),
   certificateNumber: varchar('certificate_number', { length: 20 }).notNull().default(''),
+  /** Preço por leitura automática de fatura (€, sem IVA) e leituras incluídas por mês, para todas as empresas */
+  aiPricePerRead: numeric('ai_price_per_read', { precision: 10, scale: 4 }).notNull().default('0.20'),
+  aiIncludedReads: integer('ai_included_reads').notNull().default(0),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Cada leitura de fatura/guia pelo Claude: base do débito mensal a cada empresa-cliente */
+export const aiUsage = pgTable('ai_usage', {
+  id: id(),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  /** Empresa a debitar (a empresa principal, quando a leitura foi feita na empresa de testes) */
+  billingCompanyId: uuid('billing_company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id'),
+  kind: varchar('kind', { length: 12 }).notNull(),
+  mediaType: varchar('media_type', { length: 40 }).notNull().default(''),
+  model: varchar('model', { length: 60 }).notNull().default(''),
+  /** false = a leitura falhou (não é debitada) */
+  ok: boolean('ok').notNull().default(true),
+  error: varchar('error', { length: 200 }).notNull().default(''),
+  inputTokens: integer('input_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  /** Custo estimado na API (USD), para controlo da margem */
+  costUsd: numeric('cost_usd', { precision: 12, scale: 6 }).notNull().default('0'),
+  reference: varchar('reference', { length: 100 }).notNull().default(''),
+  createdAt: createdAt(),
 });
 
 export const companyUsers = pgTable(

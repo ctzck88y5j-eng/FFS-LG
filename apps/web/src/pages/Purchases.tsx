@@ -456,6 +456,12 @@ export function PurchaseForm() {
   const attachRef = useRef<HTMLInputElement>(null);
   const [manual, setManual] = useState(false);
   const { data: readerStatus } = useQuery({ queryKey: ['read-invoice-status'], queryFn: () => get<{ aiAvailable: boolean }>('/purchases/read-invoice'), staleTime: 300_000 });
+  const { data: aiCount } = useQuery({
+    queryKey: ['read-invoice-usage'],
+    queryFn: () => get<{ reads: number; included: number; limit: number; billable: number; price: string; amount: string }>('/purchases/read-invoice/usage'),
+    enabled: !!readerStatus?.aiAvailable,
+    staleTime: 60_000,
+  });
   const attachOnly = (f: File) =>
     run(async () => {
       try {
@@ -548,6 +554,7 @@ export function PurchaseForm() {
         setScanning(f.qr ? 'QR lido. A preparar o lançamento…' : isVGR ? 'A ler a guia…' : 'A ler a fatura…');
         const r = await post<ReadResult>('/purchases/read-invoice', { ...f, kind: isVGR ? 'transport' : 'invoice' });
         setScan(r);
+        if (r.aiUsed) qc.invalidateQueries({ queryKey: ['read-invoice-usage'] });
         if (r.reference) setRef(r.reference);
         if (r.date) setDate(r.date);
         if (r.dueDate) setDueDate(r.dueDate);
@@ -798,6 +805,15 @@ export function PurchaseForm() {
               {readerStatus?.aiAvailable
                 ? 'A leitura preenche fornecedor, número, datas, linhas (artigo, quantidade, preço, desconto, IVA) e confere os totais com o QR da AT.'
                 : 'A leitura usa o código QR da AT: fornecedor, número, data e totais por taxa de IVA. A leitura das linhas fica disponível quando a chave da API Claude estiver configurada no servidor.'}
+              {aiCount && (
+                <>
+                  <br />
+                  Leituras automáticas este mês: <strong>{aiCount.reads}</strong>
+                  {aiCount.limit ? ` de ${aiCount.limit}` : ''}
+                  {aiCount.included ? ` · ${aiCount.included} incluídas` : ''}
+                  {Number(aiCount.price) > 0 && ` · a debitar ${aiCount.billable} × ${eur(aiCount.price)} = ${eur(aiCount.amount)} (sem IVA)`}
+                </>
+              )}
             </span>
             <button className="btn small" onClick={() => setManual(true)}>
               Registar à mão sem anexo
