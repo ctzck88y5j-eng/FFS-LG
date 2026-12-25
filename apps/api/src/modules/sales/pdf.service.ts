@@ -140,10 +140,9 @@ export class PdfService {
     if (!parts.length) return;
     doc.fontSize(6.8);
     const h = parts.reduce((a, p) => a + doc.font(p.bold ? 'Helvetica-Bold' : 'Helvetica').heightOfString(p.text, { width: 515 }) + 3, 6);
-    if (y + h > 792) {
-      doc.addPage();
-      y = 40;
-    }
+    // no rodapé da última página, por cima da linha de certificação
+    if (y + h > 794) doc.addPage();
+    y = 794 - h;
     doc.moveTo(40, y).lineTo(555, y).lineWidth(0.5).strokeColor('#d8dde6').stroke();
     y += 5;
     for (const p of parts) {
@@ -167,7 +166,25 @@ export class PdfService {
     });
   }
 
-  private header(doc: PDFKit.PDFDocument, c: Company, title: string, fullNumber: string, copy: string, atcud: string, status: string) {
+  /**
+   * Cabeçalho: dados da empresa (com capital social, registo e IBAN) e, à direita, título e número.
+   * Com código QR, este fica no canto superior direito com o ATCUD imediatamente acima (Portaria 195/2020).
+   * Devolve a posição onde acabam os dados da empresa.
+   */
+  private header(
+    doc: PDFKit.PDFDocument,
+    c: Company,
+    title: string,
+    fullNumber: string,
+    copy: string,
+    atcud: string,
+    status: string,
+    opts: { qr?: Buffer | null; iban?: boolean } = {},
+  ): number {
+    const extra = [[c.shareCapital && `Capital social: ${c.shareCapital}`, c.commercialRegistry].filter(Boolean).join(' · '), opts.iban && c.iban ? `IBAN: ${c.iban}` : ''].filter(
+      Boolean,
+    );
+    const qr = opts.qr ?? null;
     this.t = themeFor(printSettingsOf(c));
     const T = this.t;
     if (T.layout === 'moderno') doc.rect(0, 0, doc.page.width, 10).fill(T.accent);
@@ -185,39 +202,58 @@ export class PdfService {
         [c.address, [c.postalCode, c.city].filter(Boolean).join(' ')].filter(Boolean).join(', '),
         `NIF ${c.taxId}`,
         [c.phone, c.email, c.website].filter(Boolean).join(' · '),
+        ...extra,
       ].filter(Boolean);
-      doc.text(lines.join('\n'), 40, 99, { width: 280, height: 34, ellipsis: true });
+      doc.text(lines.join('\n'), 40, 99, { width: 280, height: 56, ellipsis: true });
     } else {
       doc.fillColor(T.dark).font('Helvetica-Bold').fontSize(16).text(c.name, 40, 40, { width: 280 });
       doc.font('Helvetica').fontSize(8.5).fillColor(GREY);
       const lines = [c.address, [c.postalCode, c.city].filter(Boolean).join(' '), `NIF ${c.taxId}`, [c.phone, c.email].filter(Boolean).join(' · '), c.website].filter(Boolean);
       doc.text(lines.join('\n'), 40, doc.y + 4, { width: 280 });
+      if (extra.length) doc.text(extra.join('\n'), 40, doc.y + 3, { width: 280 });
+    }
+    const leftEnd = doc.y;
+    // Código QR no canto superior direito (30 × 30 mm), com o ATCUD imediatamente acima
+    const qx = 470;
+    const tw = qr ? 125 : 225; // largura do bloco do título
+    if (qr) {
+      doc.font('Helvetica').fontSize(7.5).fillColor(GREY).text(`ATCUD: ${atcud}`, 400, 34, { width: 155, align: 'right', lineBreak: false });
+      doc.image(qr, qx, 44, { width: 85 });
     }
 
     if (T.layout === 'moderno') {
       // bloco de cor com o título, o número e o ATCUD
-      doc.roundedRect(330, 32, 225, 76, 5).fill(T.accent);
-      doc.fillColor('#fff').font('Helvetica-Bold').fontSize(14).text(title, 340, 40, { width: 205, align: 'right' });
-      doc.fontSize(11).text(fullNumber, 340, doc.y + 2, { width: 205, align: 'right' });
+      doc.roundedRect(330, qr ? 44 : 32, tw - (qr ? 5 : 0), qr ? 85 : 76, 5).fill(T.accent);
       doc
-        .font('Helvetica')
+        .fillColor('#fff')
+        .font('Helvetica-Bold')
+        .fontSize(qr ? 12 : 14)
+        .text(title, 338, qr ? 52 : 40, { width: tw - 21, align: 'right' });
+      doc.fontSize(11).text(fullNumber, 338, doc.y + 2, { width: tw - 21, align: 'right' });
+      if (!qr)
+        doc
+          .font('Helvetica')
+          .fontSize(8.5)
+          .text(`ATCUD: ${atcud}`, 338, doc.y + 2, { width: tw - 21, align: 'right' });
+      doc
+        .font(copy.includes('2.ª via') ? 'Helvetica-Bold' : 'Helvetica')
         .fontSize(8.5)
-        .text(`ATCUD: ${atcud}`, 340, doc.y + 2, { width: 205, align: 'right' });
-      doc.font(copy.includes('2.ª via') ? 'Helvetica-Bold' : 'Helvetica').text(copy, 340, doc.y + 2, { width: 205, align: 'right' });
+        .text(copy, 338, doc.y + 2, { width: tw - 21, align: 'right' });
     } else {
-      doc.fillColor(T.accent).font('Helvetica-Bold').fontSize(15).text(title, 330, 40, { width: 225, align: 'right' });
+      doc
+        .fillColor(T.accent)
+        .font('Helvetica-Bold')
+        .fontSize(15)
+        .text(title, 330, qr ? 46 : 40, { width: tw - (qr ? 10 : 0), align: 'right' });
       doc
         .fillColor(T.dark)
         .fontSize(11)
-        .text(fullNumber, 330, doc.y + 2, { width: 225, align: 'right' });
-      doc
-        .font('Helvetica')
-        .fontSize(8.5)
-        .fillColor(GREY)
-        .text(`ATCUD: ${atcud}`, 330, doc.y + 2, { width: 225, align: 'right' });
+        .text(fullNumber, 330, doc.y + 2, { width: tw - (qr ? 10 : 0), align: 'right' });
+      doc.font('Helvetica').fontSize(8.5).fillColor(GREY);
+      if (!qr) doc.text(`ATCUD: ${atcud}`, 330, doc.y + 2, { width: 225, align: 'right' });
       if (copy.includes('2.ª via')) doc.font('Helvetica-Bold').fillColor(T.dark);
-      doc.text(copy, 330, doc.y + 2, { width: 225, align: 'right' });
-      if (T.layout === 'simples') doc.moveTo(330, 114).lineTo(555, 114).lineWidth(0.8).strokeColor('#111111').stroke();
+      doc.text(copy, 330, doc.y + 2, { width: tw - (qr ? 10 : 0), align: 'right' });
+      if (T.layout === 'simples' && !qr) doc.moveTo(330, 114).lineTo(555, 114).lineWidth(0.8).strokeColor('#111111').stroke();
     }
     doc.font('Helvetica').fillColor(GREY);
     if (status === 'A') {
@@ -232,6 +268,7 @@ export class PdfService {
         .restore();
       doc.opacity(1);
     }
+    return leftEnd;
   }
 
   private customerBox(
@@ -322,9 +359,14 @@ export class PdfService {
     if (imported) copy = 'Cópia informativa';
 
     return this.toBuffer((doc) => {
-      this.header(doc, company, info?.name ?? d.documentType, d.fullNumber, copy, d.atcud || '—', d.status);
       const isMov = info?.category === 'movement';
-      this.customerBox(doc, 130, { ...d, label: d.supplierId ? 'FORNECEDOR' : isMov ? 'DESTINATÁRIO' : d.siteName ? 'CLIENTE · SEDE' : 'CLIENTE' });
+      const qrTop = !company.isSandbox && qr ? qr : null;
+      const headEnd = this.header(doc, company, info?.name ?? d.documentType, d.fullNumber, copy, d.atcud || '—', d.status, {
+        qr: qrTop,
+        iban: !!DOCUMENT_TYPES[d.documentType as DocumentType]?.receivable,
+      });
+      const hs = qrTop ? 8 : 0; // o QR no cabeçalho empurra os quadros da direita
+      this.customerBox(doc, 130 + hs, { ...d, label: d.supplierId ? 'FORNECEDOR' : isMov ? 'DESTINATÁRIO' : d.siteName ? 'CLIENTE · SEDE' : 'CLIENTE' });
       // Toda a informação útil do documento num quadro: datas, pagamento, cliente, vendedor e referências
       const x = d as Doc & { salespersonName?: string; customerCode?: string; orderNumbers?: string[]; guideNumbers?: string[]; customerOrderRefs?: string[] };
       const meta: Array<[string, string, boolean?]> = [['Data', dmy(d.date)]];
@@ -336,7 +378,7 @@ export class PdfService {
       if (x.customerOrderRefs?.length) meta.push(['V/ ordem de compra', x.customerOrderRefs.join(', ')]);
       if (x.guideNumbers?.length && !isMov) meta.push([x.guideNumbers.length > 1 ? 'Guias' : 'Guia', x.guideNumbers.join(', ')]);
       if (d.origin && !x.orderNumbers?.includes(d.origin.fullNumber) && !x.guideNumbers?.includes(d.origin.fullNumber)) meta.push(['Referência', d.origin.fullNumber]);
-      let leftEnd = this.metaGrid(doc, 140, meta);
+      let leftEnd = this.metaGrid(doc, Math.max(140, headEnd + 10), meta);
       if (d.reason) {
         doc
           .fillColor(GREY)
@@ -350,17 +392,30 @@ export class PdfService {
       if (d.siteName) {
         const ship = (d.site ?? {}) as { code?: string; address?: string; postalCode?: string; city?: string; country?: string; phone?: string };
         const where = [ship.address, [ship.postalCode, ship.city].filter(Boolean).join(' '), ship.country && ship.country !== 'PT' ? ship.country : ''].filter(Boolean).join('\n');
-        doc.roundedRect(330, 213, 225, 50, 4).lineWidth(0.6).strokeColor('#d8dde6').stroke();
+        doc
+          .roundedRect(330, 213 + hs, 225, 50, 4)
+          .lineWidth(0.6)
+          .strokeColor('#d8dde6')
+          .stroke();
         doc
           .fillColor(GREY)
           .font('Helvetica')
           .fontSize(7.5)
-          .text(isMov ? 'ESTABELECIMENTO' : 'LOCAL DE ENTREGA · ESTABELECIMENTO', 340, 219, { width: 205, lineBreak: false });
-        doc.fillColor(this.t.dark).font('Helvetica-Bold').fontSize(9).text(d.siteName, 340, 229, { width: 205, height: 11, ellipsis: true, lineBreak: false });
-        if (where) doc.fillColor('#222').font('Helvetica').fontSize(8).text(where, 340, 241, { width: 205, height: 20, ellipsis: true });
+          .text(isMov ? 'ESTABELECIMENTO' : 'LOCAL DE ENTREGA · ESTABELECIMENTO', 340, 219 + hs, { width: 205, lineBreak: false });
+        doc
+          .fillColor(this.t.dark)
+          .font('Helvetica-Bold')
+          .fontSize(9)
+          .text(d.siteName, 340, 229 + hs, { width: 205, height: 11, ellipsis: true, lineBreak: false });
+        if (where)
+          doc
+            .fillColor('#222')
+            .font('Helvetica')
+            .fontSize(8)
+            .text(where, 340, 241 + hs, { width: 205, height: 20, ellipsis: true });
         shift = 50;
       }
-      let tableTop = Math.max(220 + shift, leftEnd + 10);
+      let tableTop = Math.max(220 + hs + shift, leftEnd + 10);
       if (isMov) {
         // Dados do transporte (art. 4.º do Regime de Bens em Circulação)
         const fmtAddr = (a: unknown) => {
@@ -503,31 +558,25 @@ export class PdfService {
         }
       }
 
-      // QR code e notas
-      const qy = Math.max(yy, y) + 20 > 690 ? (doc.addPage(), 40) : Math.max(yy, y) + 20;
-      if (!company.isSandbox && qr) doc.image(qr, 40, qy, { width: 90 });
+      // Notas (o QR, o IBAN e o capital social estão no cabeçalho)
+      const qy = Math.max(yy, y) + 16 > 760 ? (doc.addPage(), 40) : Math.max(yy, y) + 16;
       doc.fillColor(GREY).font('Helvetica').fontSize(8);
       let ny = qy;
+      doc.y = qy;
       if (d.notes) {
-        doc.text(d.notes, 145, ny, { width: 410 });
+        doc.text(d.notes, 40, ny, { width: 515 });
         ny = doc.y + 6;
-      }
-      if (company.iban && DOCUMENT_TYPES[d.documentType as DocumentType]?.receivable) {
-        doc.text(`IBAN: ${company.iban}`, 145, ny, { width: 410 });
-        ny = doc.y + 4;
       }
       if ((d as { manualRef?: string | null }).manualRef) {
         doc
           .font('Helvetica-Bold')
           .fillColor(this.t.dark)
-          .text(`Cópia do documento original-${(d as { manualRef?: string }).manualRef}`, 145, ny, { width: 410 });
+          .text(`Cópia do documento original-${(d as { manualRef?: string }).manualRef}`, 40, ny, { width: 515 });
         doc.font('Helvetica');
         ny = doc.y + 4;
       }
-      if (d.status === 'A') doc.fillColor('#e3066a').text(`Documento anulado: ${d.cancelReason ?? ''}`, 145, ny, { width: 410 });
-      if (info?.category === 'working' || isMov) doc.fillColor(GREY).text('Este documento não serve de fatura.', 145, doc.y + 4, { width: 410 });
-      const legal = [company.shareCapital && `Capital social: ${company.shareCapital}`, company.commercialRegistry].filter(Boolean).join(' · ');
-      if (legal) doc.fillColor(GREY).text(legal, 145, doc.y + 4, { width: 410 });
+      if (d.status === 'A') doc.fillColor('#e3066a').text(`Documento anulado: ${d.cancelReason ?? ''}`, 40, ny, { width: 515 });
+      if (info?.category === 'working' || isMov) doc.fillColor(GREY).text('Este documento não serve de fatura.', 40, doc.y + 4, { width: 515 });
       // bens colocados à disposição (faturas e notas de débito; guias se configurado) e RGPD (documentos a clientes)
       const ps = printSettingsOf(company);
       const goods =
@@ -536,7 +585,7 @@ export class PdfService {
             ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Lisbon' }).format(new Date(d.movementStartTime))
             : d.date
           : null;
-      this.legalTexts(doc, company, Math.max(doc.y, !company.isSandbox && qr ? qy + 92 : 0) + 10, { customer: !d.supplierId, goodsDate: goods });
+      this.legalTexts(doc, company, doc.y + 10, { customer: !d.supplierId, goodsDate: goods });
 
       this.footer(
         doc,
