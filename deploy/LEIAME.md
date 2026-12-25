@@ -18,26 +18,27 @@ e deixa-o **a atualizar-se sozinho** sempre que há uma evolução no programa.
 - Um **domínio** (por exemplo, `erp.empresa.pt`) com um registo **A** a apontar para o IP do servidor.
 - Portas **80** e **443** abertas para fora; e, para a AT, saída para `servicos.portaldasfinancas.gov.pt`
   nas portas 400, 401, 422, 700, 701 e 722 (alguns alojamentos têm de as abrir a pedido).
-- Um **token do GitHub** só de leitura de pacotes, para o servidor poder descarregar o programa:
-  GitHub › Settings › Developer settings › Personal access tokens › Tokens (classic) ›
-  Generate new token › marcar só **read:packages** › sem data de expiração ou com uma longa.
 
-## Instalar
+## Instalar (um só comando)
 
-1. Copie a pasta `deploy` para o servidor (por exemplo, com `scp -r deploy root@SERVIDOR:/root/`).
-2. No servidor:
+No servidor, entre como root (por SSH) e cole:
 
-   ```
-   cd /root/deploy
-   sudo bash instalar.sh
-   ```
+```
+curl -fsSL https://codeload.github.com/ctzck88y5j-eng/FFS-LG/tar.gz/refs/heads/claude/charming-wright-bsi07c | tar xz --strip-components=1 --wildcards '*/deploy' && cd deploy && bash instalar.sh
+```
 
-3. Responda às perguntas: domínio, e-mail, utilizador do GitHub, token e NIF do produtor do software.
-4. Abra `https://o-seu-dominio` e crie o administrador e a empresa.
-5. Coloque a chave privada de assinatura em `/opt/tomate/chaves/private.pem` e reinicie:
-   `cd /opt/tomate && docker compose restart app`.
+Responda a três perguntas: domínio, e-mail e NIF do produtor do software. O instalador:
 
-O instalador pode correr-se outra vez (por exemplo, para mudar o domínio): mantém os dados e as palavras-passe.
+- instala o Docker, a base de dados PostgreSQL, o programa e o HTTPS (Let's Encrypt);
+- cria a **chave de assinatura** dos documentos (RSA 1024 bits) em `/opt/tomate/chaves/` e mostra a
+  chave pública para o pedido de certificação à AT — **guarde uma cópia de `private.pem` fora do servidor**;
+- liga a firewall (só SSH, 80 e 443) e o fail2ban;
+- deixa ligadas a atualização automática e as cópias de segurança diárias.
+
+Depois abra `https://o-seu-dominio`, carregue em **Criar conta**: a primeira conta fica como
+**administrador da plataforma**. Em **🏢 Plataforma** preencha os dados do produtor e crie as empresas-cliente.
+
+O instalador pode correr-se outra vez (por exemplo, para mudar o domínio): mantém os dados, as palavras-passe e a chave.
 
 ## Comandos úteis (no servidor)
 

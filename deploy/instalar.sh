@@ -30,8 +30,9 @@ echo "== To Mate · instalação no servidor =="
 
 pergunta DOMAIN "Domínio do programa (ex.: erp.empresa.pt), já apontado para este servidor"
 pergunta EMAIL "E-mail para o certificado HTTPS e avisos"
-pergunta GHCR_USER "Utilizador do GitHub"
-read -r -s -p "Token do GitHub com permissão read:packages (não aparece no ecrã; Enter mantém o atual): " GHCR_TOKEN </dev/tty; echo
+# A imagem do programa é pública: o utilizador e o token do GitHub só são precisos se ela passar a privada
+GHCR_USER="${GHCR_USER:-}"
+GHCR_TOKEN="${GHCR_TOKEN:-}"
 pergunta SOFTWARE_PRODUCER_TAX_ID "NIF do produtor do software" "${SOFTWARE_PRODUCER_TAX_ID:-}"
 IMAGE="${IMAGE:-$IMAGEM_PADRAO}"
 [ -n "$DOMAIN" ] && [ -n "$EMAIL" ] || { echo "Domínio e e-mail são obrigatórios."; exit 1; }
@@ -84,9 +85,29 @@ if [ -n "$GHCR_TOKEN" ]; then
 fi
 unset GHCR_TOKEN
 
+echo "== Chave de assinatura dos documentos (RSA 1024 bits)"
+if [ ! -s "$DIR/chaves/private.pem" ]; then
+  openssl genrsa -out "$DIR/chaves/private.pem" 1024 2>/dev/null
+  openssl rsa -in "$DIR/chaves/private.pem" -pubout -out "$DIR/chaves/public.pem" 2>/dev/null
+  chmod 0600 "$DIR/chaves/private.pem"
+  CHAVE_NOVA=1
+fi
+[ -s "$DIR/chaves/public.pem" ] || openssl rsa -in "$DIR/chaves/private.pem" -pubout -out "$DIR/chaves/public.pem" 2>/dev/null
+chmod 0644 "$DIR/chaves/public.pem"
+# o programa corre sem privilégios no contentor: tem de conseguir ler a chave
+chown -R 1000:1000 "$DIR/chaves" 2>/dev/null || true
+
+echo "== Firewall (só SSH, HTTP e HTTPS) e proteção contra tentativas de entrada"
+apt-get install -y -qq ufw fail2ban >/dev/null 2>&1 || true
+if command -v ufw >/dev/null; then
+  ufw allow OpenSSH >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null
+  ufw --force enable >/dev/null
+fi
+systemctl enable --now fail2ban >/dev/null 2>&1 || true
+
 echo "== 5/6 Arranque"
 cd "$DIR"
-docker compose pull -q || { echo "Não foi possível descarregar a imagem $IMAGE. Confirme o utilizador e o token do GitHub (read:packages) e corra outra vez."; exit 1; }
+docker compose pull -q || { echo "Não foi possível descarregar a imagem $IMAGE. Confirme a ligação à internet do servidor e corra outra vez."; exit 1; }
 docker compose up -d
 printf 'A aguardar o programa'
 for i in $(seq 1 60); do
@@ -104,16 +125,19 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Cópia de segurança diária às 02:30
 30 2 * * * root $DIR/copia-seguranca.sh >> /var/log/tomate-copias.log 2>&1
 CRON
-if command -v ufw >/dev/null && ufw status | grep -q active; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
 "$DIR/copia-seguranca.sh" instalacao >/dev/null
 
 echo
 echo "✅ Instalado. Abra https://$DOMAIN"
 echo "   Na primeira entrada crie o utilizador administrador e a empresa."
 echo
-echo "   Chave de assinatura: coloque a chave privada do produtor em $DIR/chaves/private.pem"
-echo "   e reinicie (cd $DIR && docker compose restart app). Sem ela, o programa gera uma chave"
-echo "   de desenvolvimento, que não serve para documentos reais."
+if [ "${CHAVE_NOVA:-}" = 1 ]; then
+  echo "   🔑 Foi criada a chave de assinatura dos documentos em $DIR/chaves/."
+  echo "      GUARDE UMA CÓPIA de private.pem fora do servidor: se se perder, não se pode recuperar."
+  echo "      A chave pública (para o pedido de certificação à AT) é:"
+  echo
+  cat "$DIR/chaves/public.pem"
+fi
 echo
 echo "   Atualizações: automáticas · registo em /var/log/tomate-atualizacoes.log"
 echo "   Cópias:       $DIR/copias · copie-as também para fora do servidor."
