@@ -319,11 +319,13 @@ export class DocumentsService {
       if (date > today) throw bad('A data do documento não pode ser futura');
       if (series.lastDate && date < series.lastDate) throw bad(`A data não pode ser anterior à do último documento da série (${series.lastDate})`);
 
-      // Destinatário: cliente; fornecedor (GD); a própria empresa (GA)
+      // Destinatário: cliente; fornecedor (GD a fornecedor); a própria empresa (GA)
+      // A GD pode ser devolução AO fornecedor (sai stock) ou devolução DO cliente (entra stock, refere a fatura)
       const movement = isMovement(input.documentType);
       let customer: typeof customers.$inferSelect | null = null;
       let supplier: typeof suppliers.$inferSelect | null = null;
-      if (input.documentType === 'GD') {
+      const customerReturn = input.documentType === 'GD' && !!input.customerId;
+      if (input.documentType === 'GD' && !customerReturn) {
         if (!input.supplierId) throw bad('Indique o fornecedor a quem é feita a devolução');
         [supplier] = await tx
           .select()
@@ -413,8 +415,10 @@ export class DocumentsService {
           throw bad('Só orçamentos, encomendas e guias podem ser convertidos em fatura');
         if (['OR', 'NE'].includes(input.documentType) && origin.documentType !== 'OR') throw bad('Só orçamentos podem ser convertidos em encomenda');
         if (['GT', 'GR'].includes(input.documentType) && !['OR', 'NE'].includes(origin.documentType)) throw bad('Só orçamentos e encomendas podem dar origem a uma guia');
-        if (['GA', 'GD'].includes(input.documentType)) throw bad('Esta guia não tem documento de origem');
+        if (input.documentType === 'GA' || (input.documentType === 'GD' && !customerReturn)) throw bad('Esta guia não tem documento de origem');
+        if (customerReturn && !['FT', 'FS', 'FR'].includes(origin.documentType)) throw bad('A devolução do cliente tem de referir uma fatura desse cliente');
       }
+      if (customerReturn && !origin) throw bad('Indique a fatura do cliente a que se refere a devolução');
       if (info.requiresOrigin && !origin) throw bad(`${info.name} exige o documento de origem`);
       if ((input.documentType === 'NC' || input.documentType === 'ND') && !input.reason?.trim()) throw bad('Indique o motivo da emissão');
 
@@ -501,6 +505,25 @@ export class DocumentsService {
           isOffer: !!l.isOffer,
         };
       });
+
+      // Devolução do cliente: cada linha refere uma linha da fatura e não pode devolver mais do que foi faturado
+      if (customerReturn && origin) {
+        const oLines = await tx.select().from(documentLines).where(eq(documentLines.documentId, origin.id));
+        const done = await tx
+          .select({ originLineId: documentLines.originLineId, q: sql<string>`sum(${documentLines.quantity} * ${documentLines.unitFactor})` })
+          .from(documentLines)
+          .innerJoin(documents, eq(documents.id, documentLines.documentId))
+          .where(and(eq(documents.originDocumentId, origin.id), eq(documents.status, 'N'), eq(documents.documentType, 'GD')))
+          .groupBy(documentLines.originLineId);
+        const left = new Map(oLines.map((o) => [o.id, dec(o.quantity).times(o.unitFactor ?? 1)]));
+        done.forEach((r) => r.originLineId && left.set(r.originLineId, (left.get(r.originLineId) ?? dec(0)).minus(r.q)));
+        for (const l of prepared) {
+          const o = oLines.find((x) => x.id === l.originLineId);
+          if (!o || o.productId !== l.product.id) throw bad(`O artigo ${l.product.code} não está na fatura ${origin.fullNumber}`);
+          left.set(o.id, left.get(o.id)!.minus(l.baseQty));
+          if (left.get(o.id)!.lt(0)) throw bad(`${l.product.code}: devolve mais do que foi faturado em ${origin.fullNumber} (ou já devolvido)`);
+        }
+      }
 
       const totals = computeTotals(
         prepared.map((l) => ({
@@ -624,6 +647,26 @@ export class DocumentsService {
           ...(toWarehouse?.address ? { address: toWarehouse.address } : {}),
           ...clean(input.shipTo),
         };
+        if (customerReturn) {
+          // devolução do cliente: a mercadoria vem do cliente (carga) para o nosso armazém (descarga)
+          const ours = {
+            address: company.address,
+            postalCode: company.postalCode,
+            city: company.city,
+            country: company.country,
+            ...(fromWh?.address ? { address: fromWh.address } : {}),
+          };
+          const theirs = {
+            address: recipient.address,
+            postalCode: recipient.postalCode,
+            city: recipient.city,
+            country: recipient.country,
+            ...(siteAddress ?? {}),
+            ...clean(input.shipTo),
+          };
+          Object.assign(shipFrom, theirs);
+          Object.assign(shipTo, ours, clean(input.shipFrom));
+        }
         if (!shipFrom.address || !shipFrom.city) throw bad('Morada de carga incompleta (morada e localidade)');
         if (!shipTo.address || !shipTo.city) throw bad('Morada de descarga incompleta (morada e localidade)');
         transport = {
@@ -749,7 +792,7 @@ export class DocumentsService {
       }
 
       // Stock
-      const stockSign = (input.documentType === 'NC' && input.returnToStock === false) || fromGuide || input.noStock ? 0 : info.stockEffect;
+      const stockSign = (input.documentType === 'NC' && input.returnToStock === false) || fromGuide || input.noStock ? 0 : customerReturn ? 1 : info.stockEffect;
       if (toWarehouse && warehouseId) {
         // GA: transferência entre armazéns próprios
         for (const l of prepared) {
@@ -767,7 +810,7 @@ export class DocumentsService {
             productId: l.product.id,
             warehouseId,
             date,
-            type: input.documentType === 'GD' ? 'PRET' : movement ? 'SHIP' : stockSign < 0 ? 'SALE' : 'RETURN',
+            type: customerReturn ? 'RETURN' : input.documentType === 'GD' ? 'PRET' : movement ? 'SHIP' : stockSign < 0 ? 'SALE' : 'RETURN',
             quantity: l.baseQty.mul(stockSign),
             documentId: doc.id,
             reference: fullNumber,
@@ -870,14 +913,16 @@ export class DocumentsService {
   /** Dados para criar um documento a partir de outro (converter orçamento, creditar fatura, duplicar). */
   async template(companyId: string, id: string, targetType: DocumentType) {
     const d = await this.get(companyId, id);
-    const isCredit = targetType === 'NC';
+    // devolução do cliente (GD a partir da fatura): como o crédito, só o que ainda não foi devolvido
+    const isReturn = targetType === 'GD' && ['FT', 'FS', 'FR'].includes(d.documentType);
+    const isCredit = targetType === 'NC' || isReturn;
     const creditedByLine = new Map<string, Decimal>();
     if (isCredit) {
       const rows = await this.db
         .select({ originLineId: documentLines.originLineId, q: sql<string>`sum(${documentLines.quantity} * ${documentLines.unitFactor})` })
         .from(documentLines)
         .innerJoin(documents, eq(documents.id, documentLines.documentId))
-        .where(and(eq(documents.originDocumentId, id), eq(documents.status, 'N'), eq(documents.documentType, 'NC')))
+        .where(and(eq(documents.originDocumentId, id), eq(documents.status, 'N'), eq(documents.documentType, isReturn ? 'GD' : 'NC')))
         .groupBy(documentLines.originLineId);
       rows.forEach((r) => r.originLineId && creditedByLine.set(r.originLineId, dec(r.q)));
     }
@@ -897,6 +942,7 @@ export class DocumentsService {
       customerId: d.customerId,
       originDocumentId:
         (['NC', 'ND'].includes(targetType) && ['FT', 'FS', 'FR', 'ND'].includes(d.documentType)) ||
+        isReturn ||
         (['FT', 'FS', 'FR', 'NE'].includes(targetType) && ['OR', 'NE'].includes(d.documentType) && d.documentType !== targetType) ||
         (['FT', 'FS', 'FR'].includes(targetType) && ['GT', 'GR'].includes(d.documentType)) ||
         (['GT', 'GR'].includes(targetType) && ['OR', 'NE'].includes(d.documentType))

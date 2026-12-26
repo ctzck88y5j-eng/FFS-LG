@@ -59,8 +59,10 @@ type WithUnits = { code?: string; unit: string; units?: ProductUnit[] | null; sa
 
 /** Fator de conversão de uma unidade do artigo para a unidade base (de stock). A unidade base vale 1. */
 export function unitFactor(p: WithUnits, unit?: string | null): Decimal {
-  if (!unit || unit === p.unit) return new Decimal(1);
-  const u = (p.units ?? []).find((x) => x.unit === unit);
+  // códigos antigos (ex.: GFA em documentos anteriores à lista única) valem como o código oficial
+  unit = unit ? canonicalUnit(unit) : unit;
+  if (!unit || unit === canonicalUnit(p.unit)) return new Decimal(1);
+  const u = (p.units ?? []).find((x) => canonicalUnit(x.unit) === unit);
   if (!u) throw bad(`O artigo ${p.code ?? ''} não tem a unidade ${unit}`);
   const f = new Decimal(u.factor || 0);
   if (f.lte(0)) throw bad(`Unidade ${unit} do artigo ${p.code ?? ''} sem correspondência válida`);
@@ -69,7 +71,7 @@ export function unitFactor(p: WithUnits, unit?: string | null): Decimal {
 
 /** Unidade a usar numa linha: a indicada, ou a predefinida de venda/compra, ou a base */
 export function lineUnit(p: WithUnits, unit: string | undefined | null, kind: 'sale' | 'purchase') {
-  const u = unit || (kind === 'sale' ? p.saleUnit : p.purchaseUnit) || p.unit;
+  const u = canonicalUnit(unit || (kind === 'sale' ? p.saleUnit : p.purchaseUnit) || p.unit);
   return { unit: u, factor: unitFactor(p, u) };
 }
 

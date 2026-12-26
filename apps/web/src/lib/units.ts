@@ -47,3 +47,7 @@ export function useUnitPresets(): Array<[string, string]> {
   const custom = data.filter((u) => !UNIT_PRESETS.some(([c]) => c === u.code)).map((u) => [u.code, u.name] as [string, string]);
   return [...UNIT_PRESETS, ...custom];
 }
+
+/** Código oficial de uma unidade escrita com um código antigo (ex.: GFA → GRF, PK → PACK) */
+const OLD: Record<string, string> = { GFA: 'GRF', GA: 'GRF', GR: 'GRF', GAR: 'GRF', PK: 'PACK', PAC: 'PACK', TB: 'TAB', PLT: 'PAL', CXA: 'CX' };
+export const unitCode = (c: string) => OLD[(c ?? '').toUpperCase()] ?? c;

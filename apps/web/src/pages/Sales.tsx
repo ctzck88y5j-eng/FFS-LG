@@ -1,3 +1,4 @@
+import { unitCode } from '../lib/units';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -150,6 +151,8 @@ interface Line {
   needsExemption?: boolean;
   /** Oferta do mesmo artigo (100% de desconto, reposta pelo parceiro) */
   isOffer?: boolean;
+  /** Devolução do cliente: quantidade da fatura ainda por devolver */
+  maxQty?: number;
 }
 
 /** 13% · 6% · 7,5% */
@@ -195,6 +198,9 @@ export function DocumentForm() {
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
   // documentos de transporte
   const [supplier, setSupplier] = useState<SupplierRef | null>(null);
+  // guia de devolução: do cliente (entra stock, refere a fatura) ou ao fornecedor (sai stock)
+  const [gdFrom, setGdFrom] = useState<'C' | 'S'>('C');
+  const custReturn = type === 'GD' && gdFrom === 'C';
   const [toWarehouseId, setToWarehouseId] = useState('');
   const [shipTo, setShipTo] = useState({ address: '', postalCode: '', city: '' });
   const [startTime, setStartTime] = useState(localDateTime(new Date(Date.now() + 5 * 60000)));
@@ -261,29 +267,45 @@ export function DocumentForm() {
       setSalespersonId(tpl.salespersonId ?? '');
       setCustomerOrderRef(tpl.customerOrderRef ?? '');
       if (tpl.originDocumentId) setOrigin({ id: src.id, fullNumber: src.fullNumber });
-      setLines(
-        tpl.lines.map((l: any) => {
-          const sl = src.lines.find((x: any) => x.productId === l.productId);
-          return {
-            key: lineKey++,
-            product: null,
-            productId: l.productId,
-            description: l.description,
-            quantity: String(Number(l.quantity)),
-            unitPrice: String(Number(l.unitPrice)),
-            discountPct: String(Number(l.discountPct)),
-            discount2Pct: String(Number(l.discount2Pct ?? 0)),
-            code: l.productCode ?? sl?.productCode ?? '',
-            unit: l.unit ?? sl?.unit ?? '',
-            taxPercentage: sl?.taxPercentage ?? '0',
-            exemptionCode: l.exemptionCode,
-            originLineId: l.originLineId,
-            isOffer: !!l.isOffer,
-          };
-        }),
-      );
+      if (type === 'GD') setGdFrom(tpl.supplierId ? 'S' : 'C');
+      setLines(linesFromTemplate(tpl, src));
     })().catch(() => {});
   }, []); // eslint-disable-line
+
+  // Devolução do cliente: escolhida a fatura, as linhas passam a ser as dessa fatura (o que ainda falta devolver)
+  const pickReturnInvoice = (o: { id: string; fullNumber: string } | null) => {
+    setOrigin(o);
+    if (!o) return setLines([emptyLine()]);
+    run(async () => {
+      const [tpl, src] = await Promise.all([get(`/documents/${o.id}/template/GD`), get(`/documents/${o.id}`)]);
+      const ls = linesFromTemplate(tpl, src).filter((l: Line) => Number(l.quantity) > 0);
+      if (!ls.length) throw new Error(`Os artigos da fatura ${o.fullNumber} já foram todos devolvidos`);
+      setLines(ls);
+    });
+  };
+  function linesFromTemplate(tpl: any, src: any): Line[] {
+    const gd = tpl.documentType === 'GD' && !!tpl.originDocumentId;
+    return tpl.lines.map((l: any) => {
+      const sl = src.lines.find((x: any) => x.productId === l.productId);
+      return {
+        key: lineKey++,
+        product: null,
+        productId: l.productId,
+        description: l.description,
+        quantity: String(Number(l.quantity)),
+        unitPrice: String(Number(l.unitPrice)),
+        discountPct: String(Number(l.discountPct)),
+        discount2Pct: String(Number(l.discount2Pct ?? 0)),
+        code: l.productCode ?? sl?.productCode ?? '',
+        unit: l.unit ?? sl?.unit ?? '',
+        taxPercentage: sl?.taxPercentage ?? '0',
+        exemptionCode: l.exemptionCode,
+        originLineId: l.originLineId,
+        isOffer: !!l.isOffer,
+        maxQty: gd ? Number(l.quantity) : undefined,
+      };
+    });
+  }
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   // Gravou-se noutra janela (ex.: fatura de fornecedor) ou voltou-se a esta: atualiza o stock dos artigos das linhas
@@ -355,7 +377,7 @@ export function DocumentForm() {
   };
 
   const calc = lines
-    .filter((l) => l.productId)
+    .filter((l) => l.productId && (!custReturn || Number(l.quantity) > 0))
     .map((l) => {
       const gross = Math.round(Number(l.quantity) * Number(l.unitPrice) * 100) / 100;
       // 2.º desconto em cascata, sobre o valor já com o 1.º desconto
@@ -383,15 +405,20 @@ export function DocumentForm() {
   const paid = type === 'FR' || type === 'FS';
 
   const payload = () => {
-    if (!customer && type !== 'GA' && type !== 'GD') throw new Error('Escolha o cliente');
-    if (type === 'GD' && !supplier) throw new Error('Escolha o fornecedor');
+    if (!customer && type !== 'GA' && !(type === 'GD' && !custReturn)) throw new Error('Escolha o cliente');
+    if (type === 'GD' && !custReturn && !supplier) throw new Error('Escolha o fornecedor');
+    if (custReturn && !origin) throw new Error('Escolha a fatura do cliente');
+    if (custReturn) {
+      const over = lines.find((l) => l.maxQty != null && Number(l.quantity) > l.maxQty);
+      if (over) throw new Error(`${over.code}: só pode devolver até ${over.maxQty}`);
+    }
     return {
       documentType: type,
       seriesId: seriesId || undefined,
       manualRef: recovery ? manualRef : undefined,
       manualKind: recovery ? manualKind : undefined,
-      customerId: type === 'GD' ? undefined : customer?.id,
-      supplierId: type === 'GD' ? supplier?.id : undefined,
+      customerId: type === 'GD' && !custReturn ? undefined : customer?.id,
+      supplierId: type === 'GD' && !custReturn ? supplier?.id : undefined,
       toWarehouseId: type === 'GA' ? toWarehouseId || undefined : undefined,
       shipTo: movement && (shipTo.address || shipTo.city) ? shipTo : undefined,
       movementStartTime: movement ? new Date(startTime).toISOString() : undefined,
@@ -399,7 +426,7 @@ export function DocumentForm() {
       vehicleId: vehicleId || undefined,
       carrierId: carrierId === 'none' ? null : carrierId || undefined,
       trackingNumber: carrierId && carrierId !== 'none' ? tracking : undefined,
-      siteId: type === 'GD' || !customer ? undefined : siteId || null,
+      siteId: (type === 'GD' && !custReturn) || !customer ? undefined : siteId || null,
       date,
       salespersonId: salespersonId || undefined,
       warehouseId: warehouseId || undefined,
@@ -445,10 +472,10 @@ export function DocumentForm() {
         <button className="btn" onClick={() => nav(-1)}>
           Cancelar
         </button>
-        <button className="btn" disabled={busy || (!customer && type !== 'GA' && !(type === 'GD' && supplier)) || !calc.length} onClick={simulate}>
+        <button className="btn" disabled={busy || (!customer && type !== 'GA' && !(type === 'GD' && !custReturn && supplier)) || !calc.length} onClick={simulate}>
           Pré-visualizar
         </button>
-        <button className="btn primary" disabled={busy || (!customer && type !== 'GA' && !(type === 'GD' && supplier)) || !calc.length} onClick={submit}>
+        <button className="btn primary" disabled={busy || (!customer && type !== 'GA' && !(type === 'GD' && !custReturn && supplier)) || !calc.length} onClick={submit}>
           Emitir {type}
         </button>
       </PageHead>
@@ -511,7 +538,22 @@ export function DocumentForm() {
               </p>
             </>
           )}
-          {type === 'GD' ? (
+          {type === 'GD' && (
+            <Field label="Devolução">
+              <select
+                value={gdFrom}
+                onChange={(e) => {
+                  setGdFrom(e.target.value as 'C' | 'S');
+                  setOrigin(null);
+                  setLines([emptyLine()]);
+                }}
+              >
+                <option value="C">Do cliente (entrada em stock)</option>
+                <option value="S">Ao fornecedor (saída de stock)</option>
+              </select>
+            </Field>
+          )}
+          {type === 'GD' && !custReturn ? (
             <Field label="Fornecedor (devolução)" className="span-2">
               <SupplierPicker value={supplier} onChange={setSupplier} placeholder="Nome ou NIF do fornecedor" autoFocus />
             </Field>
@@ -533,6 +575,10 @@ export function DocumentForm() {
                 onChange={(c) => {
                   setCustomer(c);
                   setSiteId(null);
+                  if (custReturn) {
+                    setOrigin(null);
+                    setLines([emptyLine()]);
+                  }
                   if (c?.salespersonId) setSalespersonId(c.salespersonId);
                 }}
                 placeholder="Nome, NIF ou código"
@@ -540,7 +586,7 @@ export function DocumentForm() {
               />
             </Field>
           )}
-          {customer && sites.length > 0 && type !== 'GD' && (
+          {customer && sites.length > 0 && (type !== 'GD' || custReturn) && (
             <Field label="Estabelecimento (local de entrega)" className="span-2">
               <select
                 value={siteId ?? ''}
@@ -607,10 +653,16 @@ export function DocumentForm() {
               </select>
             </Field>
           )}
-          {(needsOrigin || origin) && (
-            <Field label="Documento de origem">
-              <OriginPicker customerId={customer?.id} type={type} value={origin} onChange={setOrigin} />
+          {custReturn ? (
+            <Field label="Fatura do cliente (documento de origem)" className="span-2">
+              <OriginPicker customerId={customer?.id} type={type} value={origin} onChange={pickReturnInvoice} />
             </Field>
+          ) : (
+            (needsOrigin || origin) && (
+              <Field label="Documento de origem">
+                <OriginPicker customerId={customer?.id} type={type} value={origin} onChange={setOrigin} />
+              </Field>
+            )
           )}
           {needsOrigin && (
             <Field label="Motivo (obrigatório)" className="span-2">
@@ -659,7 +711,16 @@ export function DocumentForm() {
                 </Field>
               )}
               <LoadMeter weight={loadKg} vehicle={vehicle} missing={missingWeight} />
-              <Field label={site ? `Local de descarga (vazio = ${site.name})` : 'Local de descarga (vazio = morada do destinatário)'} className="span-2">
+              <Field
+                label={
+                  custReturn
+                    ? `Local de carga, no cliente (vazio = ${site ? site.name : 'morada do cliente'})`
+                    : site
+                      ? `Local de descarga (vazio = ${site.name})`
+                      : 'Local de descarga (vazio = morada do destinatário)'
+                }
+                className="span-2"
+              >
                 <input value={shipTo.address} onChange={(e) => setShipTo({ ...shipTo, address: e.target.value })} placeholder="Morada" />
               </Field>
               <Field label="Código postal">
@@ -722,13 +783,17 @@ export function DocumentForm() {
                     ) : (
                       <>
                         <td data-label="Código" className="lc-0">
-                          <ProductPicker
-                            codeOnly
-                            value={l.product ?? ({ id: l.productId, code: l.code, description: l.description } as ProductRef)}
-                            onChange={(p) => pickProduct(l.key, p)}
-                            placeholder="Trocar artigo"
-                            customerId={suggestFor}
-                          />
+                          {custReturn ? (
+                            <strong>{l.code}</strong>
+                          ) : (
+                            <ProductPicker
+                              codeOnly
+                              value={l.product ?? ({ id: l.productId, code: l.code, description: l.description } as ProductRef)}
+                              onChange={(p) => pickProduct(l.key, p)}
+                              placeholder="Trocar artigo"
+                              customerId={suggestFor}
+                            />
+                          )}
                         </td>
                         <td data-label="Artigo" className="lc-1">
                           <input value={l.description} onChange={(e) => setLine(l.key, { description: e.target.value })} aria-label="Nome do artigo" />
@@ -753,23 +818,38 @@ export function DocumentForm() {
                     )}
                     <td data-label="Qtd." className="lc-2">
                       <input className="right" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value.replace(',', '.') })} />
+                      {l.maxQty != null && (
+                        <div className="small" style={{ color: Number(l.quantity) > l.maxQty ? 'var(--red)' : undefined }}>
+                          de {qty(l.maxQty)}
+                        </div>
+                      )}
                     </td>
                     <td data-label="Un." className="lc-3">
-                      <UnitSelect
-                        product={l.product}
-                        value={l.unit}
-                        onChange={(unit, f, prev) => setLine(l.key, { unit, unitPrice: String(+((Number(l.unitPrice) / prev) * f).toFixed(4)) })}
-                      />
+                      {custReturn ? (
+                        <span>{unitCode(l.unit)}</span>
+                      ) : (
+                        <UnitSelect
+                          product={l.product}
+                          value={l.unit}
+                          onChange={(unit, f, prev) => setLine(l.key, { unit, unitPrice: String(+((Number(l.unitPrice) / prev) * f).toFixed(4)) })}
+                        />
+                      )}
                     </td>
                     <td data-label="Preço" className="lc-4">
-                      <input className="right" inputMode="decimal" value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: e.target.value.replace(',', '.') })} />
+                      <input
+                        className="right"
+                        inputMode="decimal"
+                        disabled={custReturn}
+                        value={l.unitPrice}
+                        onChange={(e) => setLine(l.key, { unitPrice: e.target.value.replace(',', '.') })}
+                      />
                     </td>
                     <td data-label="Desc. 1 %" className="lc-5">
                       <input
                         className="right"
                         inputMode="decimal"
                         aria-label="Desconto 1 %"
-                        disabled={l.isOffer}
+                        disabled={l.isOffer || custReturn}
                         value={l.discountPct}
                         onChange={(e) => setLine(l.key, { discountPct: e.target.value.replace(',', '.') })}
                       />
@@ -779,7 +859,7 @@ export function DocumentForm() {
                         className="right"
                         inputMode="decimal"
                         aria-label="Desconto 2 %"
-                        disabled={l.isOffer}
+                        disabled={l.isOffer || custReturn}
                         value={l.discount2Pct}
                         onChange={(e) => setLine(l.key, { discount2Pct: e.target.value.replace(',', '.') })}
                       />
@@ -791,7 +871,7 @@ export function DocumentForm() {
                       {c ? eur(c.net) : ''}
                     </td>
                     <td className="line-acts">
-                      {canOffer && l.productId && !l.isOffer && (
+                      {canOffer && !custReturn && l.productId && !l.isOffer && (
                         <button className="btn icon offer-btn" title="Acrescentar uma oferta deste artigo" aria-label="Oferta" onClick={() => addOffer(l.key)}>
                           🎁
                         </button>
@@ -823,9 +903,23 @@ export function DocumentForm() {
         )}
         <div className="row mt" style={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
           <div className="grow" style={{ maxWidth: 520 }}>
-            <button className="btn small" onClick={() => setLines((ls) => [...ls, emptyLine()])}>
-              + Linha
-            </button>
+            {custReturn ? (
+              origin && (
+                <div className="row">
+                  <span className="muted small">Indique as quantidades a devolver (0 = não devolve).</span>
+                  <button className="btn small" onClick={() => setLines((ls) => ls.map((l) => ({ ...l, quantity: String(l.maxQty ?? l.quantity) })))}>
+                    Devolver tudo
+                  </button>
+                  <button className="btn small" onClick={() => setLines((ls) => ls.map((l) => ({ ...l, quantity: '0' })))}>
+                    Pôr tudo a 0
+                  </button>
+                </div>
+              )
+            ) : (
+              <button className="btn small" onClick={() => setLines((ls) => [...ls, emptyLine()])}>
+                + Linha
+              </button>
+            )}
             <Field label="Observações (impressas no documento)">
               <textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
             </Field>
@@ -873,7 +967,7 @@ function OriginPicker({
   value: { id: string; fullNumber: string } | null;
   onChange: (v: { id: string; fullNumber: string } | null) => void;
 }) {
-  const types = type === 'NC' || type === 'ND' ? 'FT,FS,FR,ND' : ['GT', 'GR', 'NE'].includes(type) ? 'OR,NE' : 'OR,NE,GT,GR';
+  const types = type === 'GD' ? 'FT,FS,FR' : type === 'NC' || type === 'ND' ? 'FT,FS,FR,ND' : ['GT', 'GR', 'NE'].includes(type) ? 'OR,NE' : 'OR,NE,GT,GR';
   const { data = [] } = useQuery({
     queryKey: ['origin', customerId, types],
     queryFn: () => get('/documents' + qs({ customerId, type: types, status: 'N' })),
