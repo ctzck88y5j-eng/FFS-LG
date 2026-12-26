@@ -5,7 +5,7 @@ import { bad, notFound } from '../../common/errors';
 import { addDays, dec, s4, s6, todayIso } from '../../common/util';
 import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
 import { defaultReason, MANUAL_REASONS } from './reasons';
-import { brands, documentLines, documents, products, stockLevels, stockMovements, stockReservations, warehouses } from '../../database/schema';
+import { brands, documentLines, documents, products, stockLevels, stockMovements, stockReservations, warehouses, employees } from '../../database/schema';
 
 /**
  * SHIP: saída por guia de transporte/remessa · PURCHASE: entrada por compra ·
@@ -31,7 +31,13 @@ export interface MovementInput {
   userId?: string | null;
   /** Atualiza o custo médio ponderado (entradas com custo) */
   updateCost?: boolean;
+  /** Quebras / acertos negativos: colaborador responsável e se o valor lhe é imputado */
+  responsibleId?: string | null;
+  chargeResponsible?: boolean;
 }
+
+/** Acertos e regularizações (não resultam de documentos): valorização própria e responsável nas saídas */
+const ADJUSTMENTS = new Set<MovementType>(['ADJUST', 'OUT', 'INV']);
 
 /** Saídas que não podem usar stock reservado para encomendas (inventário e estornos podem) */
 const BLOCKED_BY_RESERVATION = new Set<MovementType>(['OUT', 'SALE', 'SHIP', 'TRANSFER', 'PRET']);
@@ -97,6 +103,27 @@ export class InventoryService {
     if (!product) throw notFound('Artigo');
     if (!product.trackStock) return;
 
+    if (ADJUSTMENTS.has(m.type)) {
+      if (q.lt(0)) {
+        // saída: ao preço de compra (custo médio das compras; sem ele, o último preço de compra)
+        if (m.unitCost == null) m.unitCost = dec(product.averageCost).gt(0) ? product.averageCost : product.lastCost;
+      } else if (!m.updateCost) {
+        // contagem superior ao stock: entra ao preço da última compra e o custo médio é recalculado
+        const last = dec(product.lastCost).gt(0) ? product.lastCost : product.averageCost;
+        m.unitCost = last;
+        m.updateCost = dec(last).gt(0);
+      }
+    }
+    let responsibleName = '';
+    if (m.responsibleId) {
+      const [e] = await tx
+        .select({ name: employees.name })
+        .from(employees)
+        .where(and(eq(employees.id, m.responsibleId), eq(employees.companyId, m.companyId)));
+      if (!e) throw notFound('Colaborador responsável');
+      responsibleName = e.name;
+    }
+
     // custo médio ponderado (sobre o stock total da empresa)
     if (m.updateCost && q.gt(0) && m.unitCost != null) {
       const [{ total }] = await tx
@@ -154,6 +181,9 @@ export class InventoryService {
       reference: m.reference ?? '',
       reason: (m.reason || defaultReason(m.type)).slice(0, 40),
       notes: m.notes ?? '',
+      responsibleId: q.lt(0) ? (m.responsibleId ?? null) : null,
+      responsibleName: q.lt(0) ? responsibleName : '',
+      chargeResponsible: q.lt(0) && !!m.responsibleId && !!m.chargeResponsible,
       userId: m.userId ?? null,
     });
   }
@@ -195,6 +225,8 @@ export class InventoryService {
       reference?: string;
       notes?: string;
       reason?: string;
+      responsibleId?: string | null;
+      chargeResponsible?: boolean;
     },
     outer?: Tx,
   ) {
@@ -214,6 +246,9 @@ export class InventoryService {
         if (q.lte(0)) throw bad('A quantidade tem de ser positiva');
         if (dto.type === 'OUT') q = q.neg();
       }
+      // saídas e acertos negativos têm um responsável (exceto correções de registo, sem perda física)
+      if (q.lt(0) && dto.reason !== 'Correção de registo' && !dto.responsibleId)
+        throw bad(dto.type === 'ADJUST' ? 'A contagem é inferior ao stock: indique o colaborador responsável pela diferença' : 'Indique o colaborador responsável por esta saída');
       await this.applyMovement(tx, {
         companyId,
         productId: dto.productId,
@@ -227,6 +262,8 @@ export class InventoryService {
         notes: dto.notes,
         userId,
         updateCost: dto.type === 'IN' && !!dto.unitCost,
+        responsibleId: dto.responsibleId,
+        chargeResponsible: dto.chargeResponsible,
       });
       return { quantity: q.toString() };
     });
@@ -391,6 +428,8 @@ export class InventoryService {
         reference: stockMovements.reference,
         reason: stockMovements.reason,
         notes: stockMovements.notes,
+        responsibleName: stockMovements.responsibleName,
+        chargeResponsible: stockMovements.chargeResponsible,
         documentId: stockMovements.documentId,
         productId: products.id,
         code: products.code,

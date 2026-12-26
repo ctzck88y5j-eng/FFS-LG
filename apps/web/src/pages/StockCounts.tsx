@@ -1,3 +1,4 @@
+import { emptyResp, ResponsibleFields, type Resp } from '../components/Responsible';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -378,6 +379,7 @@ function CloseCount({ c, lines, onClose, onDone }: { c: any; lines: any[]; onClo
   const gain = effective.filter((l) => l.diff && l.diff > 0);
   const val = (ls: any[]) => ls.reduce((s, l) => s + Math.abs(l.diff) * (cost.get(l.productId) ?? 0), 0);
   const uncounted = lines.filter((l) => l.counted === '').length;
+  const [resp, setResp] = useState<Resp>(emptyResp());
   return (
     <Modal
       title={`Fechar o inventário ${c.year}/${c.number}`}
@@ -386,7 +388,12 @@ function CloseCount({ c, lines, onClose, onDone }: { c: any; lines: any[]; onClo
         <button
           className="btn primary"
           disabled={busy}
-          onClick={() => run(async () => (await post(`/inventory/counts/${c.id}/close`, { uncountedAsZero: asZero }), onClose(), onDone()), 'Inventário fechado e stock acertado')}
+          onClick={() =>
+            run(
+              async () => (await post(`/inventory/counts/${c.id}/close`, { uncountedAsZero: asZero, ...(resp.responsibleId ? resp : {}) }), onClose(), onDone()),
+              'Inventário fechado e stock acertado',
+            )
+          }
         >
           Fechar e acertar o stock
         </button>
@@ -418,7 +425,12 @@ function CloseCount({ c, lines, onClose, onDone }: { c: any; lines: any[]; onClo
           </label>
         </>
       )}
-      <p className="muted small">Valores ao custo médio ponderado atual.</p>
+      {loss.length > 0 && (
+        <div className="form-grid mt-s">
+          <ResponsibleFields value={resp} onChange={setResp} valueEur={val(loss)} />
+        </div>
+      )}
+      <p className="muted small">Faltas ao preço de compra (custo médio); sobras ao preço da última compra, que entra no custo médio.</p>
     </Modal>
   );
 }
@@ -474,6 +486,8 @@ export function LossesReport() {
       <div className="card flush">
         <h3 style={{ padding: '12px 16px 0' }}>Por motivo</h3>
         <DataTable rows={data?.byReason} exportTitle="Quebras_por_motivo" empty="—" columns={groupCols('Motivo')} />
+        <h3 className="mt-s">Por responsável{Number(data?.chargedTotal) > 0 ? ` · imputado aos responsáveis: ${eur(data.chargedTotal)}` : ''}</h3>
+        <DataTable rows={data?.byResponsible} exportTitle="Quebras_por_responsavel" empty="—" columns={groupCols('Responsável')} />
       </div>
       <div className="card flush">
         <h3 style={{ padding: '12px 16px 0' }}>Detalhe por artigo</h3>
@@ -487,6 +501,7 @@ export function LossesReport() {
               { h: 'Artigo', r: (i: any) => `${i.code} · ${i.description}` },
               { h: 'Armazém', r: (i: any) => i.warehouse },
               { h: 'Motivo', r: (i: any) => i.reason },
+              { h: 'Responsável', r: (i: any) => (i.responsible ? `${i.responsible}${i.charged ? ' (imputado)' : ''}` : '—') },
               { h: 'Categoria', r: (i: any) => i.category },
               { h: 'Qtd.', num: true, r: (i: any) => `${qty(i.quantity)} ${i.unit}` },
               { h: 'Custo', num: true, r: (i: any) => eur(i.unitCost) },

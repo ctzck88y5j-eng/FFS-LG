@@ -1,3 +1,4 @@
+import { emptyResp, ResponsibleFields, type Resp } from '../components/Responsible';
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
@@ -489,6 +490,7 @@ export function Stock() {
               { h: 'Qtd.', num: true, r: (m: any) => qty(m.quantity) },
               { h: 'Custo', num: true, r: (m: any) => eur(m.unitCost) },
               { h: 'Motivo', r: (m: any) => m.reason || <span className="muted">—</span> },
+              { h: 'Responsável', r: (m: any) => (m.responsibleName ? `${m.responsibleName}${m.chargeResponsible ? ' (imputado)' : ''}` : <span className="muted">—</span>) },
               { h: 'Referência', r: (m: any) => m.reference },
               { h: 'Notas', r: (m: any) => m.notes },
             ]}
@@ -512,6 +514,9 @@ function MovementForm({ kind, onClose }: { kind: 'move' | 'transfer'; onClose: (
   const f = useForm({ type: 'IN', warehouseId: '', toWarehouseId: '', quantity: '', unitCost: '', date: today(), reference: '', notes: '', reason: '' });
   const reasonList: string[] = reasons?.manual?.[f.values.type] ?? [];
   const reason = reasonList.includes(f.values.reason) ? f.values.reason : '';
+  const [resp, setResp] = useState<Resp>(emptyResp());
+  // saídas e acertos (que podem ser negativos) têm responsável, exceto correções de registo
+  const needsResp = kind === 'move' && (f.values.type === 'OUT' || f.values.type === 'ADJUST') && reason !== 'Correção de registo';
   const wh = f.values.warehouseId || def;
   return (
     <Modal
@@ -544,6 +549,7 @@ function MovementForm({ kind, onClose }: { kind: 'move' | 'transfer'; onClose: (
                   reference: v.reference,
                   notes: v.notes,
                   reason,
+                  ...(needsResp && resp.responsibleId ? resp : {}),
                 });
               qc.invalidateQueries();
               onClose();
@@ -577,6 +583,7 @@ function MovementForm({ kind, onClose }: { kind: 'move' | 'transfer'; onClose: (
             </select>
           </Field>
         )}
+        {needsResp && <ResponsibleFields value={resp} onChange={setResp} />}
         <Field label={kind === 'transfer' ? 'Do armazém' : 'Armazém'}>
           <select value={wh} onChange={(e) => f.set('warehouseId', e.target.value)}>
             {warehouses.map((w: any) => (

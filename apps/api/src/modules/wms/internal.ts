@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsDateString, IsNumberString, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsBoolean, IsDateString, IsNumberString, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
 import { and, eq, sql } from 'drizzle-orm';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
@@ -351,13 +351,19 @@ export class WmsInternalService {
   }
 
   /** Ajustamento numa posição concreta (contagem da posição): acerta stock_levels e a posição */
-  async binAdjust(ctx: CompanyContext, user: AuthUser, dto: { binId: string; productId: string; lotId?: string | null; counted: string; reason?: string }) {
+  async binAdjust(
+    ctx: CompanyContext,
+    user: AuthUser,
+    dto: { binId: string; productId: string; lotId?: string | null; counted: string; reason?: string; responsibleId?: string | null; chargeResponsible?: boolean },
+  ) {
     const b = await this.core.bin(ctx.companyId, dto.binId);
     const [{ q }] = await this.core.rows(
       sql`select coalesce(sum(quantity), 0)::float q from wms_bin_stock where bin_id = ${b.id} and product_id = ${dto.productId} and lot_id is not distinct from ${dto.lotId ?? null}::uuid`,
     );
     const diff = num(dto.counted) - q;
     if (Math.abs(diff) < 1e-9) return { difference: 0 };
+    if (diff < 0 && dto.reason !== 'Correção de registo' && !dto.responsibleId)
+      throw bad('A contagem é inferior ao stock da posição: indique o colaborador responsável pela diferença');
     await this.core.db.transaction(async (tx) => {
       await this.inventory.applyMovement(tx, {
         companyId: ctx.companyId,
@@ -369,6 +375,8 @@ export class WmsInternalService {
         reference: `WMS· acerto da posição ${b.code}`,
         reason: dto.reason || 'Acerto de inventário',
         userId: user.id,
+        responsibleId: dto.responsibleId,
+        chargeResponsible: dto.chargeResponsible,
       });
       if (diff > 0) await this.core.addStock(tx, { companyId: ctx.companyId, warehouseId: b.warehouseId, binId: b.id, productId: dto.productId, lotId: dto.lotId, quantity: diff });
       else await this.core.takeStock(tx, { binId: b.id, productId: dto.productId, lotId: dto.lotId, quantity: -diff });
@@ -404,6 +412,8 @@ class BinAdjustDto {
   @IsOptional() @IsUUID() lotId?: string | null;
   @IsNumberString() counted: string;
   @IsOptional() @IsString() @MaxLength(40) reason?: string;
+  @IsOptional() @IsUUID() responsibleId?: string | null;
+  @IsOptional() @IsBoolean() chargeResponsible?: boolean;
 }
 class ExecDto {
   @IsOptional() @IsNumberString() quantity?: string;

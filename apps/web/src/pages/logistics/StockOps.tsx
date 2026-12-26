@@ -1,3 +1,4 @@
+import { emptyResp, ResponsibleFields } from '../../components/Responsible';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ColumnChart, fmtInt, fmtPct, fmtQty, Kpi, KpiGrid } from '../../components/charts';
@@ -496,7 +497,7 @@ export function BinMoves() {
                   Mover
                 </button>
                 {can('MANAGER') && (
-                  <button className="btn small" onClick={() => setAdj({ r, counted: String(r.quantity), reason: '' })}>
+                  <button className="btn small" onClick={() => setAdj({ r, counted: String(r.quantity), reason: '', ...emptyResp() })}>
                     Ajustar
                   </button>
                 )}
@@ -566,6 +567,7 @@ export function BinMoves() {
                     lotId: adj.r.lotId,
                     counted: String(adj.counted).replace(',', '.'),
                     reason: adj.reason,
+                    ...(adj.responsibleId ? { responsibleId: adj.responsibleId, chargeResponsible: adj.chargeResponsible } : {}),
                   });
                   setAdj(null);
                   refresh();
@@ -591,6 +593,9 @@ export function BinMoves() {
                 <option>Validade</option>
               </select>
             </Field>
+            {Number(String(adj.counted).replace(',', '.')) < Number(adj.r.quantity) && (
+              <ResponsibleFields value={{ responsibleId: adj.responsibleId ?? '', chargeResponsible: !!adj.chargeResponsible }} onChange={(r) => setAdj({ ...adj, ...r })} />
+            )}
           </div>
         </Modal>
       )}

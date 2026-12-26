@@ -24,6 +24,9 @@ class MovementDto {
   @IsOptional() @IsString() notes?: string;
   /** Motivo do movimento (obrigatório nos movimentos manuais) */
   @IsString() @Length(1, 40) reason: string;
+  /** Saídas e acertos negativos: colaborador responsável e se o valor lhe é imputado */
+  @IsOptional() @IsUUID() responsibleId?: string | null;
+  @IsOptional() @IsBoolean() chargeResponsible?: boolean;
 }
 
 class TransferDto {

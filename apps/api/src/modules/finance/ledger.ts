@@ -270,14 +270,15 @@ export class LedgerService {
         cross join (values ('632'), ('635'), ('242'), ('245'), ('231')) x(acc)
       where r.company_id = ${c} and r.status in ('CLOSED', 'PAID') and ${between(payDate)}
       union all
-      -- Regularizações de stock (acertos, entradas e saídas diversas) ao custo médio
+      -- Regularizações de stock (acertos, inventários, entradas e saídas diversas): saídas ao custo de compra, sobras à última compra
       select sm.date, 'OPD', coalesce(nullif(sm.reference, ''), 'Stock'), 'STOCK', sm.id, x.acc,
         case when (x.acc = '32') = (sm.quantity > 0) then abs(sm.quantity) * coalesce(nullif(sm.unit_cost, 0), p.average_cost) else 0 end,
         case when (x.acc = '32') = (sm.quantity > 0) then 0 else abs(sm.quantity) * coalesce(nullif(sm.unit_cost, 0), p.average_cost) end,
-        p.code || ' ' || coalesce(nullif(sm.reason, ''), sm.type), p.family_id, null, null, null
+        p.code || ' ' || coalesce(nullif(sm.reason, ''), sm.type) || case when sm.responsible_name <> '' then ' · ' || sm.responsible_name else '' end, p.family_id, null, null, null
       from stock_movements sm join products p on p.id = sm.product_id
-        cross join lateral (values ('32'), (case when sm.reference like 'Importação de stock%' then '56' when sm.quantity > 0 then '784' else '684' end)) x(acc)
-      where sm.company_id = ${c} and sm.type in ('ADJUST', 'IN', 'OUT') and sm.quantity <> 0 and ${between(sql`sm.date`)}
+        -- quebras imputadas ao responsável ficam a dever (278); as restantes são perdas (684) ou ganhos (784) em inventários
+        cross join lateral (values ('32'), (case when sm.reference like 'Importação de stock%' then '56' when sm.quantity > 0 then '784' when sm.charge_responsible then '278' else '684' end)) x(acc)
+      where sm.company_id = ${c} and sm.type in ('ADJUST', 'IN', 'OUT', 'INV') and sm.quantity <> 0 and ${between(sql`sm.date`)}
       union all
       -- Lançamentos manuais
       select je.date, je.journal, je.journal || ' ' || je.number, 'MANUAL', je.id, jl.account, jl.debit, jl.credit,

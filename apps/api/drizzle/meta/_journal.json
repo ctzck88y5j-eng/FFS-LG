@@ -358,6 +358,13 @@
       "when": 1797906504291,
       "tag": "0050_cheques_deposits",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797906505291,
+      "tag": "0051_stock_responsible",
+      "breakpoints": true
     }
   ]
 }

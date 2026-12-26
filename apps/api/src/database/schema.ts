@@ -635,6 +635,11 @@ export const stockMovements = pgTable(
     /** Motivo do movimento (Venda, Compra, Quebra, Inventário…) */
     reason: varchar('reason', { length: 40 }).notNull().default(''),
     notes: text('notes').notNull().default(''),
+    /** Saídas por quebra/acerto negativo: colaborador responsável */
+    responsibleId: uuid('responsible_id'),
+    responsibleName: varchar('responsible_name', { length: 200 }).notNull().default(''),
+    /** O valor da quebra é imputado ao responsável (fica a dever: conta 278) em vez de perda da empresa (684) */
+    chargeResponsible: boolean('charge_responsible').notNull().default(false),
     userId: uuid('user_id'),
     createdAt: createdAt(),
     /** WMS: movimento já refletido nas posições do armazém */

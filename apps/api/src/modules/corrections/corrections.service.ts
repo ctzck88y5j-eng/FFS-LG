@@ -230,7 +230,8 @@ export class CorrectionsService {
       items: stuck.map((r) => ({
         id: r.id,
         label: `${r.full_number} · ${r.customer_name}`,
-        detail: r.delivery_status === 'FAILED' ? 'Entrega falhada' : r.delivery_status === 'IN_TRANSIT' ? 'Em trânsito há mais de 2 dias' : 'Por expedir, com início já ultrapassado',
+        detail:
+          r.delivery_status === 'FAILED' ? 'Entrega falhada' : r.delivery_status === 'IN_TRANSIT' ? 'Em trânsito há mais de 2 dias' : 'Por expedir, com início já ultrapassado',
         link: `/vendas/documentos/${r.id}`,
         fix: { wizard: r.delivery_status === 'FAILED' ? 'guide' : 'delivery', params: { documentId: r.id } },
       })),
@@ -246,7 +247,13 @@ export class CorrectionsService {
       severity: 'low',
       title: 'Notas de crédito com crédito por utilizar',
       hint: 'Use o crédito num recibo do cliente (abate faturas em aberto) ou devolva o valor.',
-      items: credits.map((r) => ({ id: r.id, label: `${r.full_number} · ${r.customer_name}`, detail: 'Crédito disponível', amount: s2(dec(r.open_amount).abs()), link: `/vendas/recibos/novo?customerId=${r.customer_id}` })),
+      items: credits.map((r) => ({
+        id: r.id,
+        label: `${r.full_number} · ${r.customer_name}`,
+        detail: 'Crédito disponível',
+        amount: s2(dec(r.open_amount).abs()),
+        link: `/vendas/recibos/novo?customerId=${r.customer_id}`,
+      })),
     });
 
     // Faturas vencidas há mais de 60 dias
@@ -260,7 +267,13 @@ export class CorrectionsService {
       severity: 'low',
       title: 'Faturas vencidas há mais de 60 dias',
       hint: 'Confirme se já foram pagas (recibo por emitir) ou contacte o cliente.',
-      items: overdue.map((r) => ({ id: r.id, label: `${r.full_number} · ${r.customer_name}`, detail: `Venceu a ${r.due}`, amount: s2(r.open_amount), link: `/vendas/documentos/${r.id}` })),
+      items: overdue.map((r) => ({
+        id: r.id,
+        label: `${r.full_number} · ${r.customer_name}`,
+        detail: `Venceu a ${r.due}`,
+        amount: s2(r.open_amount),
+        link: `/vendas/documentos/${r.id}`,
+      })),
     });
 
     // Movimentos bancários antigos por conciliar
@@ -317,7 +330,15 @@ export class CorrectionsService {
           const nc = await this.docs.issue(
             ctx,
             user,
-            { documentType: 'NC', customerId: original.customerId, originDocumentId: original.id, reason: dto.reason, returnToStock: hadStock, warehouseId: original.warehouseId, lines: tpl.lines.map(line) },
+            {
+              documentType: 'NC',
+              customerId: original.customerId,
+              originDocumentId: original.id,
+              reason: dto.reason,
+              returnToStock: hadStock,
+              warehouseId: original.warehouseId,
+              lines: tpl.lines.map(line),
+            },
             tx,
           );
           steps.push(`Emitir ${nc.fullNumber} (crédito total de ${original.fullNumber}${hadStock ? ', devolve o stock' : ''})`);
@@ -362,7 +383,15 @@ export class CorrectionsService {
           const open = await tx
             .select({ id: documents.id, fullNumber: documents.fullNumber, openAmount: documents.openAmount })
             .from(documents)
-            .where(and(eq(documents.companyId, ctx.companyId), eq(documents.customerId, dto.reissue.customerId), eq(documents.status, 'N'), sql`${documents.documentType} in ('FT','ND')`, sql`${documents.openAmount} > 0`))
+            .where(
+              and(
+                eq(documents.companyId, ctx.companyId),
+                eq(documents.customerId, dto.reissue.customerId),
+                eq(documents.status, 'N'),
+                sql`${documents.documentType} in ('FT','ND')`,
+                sql`${documents.openAmount} > 0`,
+              ),
+            )
             .orderBy(documents.dueDate, documents.date);
           // documentos escolhidos primeiro (pela ordem indicada); depois os mais antigos
           const chosen = dto.reissue.documentIds ?? [];
@@ -380,7 +409,14 @@ export class CorrectionsService {
           const r = await this.receipts.issue(
             ctx,
             user,
-            { customerId: dto.reissue.customerId, date: dto.reissue.date, paymentMethod: dto.reissue.paymentMethod ?? old.paymentMethod, accountId: dto.reissue.accountId, notes: `Substitui ${old.fullNumber}`, lines },
+            {
+              customerId: dto.reissue.customerId,
+              date: dto.reissue.date,
+              paymentMethod: dto.reissue.paymentMethod ?? old.paymentMethod,
+              accountId: dto.reissue.accountId,
+              notes: `Substitui ${old.fullNumber}`,
+              lines,
+            },
             tx,
           );
           newId = r.id;
@@ -401,7 +437,20 @@ export class CorrectionsService {
         const steps: string[] = [];
         for (const l of dto.lines) {
           if (dec(l.counted).lt(0)) throw bad('A quantidade contada não pode ser negativa');
-          const r = await this.inventory.manualMovement(ctx.companyId, user.id, { productId: l.productId, warehouseId: dto.warehouseId, type: 'ADJUST', quantity: l.counted, reference: 'Correção de stock', notes: dto.reason }, tx);
+          const r = await this.inventory.manualMovement(
+            ctx.companyId,
+            user.id,
+            {
+              productId: l.productId,
+              warehouseId: dto.warehouseId,
+              type: 'ADJUST',
+              quantity: l.counted,
+              reference: 'Correção de stock',
+              reason: 'Correção de registo',
+              notes: dto.reason,
+            },
+            tx,
+          );
           if (r.quantity !== '0') steps.push(`Acerto de ${dec(r.quantity).gt(0) ? '+' : ''}${dec(r.quantity).toString()}`);
         }
         if (!steps.length) throw bad('As quantidades contadas são iguais às do sistema: não há nada a acertar');
@@ -441,7 +490,9 @@ export class CorrectionsService {
         let newId: string | null = null;
         if (dto.replacement) {
           const r = dto.replacement;
-          const lines = r.lines?.length ? r.lines.map(line) : g.lines.map((l) => line({ productId: l.productId!, description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, discountPct: l.discountPct }));
+          const lines = r.lines?.length
+            ? r.lines.map(line)
+            : g.lines.map((l) => line({ productId: l.productId!, description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, discountPct: l.discountPct }));
           const doc = await this.docs.issue(
             ctx,
             user,
@@ -497,7 +548,15 @@ export class CorrectionsService {
           const ft = await this.docs.issue(
             ctx,
             user,
-            { documentType: 'FT', customerId: tpl.customerId, originDocumentId: id, salespersonId: tpl.salespersonId, warehouseId: tpl.warehouseId, date: dto.date, lines: tpl.lines.map(line) },
+            {
+              documentType: 'FT',
+              customerId: tpl.customerId,
+              originDocumentId: id,
+              salespersonId: tpl.salespersonId,
+              warehouseId: tpl.warehouseId,
+              date: dto.date,
+              lines: tpl.lines.map(line),
+            },
             tx,
           );
           steps.push(`Emitir ${ft.fullNumber} a partir de ${g.fullNumber} (${s2(ft.grossTotal)} €, sem movimento de stock)`);
@@ -509,24 +568,42 @@ export class CorrectionsService {
   }
 
   private async hasStock(tx: Tx, documentId: string) {
-    const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(stockMovements).where(and(eq(stockMovements.documentId, documentId), sql`${stockMovements.type} <> 'CANCEL'`));
+    const [r] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(stockMovements)
+      .where(and(eq(stockMovements.documentId, documentId), sql`${stockMovements.type} <> 'CANCEL'`));
     return r.n > 0;
   }
 
   /** Recibos e pagamentos (para escolher no assistente). */
   async lookup(companyId: string, kind: string, id: string) {
     if (kind === 'receipt') {
-      const [r] = await this.db.select().from(receipts).where(and(eq(receipts.companyId, companyId), eq(receipts.id, id)));
+      const [r] = await this.db
+        .select()
+        .from(receipts)
+        .where(and(eq(receipts.companyId, companyId), eq(receipts.id, id)));
       if (!r) throw notFound('Recibo');
       return r;
     }
-    const [p] = await this.db.select().from(supplierPayments).where(and(eq(supplierPayments.companyId, companyId), eq(supplierPayments.id, id)));
+    const [p] = await this.db
+      .select()
+      .from(supplierPayments)
+      .where(and(eq(supplierPayments.companyId, companyId), eq(supplierPayments.id, id)));
     if (!p) throw notFound('Pagamento');
     return p;
   }
 }
 
-const line = (l: { productId: string | null; description?: string; quantity: string; unitPrice?: string | null; discountPct?: string | null; discount2Pct?: string | null; exemptionCode?: string | null; originLineId?: string | null }) => {
+const line = (l: {
+  productId: string | null;
+  description?: string;
+  quantity: string;
+  unitPrice?: string | null;
+  discountPct?: string | null;
+  discount2Pct?: string | null;
+  exemptionCode?: string | null;
+  originLineId?: string | null;
+}) => {
   if (!l.productId) throw bad('Linha sem artigo');
   return {
     productId: l.productId,
