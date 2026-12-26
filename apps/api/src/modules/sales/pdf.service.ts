@@ -499,38 +499,52 @@ export class PdfService {
             ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Lisbon' }).format(new Date(d.movementStartTime))
             : d.date
           : null;
-      const meta: Array<[string, string]> = [['Emissão', dmy(d.date)]];
-      if (d.dueDate) meta.push(['Vencimento', dmy(d.dueDate)]);
-      if (payLabel || termsDays > 0) meta.push(['Pagamento', [termsDays > 0 ? `${termsDays} dias` : '', payLabel].filter(Boolean).join(' · ')]);
-      if (x.salespersonName) meta.push(['Comercial', x.salespersonName]);
-      if (x.orderNumbers?.length && d.documentType !== 'NE') meta.push([x.orderNumbers.length > 1 ? 'Encomendas' : 'Encomenda', x.orderNumbers.join(', ')]);
-      if (x.customerOrderRefs?.length) meta.push(['Ref. cliente', x.customerOrderRefs.join(', ')]);
-      if (x.guideNumbers?.length && !isMov) meta.push([x.guideNumbers.length > 1 ? 'Guias de transporte' : 'Guia de transporte', x.guideNumbers.join(', ')]);
-      if (d.origin && !x.orderNumbers?.includes(d.origin.fullNumber) && !x.guideNumbers?.includes(d.origin.fullNumber)) meta.push(['Referência', d.origin.fullNumber]);
-      if (goodsDate) meta.push(['Data da operação', dmy(goodsDate)]);
+      // grelha fixa de 4 colunas: os campos ficam sempre no mesmo sítio (— quando não há valor)
+      const meta: Array<[string, string]> = [
+        ['Emissão', dmy(d.date)],
+        ['Vencimento', d.dueDate ? dmy(d.dueDate) : ''],
+        ['Pagamento', [termsDays > 0 ? `${termsDays} dias` : '', payLabel].filter(Boolean).join(' · ')],
+        ['Comercial', x.salespersonName ?? ''],
+        [x.orderNumbers && x.orderNumbers.length > 1 ? 'Encomendas' : 'Encomenda', d.documentType !== 'NE' ? (x.orderNumbers ?? []).join(', ') : ''],
+        ['Ref. cliente', (x.customerOrderRefs ?? []).join(', ')],
+        [
+          isMov ? 'Início do transporte' : x.guideNumbers && x.guideNumbers.length > 1 ? 'Guias de transporte' : 'Guia de transporte',
+          isMov ? '' : (x.guideNumbers ?? []).join(', '),
+        ],
+        ['Data da operação', goodsDate ? dmy(goodsDate) : ''],
+      ];
+      if (isMov && d.movementStartTime)
+        meta[6][1] = new Intl.DateTimeFormat('pt-PT', { timeZone: 'Europe/Lisbon', dateStyle: 'short', timeStyle: 'short' }).format(new Date(d.movementStartTime));
+      if (d.origin && !x.orderNumbers?.includes(d.origin.fullNumber) && !x.guideNumbers?.includes(d.origin.fullNumber)) meta.push(['Documento de origem', d.origin.fullNumber]);
       const rows = Math.ceil(meta.length / 4);
-      const bh = rows * 24 + 4;
-      if (band) doc.rect(40, y, 515, bh).fill(band);
-      else {
+      const RH = 27;
+      const bh = rows * RH;
+      const cw = 515 / 4;
+      if (band) doc.roundedRect(40, y, 515, bh, 3).fill(band);
+      else doc.roundedRect(40, y, 515, bh, 3).lineWidth(0.6).strokeColor('#111111').stroke();
+      // divisórias entre colunas e entre linhas
+      doc.lineWidth(0.6).strokeColor(band ? '#ffffff' : '#c9ced2');
+      for (let c = 1; c < 4; c++)
         doc
-          .moveTo(40, y)
-          .lineTo(555, y)
-          .moveTo(40, y + bh)
-          .lineTo(555, y + bh)
-          .lineWidth(0.6)
-          .strokeColor('#111111')
+          .moveTo(40 + c * cw, y + 4)
+          .lineTo(40 + c * cw, y + bh - 4)
           .stroke();
-      }
+      for (let r = 1; r < rows; r++)
+        doc
+          .moveTo(46, y + r * RH)
+          .lineTo(549, y + r * RH)
+          .stroke();
       meta.forEach(([k, v], i) => {
-        const mx = 46 + (i % 4) * 128.5;
-        const my = y + 5 + Math.floor(i / 4) * 24;
-        doc.font('Helvetica-Bold').fontSize(6.2).fillColor(T.dark).text(k.toUpperCase(), mx, my, { width: 122, lineBreak: false });
-        let size = 8;
+        const mx = 40 + (i % 4) * cw + 8;
+        const my = y + Math.floor(i / 4) * RH + 6;
+        const w = cw - 16;
+        doc.font('Helvetica-Bold').fontSize(6).fillColor(T.accent).text(k.toUpperCase(), mx, my, { width: w, characterSpacing: 0.3, lineBreak: false });
+        let size = 8.5;
         doc.font('Helvetica-Bold').fontSize(size);
-        while (size > 6.5 && doc.widthOfString(v || '—') > 122) doc.fontSize((size -= 0.5));
-        doc.fillColor(INK).text(v || '—', mx, my + 8, { width: 122, height: 11, ellipsis: true, lineBreak: false });
+        while (size > 6.5 && doc.widthOfString(v || '—') > w) doc.fontSize((size -= 0.5));
+        doc.fillColor(v ? INK : '#9aa3a8').text(v || '—', mx, my + 9, { width: w, height: 11, ellipsis: true, lineBreak: false });
       });
-      y += bh + 6;
+      y += bh + 8;
       if (d.reason) {
         doc.font('Helvetica').fontSize(8).fillColor(GREY).text(`Motivo: ${d.reason}`, 40, y, { width: 515, height: 20, ellipsis: true });
         y = doc.y + 4;
@@ -602,11 +616,11 @@ export class PdfService {
       // ── linhas ──
       const cols = [
         { k: 'Ref.', x: 40, w: 58, a: 'left' as const },
-        { k: 'Descrição', x: 100, w: 188, a: 'left' as const },
-        { k: 'Qtd.', x: 290, w: 42, a: 'right' as const },
-        { k: 'Un.', x: 336, w: 30, a: 'center' as const },
-        { k: 'P. unit.', x: 368, w: 52, a: 'right' as const },
-        { k: 'Desc.', x: 422, w: 46, a: 'right' as const },
+        { k: 'Descrição', x: 100, w: 172, a: 'left' as const },
+        { k: 'Qtd.', x: 272, w: 42, a: 'right' as const },
+        { k: 'Un.', x: 316, w: 30, a: 'center' as const },
+        { k: 'P. unit.', x: 348, w: 52, a: 'right' as const },
+        { k: 'Desc.', x: 402, w: 66, a: 'right' as const },
         { k: 'IVA', x: 470, w: 30, a: 'right' as const },
         { k: 'Líquido', x: 502, w: 53, a: 'right' as const },
       ];
@@ -634,7 +648,8 @@ export class PdfService {
         const sub = [factor.gt(1) ? `${num(l.quantity, 3)} ${l.unit.toLowerCase()} × ${num(factor, 3)} un` : '', offer ? 'Oferta' : ''].filter(Boolean).join(' · ');
         doc.font('Helvetica-Bold').fontSize(8.5);
         const dh = doc.heightOfString(l.description, { width: cols[1].w - 6 });
-        const h = Math.max(20, dh + (sub ? 10 : 0) + 9);
+        const two = !offer && !new Decimal(l.discountPct || 0).isZero() && !new Decimal((l as { discount2Pct?: string }).discount2Pct || 0).isZero();
+        const h = Math.max(two ? 26 : 20, dh + (sub ? 10 : 0) + 9);
         if (y + h > 780) {
           doc.addPage();
           y = drawHead(contHead());
@@ -658,27 +673,34 @@ export class PdfService {
             .fontSize(6.8)
             .fillColor(GREY)
             .text(sub, cols[1].x + 3, doc.y + 1, { width: cols[1].w - 6, lineBreak: false });
-        const cy = y + h / 2 - 4;
+        // dois descontos em escada: o 2.º incide sobre o valor já com o 1.º (efetivo = 1 − (1 − d1)(1 − d2))
+        const d1 = new Decimal(l.discountPct || 0);
+        const d2 = new Decimal((l as { discount2Pct?: string }).discount2Pct || 0);
+        const cascade = !offer && !d1.isZero() && !d2.isZero();
+        const cy = y + h / 2 - (cascade ? 7 : 4);
         const vals = [
           l.productCode,
           '',
           num(l.quantity, 3),
           l.unit,
           price(l.unitPrice),
-          offer
-            ? '100%'
-            : [l.discountPct, (l as { discount2Pct?: string }).discount2Pct ?? '0']
-                .filter((v) => !new Decimal(v).isZero())
-                .map((v) => `${num(v)}%`)
-                .join('+') || '0%',
+          offer ? '100%' : d1.isZero() && d2.isZero() ? '0%' : d2.isZero() ? `${num(d1)}%` : d1.isZero() ? `${num(d2)}%` : `${num(d1)}% + ${num(d2)}%`,
           l.exemptionCode ? l.exemptionCode : `${num(l.taxPercentage)}%`,
           eur(l.netAmount).replace(' €', ''),
         ];
         doc.font('Helvetica').fontSize(8.5).fillColor(INK);
         cols.forEach((c, j) => {
           if (j === 1) return;
-          doc.font(j === 0 ? 'Helvetica-Bold' : 'Helvetica').text(vals[j], c.x + 3, cy, { width: c.w - 6, align: c.a, lineBreak: false });
+          doc.font(j === 0 ? 'Helvetica-Bold' : 'Helvetica').text(vals[j], c.x + 3, j === 5 ? cy : y + h / 2 - 4, { width: c.w - 6, align: c.a, lineBreak: false });
         });
+        if (cascade) {
+          const eff = new Decimal(100).minus(new Decimal(100).minus(d1).mul(new Decimal(100).minus(d2)).div(100));
+          doc
+            .font('Helvetica')
+            .fontSize(6.5)
+            .fillColor(GREY)
+            .text(`em escada = ${num(eff)}%`, cols[5].x, cy + 10, { width: cols[5].w - 3, align: 'right', lineBreak: false });
+        }
         y += h;
         row++;
       }
