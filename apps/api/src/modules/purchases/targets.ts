@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Injectable, Param, ParseIntPipe, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { IsArray, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
+import { IsArray, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateNested } from 'class-validator';
 import Decimal from 'decimal.js';
 import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import { AuditService } from '../../common/audit.service';
@@ -8,7 +8,8 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from 
 import { bad, notFound } from '../../common/errors';
 import { todayIso } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
-import { brands, salespeople, productFamilies, products, suppliers, targets } from '../../database/schema';
+import { brands, partners, salespeople, productFamilies, products, suppliers, targets, type TargetGoal } from '../../database/schema';
+import { canonicalUnit } from '../../common/units';
 import { inList } from '../analytics/common';
 import { buildTree, subtreeIds } from '../master-data/families';
 
@@ -18,11 +19,29 @@ const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', '
 const r2 = (v: Decimal.Value) => new Decimal(v).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 const num = (v: unknown) => Number(v) || 0;
 
+export class GoalDto {
+  @IsIn(['VALUE', 'QTY', 'CUSTOMERS']) measure: 'VALUE' | 'QTY' | 'CUSTOMERS';
+  /** Anual (período Y; nos clientes, sempre o objetivo do ano) */
+  @IsOptional() @IsNumberString() amount?: string;
+  /** Período M: 12 valores */
+  @IsOptional() @IsArray() @IsNumberString({}, { each: true }) monthly?: string[];
+  /** Período Q: 4 valores */
+  @IsOptional() @IsArray() @IsNumberString({}, { each: true }) quarterly?: string[];
+}
+
 export class TargetDto {
   @IsString() @Length(1, 200) name: string;
   @Type(() => Number) @IsInt() @Min(2000) @Max(2100) year: number;
+  /** M: mês a mês · Q: por trimestre · Y: anual (repartido pelos meses) */
+  @IsOptional() @IsIn(['M', 'Q', 'Y']) period?: 'M' | 'Q' | 'Y';
+  /** Medidas: valor e/ou quantidade e/ou n.º de clientes compradores */
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => GoalDto) goals?: GoalDto[];
+  /** Unidade da quantidade (ex.: CX); vazio = unidade base */
+  @IsOptional() @IsString() @Length(0, 10) qtyUnit?: string;
+  @IsOptional() @IsArray() @IsUUID('all', { each: true }) partnerIds?: string[];
+  // forma antiga (uma só medida)
   @IsOptional() @IsIn(['VALUE', 'QTY']) measure?: string;
-  @IsNumberString() amount: string;
+  @IsOptional() @IsNumberString() amount?: string;
   @IsOptional() @IsIn(['EQUAL', 'LAST_YEAR', 'MANUAL']) split?: string;
   /** Com split MANUAL: 12 valores */
   @IsOptional() @IsArray() @IsNumberString({}, { each: true }) monthly?: string[];
@@ -41,7 +60,14 @@ export class ToSalesDto {
 }
 
 /** Âmbito de um objetivo, já expandido (subfamílias, sub-marcas) */
-type Scope = { supplierIds: string[]; familyIds: string[]; brandIds: string[]; productIds: string[]; salespersonIds: string[] };
+type Scope = { supplierIds: string[]; familyIds: string[]; brandIds: string[]; productIds: string[]; salespersonIds: string[]; partnerIds: string[] };
+type Measure = TargetGoal['measure'];
+const ORDER: Measure[] = ['VALUE', 'QTY', 'CUSTOMERS'];
+const QUARTERS = ['1.º trim.', '2.º trim.', '3.º trim.', '4.º trim.'];
+const sumQ = (m: number[]) => [0, 1, 2, 3].map((q) => m.slice(q * 3, q * 3 + 3).reduce((a, b) => a + b, 0));
+const round2 = (v: number) => Math.round(v * 100) / 100;
+/** Os objetivos antigos (antes das várias medidas) */
+const goalsOf = (t: Target): TargetGoal[] => (t.goals?.length ? t.goals : [{ measure: t.measure as Measure, amount: t.amount, monthly: t.monthly }]);
 
 @Injectable()
 export class TargetsService {
@@ -50,7 +76,10 @@ export class TargetsService {
     private readonly audit: AuditService,
   ) {}
 
-  private async expand(companyId: string, t: Pick<Target, 'supplierIds' | 'familyIds' | 'brandIds' | 'productIds'> & { salespersonIds?: string[] }): Promise<Scope> {
+  private async expand(
+    companyId: string,
+    t: Pick<Target, 'supplierIds' | 'familyIds' | 'brandIds' | 'productIds'> & { salespersonIds?: string[]; partnerIds?: string[] },
+  ): Promise<Scope> {
     let familyIds: string[] = [];
     if (t.familyIds.length) {
       const tree = buildTree(await this.db.select().from(productFamilies).where(eq(productFamilies.companyId, companyId)));
@@ -62,7 +91,7 @@ export class TargetsService {
       brandIds = [...t.brandIds];
       for (let i = 0; i < brandIds.length; i++) for (const b of all) if (b.parentId === brandIds[i] && !brandIds.includes(b.id)) brandIds.push(b.id);
     }
-    return { supplierIds: t.supplierIds, familyIds, brandIds, productIds: t.productIds, salespersonIds: t.salespersonIds ?? [] };
+    return { supplierIds: t.supplierIds, familyIds, brandIds, productIds: t.productIds, salespersonIds: t.salespersonIds ?? [], partnerIds: t.partnerIds ?? [] };
   }
 
   /** Condições sobre o artigo (p) e, nas compras, o fornecedor do documento (d) */
@@ -71,6 +100,7 @@ export class TargetsService {
     if (s.productIds.length) c.push(sql`l.product_id in (${inList(s.productIds)})`);
     if (s.familyIds.length) c.push(sql`p.family_id in (${inList(s.familyIds)})`);
     if (s.brandIds.length) c.push(sql`p.brand_id in (${inList(s.brandIds)})`);
+    if (s.partnerIds.length) c.push(sql`p.partner_id in (${inList(s.partnerIds)})`);
     if (kind === 'SALES' && s.salespersonIds.length) c.push(sql`d.salesperson_id in (${inList(s.salespersonIds)})`);
     if (s.supplierIds.length) {
       if (kind === 'PURCHASE') c.push(sql`d.supplier_id in (${inList(s.supplierIds)})`);
@@ -83,18 +113,23 @@ export class TargetsService {
   }
 
   /** Realizado por mês (valor s/ IVA e quantidade em unidades base) */
-  async actuals(companyId: string, kind: Kind, s: Scope, year: number) {
+  async actuals(companyId: string, kind: Kind, s: Scope, year: number, qtyUnit = '') {
+    // quantidade na unidade pedida (ex.: caixas): unidades base ÷ unidades base por caixa do artigo
+    const u = canonicalUnit(qtyUnit);
+    const per = u
+      ? sql`nullif(coalesce((select (x->>'factor')::numeric from jsonb_array_elements(p.units) x where upper(x->>'unit') = ${u} limit 1), case when upper(p.unit) = ${u} then 1 end), 0)`
+      : sql`1`;
     const where = sql.join([sql`d.company_id = ${companyId}`, sql`extract(year from d.date) = ${year}`, ...this.conds(kind, s)], sql` and `);
     const q =
       kind === 'PURCHASE'
         ? sql`select extract(month from d.date)::int m,
               sum((case when d.document_type = 'VNC' then -1 else 1 end) * l.net_amount) v,
-              sum((case when d.document_type = 'VNC' then -1 else 1 end) * l.quantity * l.unit_factor) q
+              sum((case when d.document_type = 'VNC' then -1 else 1 end) * l.quantity * l.unit_factor / ${per}) q
             from purchase_documents d join purchase_lines l on l.document_id = d.id left join products p on p.id = l.product_id
             where d.status <> 'A' and d.document_type in ('VFT','VNC') and ${where} group by 1`
         : sql`select extract(month from d.date)::int m,
               sum((case when d.document_type = 'NC' then -1 else 1 end) * l.net_amount) v,
-              sum((case when d.document_type = 'NC' then -1 else 1 end) * l.quantity * l.unit_factor) q
+              sum((case when d.document_type = 'NC' then -1 else 1 end) * l.quantity * l.unit_factor / ${per}) q
             from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id
             where d.status <> 'A' and d.document_type in ('FT','FS','FR','NC') and ${where} group by 1`;
     const rows = (await this.db.execute(q)).rows as Array<{ m: number; v: string; q: string }>;
@@ -107,24 +142,62 @@ export class TargetsService {
     return { value, qty };
   }
 
-  /** Repartição mensal: igual, pela sazonalidade do ano anterior, ou manual */
-  private async monthly(companyId: string, kind: Kind, dto: TargetDto, s: Scope) {
-    const total = new Decimal(dto.amount);
-    if (dto.split === 'MANUAL') {
-      if (dto.monthly?.length !== 12) throw bad('Indique os 12 valores mensais');
-      return dto.monthly.map((v) => r2(v).toFixed(2));
+  /** Clientes compradores (diferentes) por mês, por trimestre e no ano — não se somam entre períodos */
+  async customers(companyId: string, s: Scope, year: number) {
+    const where = sql.join([sql`d.company_id = ${companyId}`, sql`extract(year from d.date) = ${year}`, ...this.conds('SALES', s)], sql` and `);
+    const rows = (
+      await this.db.execute(sql`
+      with c as (
+        select d.customer_id, extract(month from d.date)::int m,
+          sum((case when d.document_type = 'NC' then -1 else 1 end) * l.net_amount) v
+        from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id
+        where d.status <> 'A' and d.document_type in ('FT','FS','FR','NC') and d.customer_id is not null and ${where}
+        group by 1, 2)
+      select 'm' k, m p, count(distinct customer_id) filter (where v > 0)::int n from c group by m
+      union all select 'q', (m - 1) / 3 + 1, count(distinct customer_id)::int from (select customer_id, m from c where v > 0) x group by (m - 1) / 3 + 1
+      union all select 'y', 0, count(distinct customer_id)::int from (select customer_id from c group by customer_id having sum(v) > 0) y`)
+    ).rows as Array<{ k: string; p: number; n: number }>;
+    const monthly = Array(12).fill(0);
+    const quarterly = Array(4).fill(0);
+    let total = 0;
+    for (const r of rows) {
+      if (r.k === 'm') monthly[r.p - 1] = r.n;
+      else if (r.k === 'q') quarterly[r.p - 1] = r.n;
+      else total = r.n;
+    }
+    return { monthly, quarterly, year: total };
+  }
+
+  /** Reparte um total por meses com pesos (acerto de arredondamento no último) */
+  private spread(total: Decimal, weights: number[]) {
+    const w = weights.reduce((x, y) => x + y, 0) > 0 ? weights : weights.map(() => 1);
+    const sumW = w.reduce((x, y) => x + y, 0);
+    const out = w.map((x) => r2(total.mul(x).div(sumW)));
+    out[out.length - 1] = out[out.length - 1].plus(total.minus(out.reduce((x, y) => x.plus(y), new Decimal(0))));
+    return out;
+  }
+
+  /**
+   * Valores mensais de uma medida somável (valor ou quantidade): mês a mês (M), por trimestre repartido
+   * pelos 3 meses (Q) ou anual repartido pelo ano (Y), igual ou pela sazonalidade do ano anterior.
+   */
+  private async monthlyOf(companyId: string, kind: Kind, dto: TargetDto, g: GoalDto, s: Scope, period: 'M' | 'Q' | 'Y') {
+    const label = g.measure === 'VALUE' ? 'valor' : 'quantidade';
+    if (period === 'M') {
+      if (g.monthly?.length !== 12) throw bad(`Indique os 12 valores mensais (${label})`);
+      return g.monthly.map((v) => r2(v || 0));
     }
     let weights = Array(12).fill(1);
     if (dto.split === 'LAST_YEAR') {
-      const a = await this.actuals(companyId, kind, s, dto.year - 1);
-      const base = (dto.measure === 'QTY' ? a.qty : a.value).map((v) => Math.max(0, v));
-      if (base.reduce((x, y) => x + y, 0) > 0) weights = base;
+      const a = await this.actuals(companyId, kind, s, dto.year - 1, dto.qtyUnit);
+      weights = (g.measure === 'QTY' ? a.qty : a.value).map((v) => Math.max(0, v));
     }
-    const sumW = weights.reduce((x, y) => x + y, 0);
-    const out = weights.map((w) => r2(total.mul(w).div(sumW)));
-    // acerto de arredondamento no último mês
-    out[11] = out[11].plus(total.minus(out.reduce((x, y) => x.plus(y), new Decimal(0))));
-    return out.map((v) => v.toFixed(2));
+    if (period === 'Q') {
+      if (g.quarterly?.length !== 4) throw bad(`Indique os 4 valores trimestrais (${label})`);
+      return [0, 1, 2, 3].flatMap((q) => this.spread(new Decimal(g.quarterly![q] || 0), weights.slice(q * 3, q * 3 + 3)));
+    }
+    if (!g.amount) throw bad(`Indique o objetivo anual (${label})`);
+    return this.spread(new Decimal(g.amount), weights);
   }
 
   /** Meses decorridos do ano (para o objetivo «até hoje») */
@@ -139,7 +212,7 @@ export class TargetsService {
     return m - 1 + d / dim; // mês corrente proporcional
   }
 
-  private summary(t: Target, actual: number[]) {
+  private summary(t: Pick<Target, 'year' | 'monthly' | 'amount'>, actual: number[]) {
     const monthly = t.monthly.map(num);
     const e = this.elapsed(t.year);
     const full = Math.floor(e);
@@ -157,6 +230,29 @@ export class TargetsService {
     };
   }
 
+  /** Resumo de cada medida do objetivo (realizado, % atingida, ritmo e previsão) */
+  private async goalSummaries(companyId: string, kind: Kind, t: Target, scope: Scope) {
+    const goals = goalsOf(t);
+    const a = goals.some((g) => g.measure !== 'CUSTOMERS') ? await this.actuals(companyId, kind, scope, t.year, t.qtyUnit) : null;
+    const c = goals.some((g) => g.measure === 'CUSTOMERS') ? await this.customers(companyId, scope, t.year) : null;
+    return goals.map((g) => {
+      if (g.measure === 'CUSTOMERS') {
+        const amount = num(g.amount);
+        return {
+          measure: g.measure,
+          amount,
+          actual: c!.year,
+          expected: null,
+          attainmentPct: amount ? round2((c!.year / amount) * 100) : null,
+          paceRatio: null,
+          forecast: null,
+          gap: amount - c!.year,
+        };
+      }
+      return { measure: g.measure, amount: num(g.amount), ...this.summary({ year: t.year, monthly: g.monthly, amount: g.amount }, g.measure === 'QTY' ? a!.qty : a!.value) };
+    });
+  }
+
   async list(companyId: string, kind: Kind, year: number) {
     const rows = await this.db
       .select()
@@ -165,8 +261,9 @@ export class TargetsService {
       .orderBy(desc(targets.amount));
     const out = [];
     for (const t of rows) {
-      const a = await this.actuals(companyId, kind, await this.expand(companyId, t), t.year);
-      out.push({ ...t, ...this.summary(t, t.measure === 'QTY' ? a.qty : a.value), scope: await this.scopeLabel(companyId, t) });
+      const goals = await this.goalSummaries(companyId, kind, t, await this.expand(companyId, t));
+      const { measure: _m, amount: _a, ...first } = goals[0];
+      out.push({ ...t, ...first, goalsView: goals, scope: await this.scopeLabel(companyId, t) });
     }
     const linked =
       kind === 'PURCHASE'
@@ -195,6 +292,8 @@ export class TargetsService {
     const br = await names(brands, t.brandIds, brands.name);
     const pr = await names(products, t.productIds, products.description);
     const sp = await names(salespeople, t.salespersonIds ?? [], salespeople.name);
+    const pa = await names(partners, t.partnerIds ?? [], partners.name);
+    if (pa.length) parts.push(`Parceiro: ${pa.join(', ')}`);
     if (sp.length) parts.push(`Vendedor: ${sp.join(', ')}`);
     if (sup.length) parts.push(`Fornecedor: ${sup.join(', ')}`);
     if (fam.length) parts.push(`Família: ${fam.join(', ')}`);
@@ -210,11 +309,49 @@ export class TargetsService {
       .where(and(eq(targets.companyId, companyId), eq(targets.id, id), eq(targets.kind, kind)));
     if (!t) throw notFound('Objetivo');
     const scope = await this.expand(companyId, t);
-    const cur = await this.actuals(companyId, kind, scope, t.year);
-    const prev = await this.actuals(companyId, kind, scope, t.year - 1);
-    const pick = (a: { value: number[]; qty: number[] }) => (t.measure === 'QTY' ? a.qty : a.value);
-    const actual = pick(cur);
-    const last = pick(prev);
+    const cur = await this.actuals(companyId, kind, scope, t.year, t.qtyUnit);
+    const prev = await this.actuals(companyId, kind, scope, t.year - 1, t.qtyUnit);
+    const goals = goalsOf(t);
+    const hasC = goals.some((g) => g.measure === 'CUSTOMERS');
+    const cCur = hasC ? await this.customers(companyId, scope, t.year) : null;
+    const cPrev = hasC ? await this.customers(companyId, scope, t.year - 1) : null;
+    const pick = (a: { value: number[]; qty: number[] }, c: { monthly: number[] } | null) => (t.measure === 'QTY' ? a.qty : t.measure === 'CUSTOMERS' ? c!.monthly : a.value);
+    // detalhe por medida: meses, trimestres e ano (valor e quantidade somam; clientes contam-se em cada período)
+    const goalDetails = goals.map((g) => {
+      const isC = g.measure === 'CUSTOMERS';
+      const act = isC ? cCur!.monthly : g.measure === 'QTY' ? cur.qty : cur.value;
+      const ly = isC ? cPrev!.monthly : g.measure === 'QTY' ? prev.qty : prev.value;
+      const tm = g.monthly.map(num);
+      const tq = isC ? (g.quarterly ?? []).map(num) : sumQ(tm);
+      return {
+        measure: g.measure,
+        months: MONTHS.map((label, i) => ({ label, target: tm.length ? tm[i] : null, actual: round2(act[i]), lastYear: round2(ly[i]) })),
+        quarters: QUARTERS.map((label, q) => ({
+          label,
+          target: tq.length ? round2(tq[q]) : null,
+          actual: round2(isC ? cCur!.quarterly[q] : sumQ(act)[q]),
+          lastYear: round2(isC ? cPrev!.quarterly[q] : sumQ(ly)[q]),
+        })),
+        year: { target: num(g.amount), actual: round2(isC ? cCur!.year : act.reduce((a, b) => a + b, 0)), lastYear: round2(isC ? cPrev!.year : ly.reduce((a, b) => a + b, 0)) },
+      };
+    });
+    const summaries = await this.goalSummaries(companyId, kind, t, scope);
+    // artigos vendidos/comprados sem a unidade da quantidade (ex.: sem caixa definida): não entram na quantidade
+    let missingUnit: string[] = [];
+    if (t.qtyUnit && goals.some((g) => g.measure === 'QTY')) {
+      const u = t.qtyUnit;
+      const w = sql.join([sql`d.company_id = ${companyId}`, sql`extract(year from d.date) = ${t.year}`, ...this.conds(kind, scope)], sql` and `);
+      const tbl = kind === 'PURCHASE' ? sql`purchase_documents d join purchase_lines l` : sql`documents d join document_lines l`;
+      missingUnit = (
+        (
+          await this.db.execute(sql`select distinct p.code from ${tbl} on l.document_id = d.id join products p on p.id = l.product_id
+            where d.status <> 'A' and ${w} and upper(p.unit) <> ${u}
+              and not exists (select 1 from jsonb_array_elements(p.units) x where upper(x->>'unit') = ${u}) order by 1 limit 50`)
+        ).rows as Array<{ code: string }>
+      ).map((r) => r.code);
+    }
+    const actual = pick(cur, cCur);
+    const last = pick(prev, cPrev);
     let cum = 0;
     let cumT = 0;
     const months = MONTHS.map((label, i) => {
@@ -257,6 +394,12 @@ export class TargetsService {
             .from(suppliers)
             .where(sql`${suppliers.id} in (${inList(t.supplierIds)}) and ${suppliers.companyId} = ${companyId}`)
         : [],
+      partners: t.partnerIds?.length
+        ? await this.db
+            .select({ id: partners.id, name: partners.name })
+            .from(partners)
+            .where(sql`${partners.id} in (${inList(t.partnerIds)}) and ${partners.companyId} = ${companyId}`)
+        : [],
       products: t.productIds.length
         ? await this.db
             .select({ id: products.id, code: products.code, description: products.description })
@@ -264,9 +407,13 @@ export class TargetsService {
             .where(sql`${products.id} in (${inList(t.productIds)}) and ${products.companyId} = ${companyId}`)
         : [],
     };
+    const { measure: _m, amount: _a, ...first } = summaries[0];
     return {
       ...t,
-      ...this.summary(t, actual),
+      ...first,
+      goalsView: summaries,
+      goalDetails,
+      missingUnit,
       refs,
       scope: await this.scopeLabel(companyId, t),
       lastYearTotal: Math.round(lastYearTotal * 100) / 100,
@@ -279,17 +426,57 @@ export class TargetsService {
   }
 
   private async values(companyId: string, kind: Kind, dto: TargetDto) {
-    if (new Decimal(dto.amount).lte(0)) throw bad('O objetivo tem de ser maior que zero');
+    const period = dto.period ?? (dto.split === 'MANUAL' ? 'M' : 'Y');
     const base = {
       supplierIds: dto.supplierIds ?? [],
       familyIds: dto.familyIds ?? [],
       brandIds: dto.brandIds ?? [],
       productIds: dto.productIds ?? [],
       salespersonIds: kind === 'SALES' ? (dto.salespersonIds ?? []) : [],
+      partnerIds: dto.partnerIds ?? [],
     };
-    const monthly = await this.monthly(companyId, kind, dto, await this.expand(companyId, base));
-    const amount = dto.split === 'MANUAL' ? monthly.reduce((a, b) => a.plus(b), new Decimal(0)).toFixed(2) : r2(dto.amount).toFixed(2);
-    return { ...base, name: dto.name.trim(), year: dto.year, measure: dto.measure ?? 'VALUE', split: dto.split ?? 'EQUAL', amount, monthly, notes: dto.notes ?? '' };
+    const scope = await this.expand(companyId, base);
+    // forma antiga: uma medida com amount/monthly
+    const input: GoalDto[] = dto.goals?.length ? dto.goals : [{ measure: (dto.measure ?? 'VALUE') as Measure, amount: dto.amount, monthly: dto.monthly }];
+    const seen = new Set<string>();
+    const goals: TargetGoal[] = [];
+    for (const g of [...input].sort((a, b) => ORDER.indexOf(a.measure) - ORDER.indexOf(b.measure))) {
+      if (seen.has(g.measure)) throw bad('Cada medida só pode aparecer uma vez no objetivo');
+      seen.add(g.measure);
+      if (g.measure === 'CUSTOMERS') {
+        if (kind !== 'SALES') throw bad('O n.º de clientes compradores só existe nos objetivos de vendas');
+        // clientes diferentes não se somam: cada período tem o seu valor e o ano o seu
+        const monthly = period === 'M' ? (g.monthly ?? []).map((v) => String(Math.round(num(v)))) : [];
+        const quarterly = period === 'Q' ? (g.quarterly ?? []).map((v) => String(Math.round(num(v)))) : [];
+        if (period === 'M' && monthly.length !== 12) throw bad('Indique os 12 valores mensais (clientes)');
+        if (period === 'Q' && quarterly.length !== 4) throw bad('Indique os 4 valores trimestrais (clientes)');
+        const parts = [...monthly, ...quarterly].map(Number);
+        const amount = Math.round(num(g.amount)) || (parts.length ? Math.max(...parts) : 0);
+        if (amount <= 0) throw bad('Indique o n.º de clientes compradores do ano');
+        goals.push({ measure: 'CUSTOMERS', amount: String(amount), monthly, ...(quarterly.length ? { quarterly } : {}) });
+        continue;
+      }
+      const m = await this.monthlyOf(companyId, kind, dto, g, scope, period);
+      const total = m.reduce((a, b) => a.plus(b), new Decimal(0));
+      if (total.lte(0)) throw bad(`O objetivo de ${g.measure === 'VALUE' ? 'valor' : 'quantidade'} tem de ser maior que zero`);
+      goals.push({ measure: g.measure, amount: total.toFixed(2), monthly: m.map((v) => v.toFixed(2)), quarterly: sumQ(m.map(Number)).map((v) => v.toFixed(2)) });
+    }
+    if (!goals.length) throw bad('Escolha pelo menos uma medida: valor, quantidade ou clientes compradores');
+    const first = goals[0];
+    return {
+      ...base,
+      name: dto.name.trim(),
+      year: dto.year,
+      period,
+      qtyUnit: canonicalUnit(dto.qtyUnit ?? ''),
+      goals,
+      // espelho da primeira medida (orçamentos e dashboards)
+      measure: first.measure,
+      amount: r2(first.amount).toFixed(2),
+      monthly: first.monthly.length === 12 ? first.monthly : Array(12).fill('0.00'),
+      split: period === 'M' ? 'MANUAL' : (dto.split ?? 'EQUAL'),
+      notes: dto.notes ?? '',
+    };
   }
 
   async create(ctx: CompanyContext, user: AuthUser, kind: Kind, dto: TargetDto) {
@@ -339,7 +526,18 @@ export class TargetsService {
     const m = src.monthly.map((v) => r2(new Decimal(v).mul(f)));
     m[11] = m[11].plus(total.minus(m.reduce((a, b) => a.plus(b), new Decimal(0)))); // acerto de arredondamento
     const monthly = m.map((v) => v.toFixed(2));
+    const goals = goalsOf(src).map((g) => {
+      if (g.measure === 'CUSTOMERS') return g;
+      const gm = g.monthly.map((v) => r2(new Decimal(v).mul(f)));
+      const gt = r2(new Decimal(g.amount).mul(f));
+      gm[11] = gm[11].plus(gt.minus(gm.reduce((a, b) => a.plus(b), new Decimal(0))));
+      return { ...g, amount: gt.toFixed(2), monthly: gm.map((v) => v.toFixed(2)), quarterly: sumQ(gm.map(Number)).map((v) => v.toFixed(2)) };
+    });
     const values = {
+      goals,
+      period: src.period,
+      qtyUnit: src.qtyUnit,
+      partnerIds: src.partnerIds,
       name: dto.name?.trim() || `${src.name} (vendas${inc.isZero() ? '' : ` +${inc.toString()}%`})`,
       year: src.year,
       measure: src.measure,

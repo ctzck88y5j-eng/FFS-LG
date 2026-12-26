@@ -2020,6 +2020,8 @@ export const commissionLines = pgTable(
  * dimensões diferentes combinam-se (E), vários valores na mesma dimensão somam-se (OU).
  * Um objetivo de vendas pode nascer de um de compra (sourceTargetId) com incremento.
  */
+export type TargetGoal = { measure: 'VALUE' | 'QTY' | 'CUSTOMERS'; amount: string; monthly: string[]; quarterly?: string[] };
+
 export const targets = pgTable(
   'targets',
   {
@@ -2032,7 +2034,7 @@ export const targets = pgTable(
     name: varchar('name', { length: 200 }).notNull(),
     year: integer('year').notNull(),
     /** VALUE (€ s/ IVA) ou QTY (unidades base) */
-    measure: varchar('measure', { length: 5 }).notNull().default('VALUE'),
+    measure: varchar('measure', { length: 10 }).notNull().default('VALUE'),
     amount: money('amount'),
     /** Repartição mensal (12 valores) */
     monthly: jsonb('monthly').$type<string[]>().notNull().default([]),
@@ -2044,6 +2046,19 @@ export const targets = pgTable(
     productIds: jsonb('product_ids').$type<string[]>().notNull().default([]),
     /** Objetivos individuais: vendedores (só vendas) */
     salespersonIds: jsonb('salesperson_ids').$type<string[]>().notNull().default([]),
+    /** Parceiros (artigos com esse parceiro na ficha) */
+    partnerIds: jsonb('partner_ids').$type<string[]>().notNull().default([]),
+    /** Como foi definido: M (mês a mês), Q (por trimestre) ou Y (anual, repartido pelos meses) */
+    period: varchar('period', { length: 1 }).notNull().default('Y'),
+    /** Unidade da quantidade (ex.: CX); vazio = unidade base do artigo */
+    qtyUnit: varchar('qty_unit', { length: 10 }).notNull().default(''),
+    /**
+     * Medidas do objetivo (uma ou mais): VALUE (€ s/ IVA), QTY (quantidade na qtyUnit), CUSTOMERS (n.º de clientes compradores).
+     * VALUE e QTY: 12 valores mensais (os trimestres e o ano são a soma). CUSTOMERS: clientes diferentes não se somam,
+     * por isso guarda o valor de cada período definido (meses e/ou trimestres) e o do ano.
+     * A primeira medida é espelhada em measure/amount/monthly.
+     */
+    goals: jsonb('goals').$type<TargetGoal[]>().notNull().default([]),
     sourceTargetId: uuid('source_target_id'),
     incrementPct: numeric('increment_pct', { precision: 7, scale: 2 }),
     notes: text('notes').notNull().default(''),

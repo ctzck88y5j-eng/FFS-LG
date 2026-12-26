@@ -5,6 +5,7 @@ import { useAuth } from '../lib/auth';
 import { eur, qty } from '../lib/format';
 import { Badge, DataTable, Empty, Field, Modal, PageHead, ProductPicker, type ProductRef, SupplierPicker, type SupplierRef, useAction } from '../components/ui';
 import { FamilySelect, useFamilies } from '../components/families';
+import { useUnitPresets } from '../lib/units';
 import { C_CUR, C_PREV, ChartCard, ChartGrid, ColumnChart, fmtEur0, fmtQty, Kpi, KpiGrid, LineChart } from '../components/charts';
 
 type Kind = 'PURCHASE' | 'SALES';
@@ -16,7 +17,21 @@ const SPLITS: Array<[string, string]> = [
   ['MANUAL', 'Manual (mês a mês)'],
 ];
 const p1 = (v: number | null | undefined) => (v == null ? '—' : `${v.toLocaleString('pt-PT', { maximumFractionDigits: 1 })}%`);
-const fmtOf = (measure: string) => (measure === 'QTY' ? (v: unknown) => `${qty(v)} un.` : eur);
+const SPLITS_Y = SPLITS.filter(([k]) => k !== 'MANUAL');
+const QLABELS = ['1.º trim.', '2.º trim.', '3.º trim.', '4.º trim.'];
+const MEASURES: Array<[Measure, string]> = [
+  ['VALUE', 'Valor (€ sem IVA)'],
+  ['QTY', 'Quantidade'],
+  ['CUSTOMERS', 'N.º de clientes compradores'],
+];
+type Measure = 'VALUE' | 'QTY' | 'CUSTOMERS';
+const fmtOf = (measure: string, unit?: string) =>
+  measure === 'QTY' ? (v: unknown) => `${qty(v)} ${unit ? unit.toLowerCase() : 'un.'}` : measure === 'CUSTOMERS' ? (v: unknown) => `${qty(v)} clientes` : eur;
+const chartFmt = (measure: string) => (measure === 'VALUE' ? fmtEur0 : fmtQty);
+/** As medidas de um objetivo (os antigos só têm uma) */
+const goalsOf = (t: any): any[] =>
+  t.goalsView?.length ? t.goalsView : [{ measure: t.measure, amount: t.amount, actual: t.actual, attainmentPct: t.attainmentPct, paceRatio: t.paceRatio, forecast: t.forecast }];
+const PERIOD: Record<string, string> = { M: 'mensal', Q: 'trimestral', Y: 'anual' };
 
 /** Ritmo: realizado face ao que já devia estar feito nesta altura do ano */
 function Pace({ ratio }: { ratio: number | null }) {
@@ -24,6 +39,17 @@ function Pace({ ratio }: { ratio: number | null }) {
   if (ratio >= 100) return <Badge color="green" label={`No ritmo · ${p1(ratio)}`} />;
   if (ratio >= 85) return <Badge color="orange" label={`Ligeiro atraso · ${p1(ratio)}`} />;
   return <Badge color="red" label={`Atrasado · ${p1(ratio)}`} />;
+}
+
+/** Uma linha por medida do objetivo (valor, quantidade, clientes) */
+function Stack({ r, k }: { r: any; k: 'amount' | 'actual' | 'forecast' }) {
+  return (
+    <div className="stack">
+      {goalsOf(r).map((g) => (
+        <div key={g.measure}>{g[k] == null ? '—' : fmtOf(g.measure, r.qtyUnit)(g[k])}</div>
+      ))}
+    </div>
+  );
 }
 
 function Progress({ pct }: { pct: number | null }) {
@@ -76,6 +102,10 @@ export function Targets({ kind, individual, title, sub }: { kind: Kind; individu
                 measure: 'VALUE',
                 amount: '',
                 split: 'LAST_YEAR',
+                period: 'Y',
+                qtyUnit: '',
+                goals: [{ measure: 'VALUE', amount: '', monthly: [] }],
+                partnerIds: [],
                 monthly: Array(12).fill(''),
                 supplierIds: [],
                 familyIds: [],
@@ -108,11 +138,22 @@ export function Targets({ kind, individual, title, sub }: { kind: Kind; individu
           columns={[
             { h: 'Objetivo', r: (r) => <strong>{r.name}</strong> },
             { h: 'Âmbito', r: (r) => <span className="small">{r.scope}</span> },
-            { h: 'Objetivo', num: true, r: (r) => fmtOf(r.measure)(r.amount) },
-            { h: 'Realizado', num: true, r: (r) => fmtOf(r.measure)(r.actual) },
-            { h: 'Progresso', w: 170, r: (r) => <Progress pct={r.attainmentPct} /> },
+            { h: 'Período', r: (r) => <span className="small">{PERIOD[r.period ?? 'Y']}</span> },
+            { h: 'Objetivo', num: true, r: (r) => <Stack r={r} k="amount" /> },
+            { h: 'Realizado', num: true, r: (r) => <Stack r={r} k="actual" /> },
+            {
+              h: 'Progresso',
+              w: 170,
+              r: (r) => (
+                <div className="stack">
+                  {goalsOf(r).map((g) => (
+                    <Progress key={g.measure} pct={g.attainmentPct} />
+                  ))}
+                </div>
+              ),
+            },
             { h: 'Ritmo', r: (r) => <Pace ratio={r.paceRatio} /> },
-            { h: 'Previsão do ano', num: true, r: (r) => fmtOf(r.measure)(r.forecast) },
+            { h: 'Previsão do ano', num: true, r: (r) => <Stack r={r} k="forecast" /> },
             ...(isP
               ? [
                   {
@@ -142,8 +183,8 @@ function TargetView({ kind, id, onClose, onEdit }: { kind: Kind; id: string; onC
   const [toSales, setToSales] = useState(false);
   const { data: t } = useQuery({ queryKey: ['target', kind, id], queryFn: () => get<any>(`${BASE[kind]}/${id}`) });
   if (!t) return null;
-  const f = fmtOf(t.measure);
-  const cf = t.measure === 'QTY' ? fmtQty : fmtEur0;
+  const f = fmtOf(t.measure, t.qtyUnit);
+  const cf = chartFmt(t.measure);
   const remove = () =>
     window.confirm(`Apagar o objetivo «${t.name}»?`) &&
     run(async () => {
@@ -176,7 +217,10 @@ function TargetView({ kind, id, onClose, onEdit }: { kind: Kind; id: string; onC
       }
     >
       <p className="muted">
-        {t.scope} · {t.measure === 'QTY' ? 'quantidade' : 'valor sem IVA'}
+        {t.scope} · objetivo {PERIOD[t.period ?? 'Y']} ·{' '}
+        {goalsOf(t)
+          .map((g) => (g.measure === 'QTY' ? `quantidade (${t.qtyUnit || 'unidade base'})` : g.measure === 'CUSTOMERS' ? 'clientes compradores' : 'valor sem IVA'))
+          .join(' + ')}
         {t.source && (
           <>
             {' '}
@@ -241,6 +285,9 @@ function TargetView({ kind, id, onClose, onEdit }: { kind: Kind; id: string; onC
           />
         </ChartCard>
       </ChartGrid>
+      {(t.goalDetails ?? []).map((g: any) => (
+        <PeriodTable key={g.measure} t={t} g={g} />
+      ))}
       <h3 className="mt-s">Artigos que mais contribuem ({t.year})</h3>
       {t.products.length ? (
         <DataTable
@@ -266,12 +313,49 @@ function TargetView({ kind, id, onClose, onEdit }: { kind: Kind; id: string; onC
   );
 }
 
+/** Meses, trimestres e ano de uma medida: valor e quantidade somam; clientes contam-se em cada período */
+function PeriodTable({ t, g }: { t: any; g: any }) {
+  const f = fmtOf(g.measure, t.qtyUnit);
+  const pct = (a: number, o: number | null) => (o ? p1((a / o) * 100) : '—');
+  const rows = [
+    ...[0, 1, 2, 3].flatMap((q) => [...g.months.slice(q * 3, q * 3 + 3).map((m: any) => ({ ...m, kind: 'm' })), { ...g.quarters[q], kind: 'q' }]),
+    { label: `Ano ${t.year}`, ...g.year, kind: 'y' },
+  ];
+  const name = g.measure === 'VALUE' ? 'Valor' : g.measure === 'QTY' ? `Quantidade (${t.qtyUnit || 'unidade base'})` : 'Clientes compradores';
+  return (
+    <>
+      <h3 className="mt-s">{name}: meses, trimestres e ano</h3>
+      {g.measure === 'QTY' && t.missingUnit?.length > 0 && (
+        <div className="alert warn">
+          {t.missingUnit.length} artigo(s) sem a unidade {t.qtyUnit} na ficha não entram na quantidade: {t.missingUnit.slice(0, 12).join(', ')}
+          {t.missingUnit.length > 12 ? '…' : ''}. Acrescente a embalagem {t.qtyUnit} nesses artigos.
+        </div>
+      )}
+      {g.measure === 'CUSTOMERS' && (
+        <p className="muted small">Os clientes contam-se em cada período (um cliente que compra em vários meses conta uma vez no trimestre e no ano).</p>
+      )}
+      <DataTable
+        rows={rows}
+        exportTitle={`${t.name} — ${name}`}
+        rowClass={(r: any) => (r.kind === 'm' ? '' : 'row-total')}
+        columns={[
+          { h: 'Período', r: (r: any) => (r.kind === 'm' ? r.label : <strong>{r.label}</strong>) },
+          { h: 'Objetivo', num: true, r: (r: any) => (r.target == null ? '—' : f(r.target)) },
+          { h: 'Realizado', num: true, r: (r: any) => f(r.actual) },
+          { h: '%', num: true, r: (r: any) => pct(r.actual, r.target) },
+          { h: String(t.year - 1), num: true, r: (r: any) => f(r.lastYear) },
+        ]}
+      />
+    </>
+  );
+}
+
 function ToSales({ target, onClose }: { target: any; onClose: () => void }) {
   const qc = useQueryClient();
   const { run, busy } = useAction();
   const [inc, setInc] = useState(target.salesTarget ? String(Number(target.salesTarget.incrementPct)) : '0');
   const [name, setName] = useState('');
-  const f = fmtOf(target.measure);
+  const f = fmtOf(target.measure, target.qtyUnit);
   const total = Number(target.amount) * (1 + (Number(inc.replace(',', '.')) || 0) / 100);
   return (
     <Modal
@@ -337,14 +421,37 @@ export function Chips({ items, onRemove }: { items: Array<{ id: string; label: s
 function TargetForm({ kind, initial, onClose }: { kind: Kind; initial: any; onClose: () => void }) {
   const qc = useQueryClient();
   const { run, busy } = useAction();
-  const [t, setT] = useState<any>({ ...initial, monthly: (initial.monthly ?? Array(12).fill('')).map((v: any) => (v === '' ? '' : String(Number(v)))) });
+  const [t, setT] = useState<any>({
+    ...initial,
+    period: initial.period ?? (initial.split === 'MANUAL' ? 'M' : 'Y'),
+    split: initial.split === 'MANUAL' ? 'LAST_YEAR' : initial.split,
+  });
   const [sup, setSup] = useState<Array<{ id: string; label: string }>>((initial.refs?.suppliers ?? []).map((s: any) => ({ id: s.id, label: s.name })));
   const [prods, setProds] = useState<Array<{ id: string; label: string }>>((initial.refs?.products ?? []).map((p: any) => ({ id: p.id, label: `${p.code} · ${p.description}` })));
   const [fam, setFam] = useState('');
   const [sps, setSps] = useState<string[]>(initial.salespersonIds ?? []);
+  const [pts, setPts] = useState<string[]>(initial.partnerIds ?? []);
+  // medidas: valor e/ou quantidade e/ou clientes compradores, cada uma com os valores do período escolhido
+  const blank = () => ({ amount: '', monthly: Array(12).fill(''), quarterly: Array(4).fill('') });
+  const [goals, setGoals] = useState<Record<string, { amount: string; monthly: string[]; quarterly: string[] }>>(() => {
+    const src: any[] = initial.goals?.length ? initial.goals : initial.amount ? [{ measure: initial.measure, amount: initial.amount, monthly: initial.monthly }] : [];
+    const n = (v: any) => (v === '' || v == null ? '' : String(Number(v)));
+    return Object.fromEntries(
+      src.map((g) => [
+        g.measure,
+        {
+          amount: n(g.amount),
+          monthly: g.monthly?.length === 12 ? g.monthly.map(n) : Array(12).fill(''),
+          quarterly: g.quarterly?.length === 4 ? g.quarterly.map(n) : Array(4).fill(''),
+        },
+      ]),
+    );
+  });
   const { data: salespeople = [] } = useQuery({ queryKey: ['salespeople'], queryFn: () => get<any[]>('/salespeople'), enabled: kind === 'SALES' });
+  const { data: partners = [] } = useQuery({ queryKey: ['/partners'], queryFn: () => get<any[]>('/partners') });
   const { data: families = [] } = useFamilies();
   const { data: brands = [] } = useQuery({ queryKey: ['/brands'], queryFn: () => get<any[]>('/brands') });
+  const units = useUnitPresets();
   const set = (k: string, v: any) => setT((o: any) => ({ ...o, [k]: v }));
   // marcas com as sub-marcas indentadas por baixo
   const brandTree = useMemo(() => {
@@ -370,21 +477,49 @@ function TargetForm({ kind, initial, onClose }: { kind: Kind; initial: any; onCl
     const p = b?.parentId && brands.find((x) => x.id === b.parentId);
     return b ? (p ? `${p.name} › ${b.name}` : b.name) : '…';
   };
-  const manual = t.split === 'MANUAL';
-  const manualSum = t.monthly.reduce((a: number, v: string) => a + (Number(String(v).replace(',', '.')) || 0), 0);
+  const measures = MEASURES.filter(([m]) => kind === 'SALES' || m !== 'CUSTOMERS');
+  const on = (m: string) => !!goals[m];
+  const toggle = (m: string) =>
+    setGoals((g) => {
+      const c = { ...g };
+      if (c[m]) delete c[m];
+      else c[m] = blank();
+      return c;
+    });
+  const setG = (m: string, k: 'amount' | 'monthly' | 'quarterly', i: number, v: string) =>
+    setGoals((g) => ({ ...g, [m]: { ...g[m], [k]: k === 'amount' ? v : g[m][k].map((x, j) => (j === i ? v : x)) } }));
+  const n = (v: string) => Number(String(v).replace(',', '.')) || 0;
+  const cols = t.period === 'M' ? MONTHS : t.period === 'Q' ? QLABELS : [];
+  const total = (m: string) => {
+    const g = goals[m];
+    if (m === 'CUSTOMERS') return null; // clientes não se somam
+    return t.period === 'M' ? g.monthly.reduce((a, v) => a + n(v), 0) : t.period === 'Q' ? g.quarterly.reduce((a, v) => a + n(v), 0) : n(g.amount);
+  };
   const save = () =>
     run(async () => {
+      const list = measures.filter(([m]) => on(m)).map(([m]) => m);
+      if (!list.length) throw new Error('Escolha pelo menos uma medida');
       const body = {
         name: t.name,
         year: Number(t.year),
-        measure: t.measure,
+        period: t.period,
         split: t.split,
-        amount: manual ? manualSum.toFixed(2) : String(Number(String(t.amount).replace(',', '.')) || 0),
-        monthly: manual ? t.monthly.map((v: string) => String(Number(String(v).replace(',', '.')) || 0)) : undefined,
+        qtyUnit: on('QTY') ? t.qtyUnit || '' : '',
+        goals: list.map((m) => {
+          const g = goals[m];
+          const s = (v: string) => String(n(v));
+          return {
+            measure: m,
+            amount: t.period === 'Y' || m === 'CUSTOMERS' ? (n(g.amount) ? s(g.amount) : undefined) : undefined,
+            monthly: t.period === 'M' ? g.monthly.map(s) : undefined,
+            quarterly: t.period === 'Q' ? g.quarterly.map(s) : undefined,
+          };
+        }),
         supplierIds: sup.map((s) => s.id),
         familyIds: t.familyIds,
         brandIds: t.brandIds,
         productIds: prods.map((p) => p.id),
+        partnerIds: pts,
         ...(kind === 'SALES' ? { salespersonIds: sps } : {}),
         notes: t.notes,
       };
@@ -407,53 +542,81 @@ function TargetForm({ kind, initial, onClose }: { kind: Kind; initial: any; onCl
     >
       <div className="form-grid">
         <Field label="Nome">
-          <input value={t.name} placeholder="ex.: Vinhos tintos Mateus 2027" onChange={(e) => set('name', e.target.value)} />
+          <input value={t.name} placeholder="ex.: Parceiro Quinta do Vale 2027" onChange={(e) => set('name', e.target.value)} />
         </Field>
         <Field label="Ano">
           <input type="number" value={t.year} onChange={(e) => set('year', e.target.value)} />
         </Field>
-        <Field label="Medida">
-          <select value={t.measure} onChange={(e) => set('measure', e.target.value)}>
-            <option value="VALUE">Valor (€ sem IVA)</option>
-            <option value="QTY">Quantidade (unidades)</option>
+        <Field label="Objetivos definidos por">
+          <select value={t.period} onChange={(e) => set('period', e.target.value)}>
+            <option value="M">Mês (os meses somam o trimestre e o ano)</option>
+            <option value="Q">Trimestre (os trimestres somam o ano)</option>
+            <option value="Y">Ano</option>
           </select>
         </Field>
-        <Field label="Repartição pelos meses">
-          <select value={t.split} onChange={(e) => set('split', e.target.value)}>
-            {SPLITS.map(([k, l]) => (
-              <option key={k} value={k}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </Field>
-        {!manual && (
-          <Field label={t.measure === 'QTY' ? 'Objetivo anual (unidades)' : 'Objetivo anual (€)'}>
-            <input inputMode="decimal" value={t.amount} onChange={(e) => set('amount', e.target.value)} />
+        {t.period !== 'M' && (
+          <Field label={t.period === 'Q' ? 'Repartição de cada trimestre pelos meses' : 'Repartição pelos meses'}>
+            <select value={t.split} onChange={(e) => set('split', e.target.value)}>
+              {SPLITS_Y.map(([k, l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+            </select>
           </Field>
         )}
       </div>
-      {manual && (
-        <>
-          <div className="month-grid mt-s">
-            {MONTHS.map((m, i) => (
-              <Field key={m} label={m}>
-                <input
-                  inputMode="decimal"
-                  value={t.monthly[i]}
-                  onChange={(e) =>
-                    set(
-                      'monthly',
-                      t.monthly.map((v: string, j: number) => (j === i ? e.target.value : v)),
-                    )
-                  }
-                />
-              </Field>
-            ))}
+      <h3 className="mt-s">O que se mede</h3>
+      <div className="row">
+        {measures.map(([m, l]) => (
+          <label key={m} className="field check">
+            <input type="checkbox" checked={on(m)} onChange={() => toggle(m)} /> {l}
+          </label>
+        ))}
+        {on('QTY') && (
+          <Field label="Unidade da quantidade">
+            <select value={t.qtyUnit ?? ''} onChange={(e) => set('qtyUnit', e.target.value)}>
+              <option value="">Unidade base de cada artigo</option>
+              {units.map(([c, nm]) => (
+                <option key={c} value={c}>
+                  {c} · {nm}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+      </div>
+      {measures
+        .filter(([m]) => on(m))
+        .map(([m, l]) => (
+          <div key={m} className="mt-s">
+            <strong>{l}</strong>
+            {m === 'CUSTOMERS' && <span className="muted small"> · clientes diferentes que compraram no período (não se somam entre períodos)</span>}
+            <div className="month-grid">
+              {cols.map((c, i) => (
+                <Field key={c} label={c}>
+                  <input
+                    inputMode="decimal"
+                    value={goals[m][t.period === 'M' ? 'monthly' : 'quarterly'][i]}
+                    onChange={(e) => setG(m, t.period === 'M' ? 'monthly' : 'quarterly', i, e.target.value)}
+                  />
+                </Field>
+              ))}
+              {(t.period === 'Y' || m === 'CUSTOMERS') && (
+                <Field label={m === 'CUSTOMERS' && t.period !== 'Y' ? 'Ano (clientes no ano)' : 'Ano'}>
+                  <input inputMode="decimal" value={goals[m].amount} onChange={(e) => setG(m, 'amount', 0, e.target.value)} />
+                </Field>
+              )}
+            </div>
+            {t.period !== 'Y' && total(m) != null && (
+              <p className="muted small">
+                Total do ano: <strong>{fmtOf(m, t.qtyUnit)(total(m))}</strong>
+                {t.period === 'M' &&
+                  ` · trimestres: ${[0, 1, 2, 3].map((q) => fmtOf(m, t.qtyUnit)(goals[m].monthly.slice(q * 3, q * 3 + 3).reduce((a, v) => a + n(v), 0))).join(' · ')}`}
+              </p>
+            )}
           </div>
-          <p className="muted small">Total anual: {fmtOf(t.measure)(manualSum)}</p>
-        </>
-      )}
+        ))}
       <h3 className="mt-s">Âmbito</h3>
       <p className="muted small">
         Os critérios combinam-se (ex.: Família Vinhos › Tintos + Marca Mateus). Uma família inclui as subfamílias e uma marca inclui as sub-marcas. Sem critérios, conta tudo.
@@ -472,6 +635,17 @@ function TargetForm({ kind, initial, onClose }: { kind: Kind; initial: any; onCl
             <Chips items={sps.map((id) => ({ id, label: salespeople.find((s: any) => s.id === id)?.name ?? '…' }))} onRemove={(id) => setSps(sps.filter((x) => x !== id))} />
           </Field>
         )}
+        <Field label="Parceiros">
+          <select value="" onChange={(e) => e.target.value && !pts.includes(e.target.value) && setPts([...pts, e.target.value])}>
+            <option value="">Adicionar parceiro…</option>
+            {partners.map((x: any) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+          <Chips items={pts.map((id) => ({ id, label: partners.find((x: any) => x.id === id)?.name ?? '…' }))} onRemove={(id) => setPts(pts.filter((x) => x !== id))} />
+        </Field>
         <Field label="Fornecedores">
           <SupplierPicker
             value={null}

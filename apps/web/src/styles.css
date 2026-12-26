@@ -3644,3 +3644,8 @@ pre.xml {
   margin-bottom: 6px;
   padding: 3px 10px;
 }
+
+/* linhas de total (trimestres e ano) nas tabelas de objetivos */
+tr.row-total td {
+  background: var(--surface-2, #f4f5ef);
+}
