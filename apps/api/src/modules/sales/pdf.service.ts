@@ -14,6 +14,12 @@ type Company = typeof companies.$inferSelect;
 type Doc = Awaited<ReturnType<DocumentsService['get']>>;
 type Receipt = Awaited<ReturnType<ReceiptsService['get']>>;
 
+/** Dados que o documento não tem e que entram na impressão (peso dos artigos, conta bancária principal) */
+export interface DocExtras {
+  weightKg?: string;
+  bank?: { name: string; iban: string; swift: string } | null;
+}
+
 const BLUE = '#5f6f2a'; // verde seco (oliva)
 const NAVY = '#2f3a1a';
 const GREY = '#5c6670';
@@ -352,250 +358,495 @@ export class PdfService {
     }
   }
 
-  async document(company: Company, d: Doc, copy = 'Original') {
+  /**
+   * Faturas, notas de crédito/débito, guias e documentos de trabalho.
+   * Cabeçalho com a empresa, o código QR ao centro e o título à direita; faturado a / local de entrega;
+   * faixa com os dados do documento; linhas com o espaço da página preenchido; resumo de IVA e financeiro,
+   * instruções de pagamento e observações; e, no rodapé, os textos completos (bens à disposição e RGPD).
+   */
+  async document(company: Company, d: Doc, copy = 'Original', extra: DocExtras = {}) {
     const info = DOCUMENT_TYPES[d.documentType as DocumentType];
     const imported = !!(d as any).imported;
     const qr = !imported && d.qrCode ? await QRCode.toBuffer(d.qrCode, { errorCorrectionLevel: 'M', margin: 0, width: 260 }) : null;
     if (imported) copy = 'Cópia informativa';
+    const x = d as Doc & { salespersonName?: string; customerCode?: string; orderNumbers?: string[]; guideNumbers?: string[]; customerOrderRefs?: string[] };
 
     return this.toBuffer((doc) => {
-      const isMov = info?.category === 'movement';
-      const qrTop = !company.isSandbox && qr ? qr : null;
-      const headEnd = this.header(doc, company, info?.name ?? d.documentType, d.fullNumber, copy, d.atcud || '—', d.status, {
-        qr: qrTop,
-        iban: !!DOCUMENT_TYPES[d.documentType as DocumentType]?.receivable,
-      });
-      const hs = qrTop ? 8 : 0; // o QR no cabeçalho empurra os quadros da direita
-      this.customerBox(doc, 130 + hs, { ...d, label: d.supplierId ? 'FORNECEDOR' : isMov ? 'DESTINATÁRIO' : d.siteName ? 'CLIENTE · SEDE' : 'CLIENTE' });
-      // Toda a informação útil do documento num quadro: datas, pagamento, cliente, vendedor e referências
-      const x = d as Doc & { salespersonName?: string; customerCode?: string; orderNumbers?: string[]; guideNumbers?: string[]; customerOrderRefs?: string[] };
-      const meta: Array<[string, string, boolean?]> = [['Data', dmy(d.date)]];
-      if (d.dueDate) meta.push(['Vencimento', dmy(d.dueDate), !isMov && !d.supplierId]);
-      if (d.paymentMethod) meta.push(['Pagamento', PAYMENT_METHODS[d.paymentMethod] ?? d.paymentMethod]);
-      if (x.customerCode && !d.supplierId) meta.push(['N.º de cliente', x.customerCode]);
-      if (x.salespersonName) meta.push(['Vendedor', x.salespersonName]);
-      if (x.orderNumbers?.length && d.documentType !== 'NE') meta.push([x.orderNumbers.length > 1 ? 'N/ encomendas' : 'N/ encomenda', x.orderNumbers.join(', ')]);
-      if (x.customerOrderRefs?.length) meta.push(['V/ ordem de compra', x.customerOrderRefs.join(', ')]);
-      if (x.guideNumbers?.length && !isMov) meta.push([x.guideNumbers.length > 1 ? 'Guias' : 'Guia', x.guideNumbers.join(', ')]);
-      if (d.origin && !x.orderNumbers?.includes(d.origin.fullNumber) && !x.guideNumbers?.includes(d.origin.fullNumber)) meta.push(['Referência', d.origin.fullNumber]);
-      let leftEnd = this.metaGrid(doc, Math.max(140, headEnd + 10), meta);
-      if (d.reason) {
-        doc
-          .fillColor(GREY)
-          .font('Helvetica')
-          .fontSize(8.5)
-          .text(`Motivo: ${d.reason}`, 40, leftEnd + 2, { width: 280, height: 22, ellipsis: true });
-        leftEnd += 24;
-      }
-      // Estabelecimento (ponto de venda / local de entrega) por baixo dos dados fiscais da sede
-      let shift = 0;
-      if (d.siteName) {
-        const ship = (d.site ?? {}) as { code?: string; address?: string; postalCode?: string; city?: string; country?: string; phone?: string };
-        const where = [ship.address, [ship.postalCode, ship.city].filter(Boolean).join(' '), ship.country && ship.country !== 'PT' ? ship.country : ''].filter(Boolean).join('\n');
-        doc
-          .roundedRect(330, 213 + hs, 225, 50, 4)
-          .lineWidth(0.6)
-          .strokeColor('#d8dde6')
-          .stroke();
-        doc
-          .fillColor(GREY)
-          .font('Helvetica')
-          .fontSize(7.5)
-          .text(isMov ? 'ESTABELECIMENTO' : 'LOCAL DE ENTREGA · ESTABELECIMENTO', 340, 219 + hs, { width: 205, lineBreak: false });
-        doc
-          .fillColor(this.t.dark)
-          .font('Helvetica-Bold')
-          .fontSize(9)
-          .text(d.siteName, 340, 229 + hs, { width: 205, height: 11, ellipsis: true, lineBreak: false });
-        if (where)
-          doc
-            .fillColor('#222')
-            .font('Helvetica')
-            .fontSize(8)
-            .text(where, 340, 241 + hs, { width: 205, height: 20, ellipsis: true });
-        shift = 50;
-      }
-      let tableTop = Math.max(220 + hs + shift, leftEnd + 10);
-      if (isMov) {
-        // Dados do transporte (art. 4.º do Regime de Bens em Circulação)
-        const fmtAddr = (a: unknown) => {
-          const x = (a ?? {}) as { address?: string; postalCode?: string; city?: string; country?: string };
-          return [x.address, [x.postalCode, x.city].filter(Boolean).join(' '), x.country && x.country !== 'PT' ? x.country : ''].filter(Boolean).join(', ');
-        };
-        const start = d.movementStartTime ? new Date(d.movementStartTime) : null;
-        const startTxt = start ? new Intl.DateTimeFormat('pt-PT', { timeZone: 'Europe/Lisbon', dateStyle: 'short', timeStyle: 'short' }).format(start) : '—';
-        const y0 = tableTop;
-        doc.roundedRect(40, y0, 515, 54, 4).lineWidth(0.6).strokeColor('#d8dde6').stroke();
-        const cell = (k: string, v: string, x: number, yy: number, w: number) => {
-          doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text(k.toUpperCase(), x, yy, { width: w });
-          doc
-            .fillColor('#222')
-            .font('Helvetica')
-            .fontSize(8.5)
-            .text(v || '—', x, yy + 10, { width: w, height: 12, ellipsis: true });
-        };
-        cell('Local de carga', fmtAddr(d.shipFrom), 48, y0 + 6, 250);
-        cell('Local de descarga', fmtAddr(d.shipTo), 305, y0 + 6, 245);
-        cell('Início do transporte', startTxt, 48, y0 + 30, 120);
-        cell('Matrícula', d.vehiclePlate, 175, y0 + 30, 60);
-        cell('Peso bruto', new Decimal(d.weightKg || 0).gt(0) ? `${num(d.weightKg, 0)} kg` : '', 240, y0 + 30, 60);
-        if (d.carrierName) {
-          cell('Código AT', d.atDocCodeId ?? 'Por comunicar', 305, y0 + 30, 115);
-          cell(
-            'Transportador',
-            [d.carrierName, d.carrierTaxId && `NIF ${d.carrierTaxId}`, d.trackingNumber && `Exp. ${d.trackingNumber}`].filter(Boolean).join(' · '),
-            425,
-            y0 + 30,
-            125,
-          );
-        } else cell('Código AT', d.atDocCodeId ?? 'Por comunicar', 305, y0 + 30, 245);
-        tableTop = y0 + 64;
-      }
-
-      // Tabela de linhas
-      const cols = [
-        // a coluna dos descontos tem largura para os dois descontos lado a lado (ex.: «10% + 5%»)
-        { k: 'Código', x: 40, w: 58, a: 'left' as const },
-        { k: 'Descrição', x: 100, w: 170, a: 'left' as const },
-        { k: 'Qtd.', x: 270, w: 48, a: 'right' as const },
-        { k: 'Preço', x: 320, w: 54, a: 'right' as const },
-        { k: 'Descontos', x: 376, w: 70, a: 'right' as const },
-        { k: 'IVA', x: 448, w: 34, a: 'right' as const },
-        { k: 'Total', x: 484, w: 71, a: 'right' as const },
-      ];
-      const drawHead = (y: number) => {
-        this.bar(doc, 40, y, 515, 18);
-        doc.font('Helvetica-Bold').fontSize(8);
-        cols.forEach((c) => doc.text(c.k, c.x + 2, y + 5, { width: c.w - 4, align: c.a }));
-        return y + 22;
-      };
-      let y = drawHead(tableTop);
-      doc.font('Helvetica').fontSize(8.5);
-      d.lines.forEach((l, i) => {
-        const offer = (l as { isOffer?: boolean }).isOffer;
-        const descr = offer ? `${l.description} — OFERTA` : l.description;
-        const h = Math.max(doc.heightOfString(descr, { width: cols[1].w - 4 }), 10) + 6;
-        if (y + h > 640) {
-          doc.addPage();
-          y = drawHead(40);
-          doc.font('Helvetica').fontSize(8.5);
-        }
-        if (i % 2 === 1 && this.t.stripe) doc.rect(40, y - 3, 515, h).fill(this.t.stripe);
-        doc.fillColor('#222');
-        const vals = [
-          l.productCode,
-          descr,
-          `${num(l.quantity, 3)} ${l.unit}`,
-          price(l.unitPrice),
-          offer
-            ? 'Oferta'
-            : [l.discountPct, (l as { discount2Pct?: string }).discount2Pct ?? '0']
-                .filter((x) => !new Decimal(x).isZero())
-                .map((x) => `${num(x)}%`)
-                .join(' + '),
-          l.exemptionCode ? l.exemptionCode : `${num(l.taxPercentage)}%`,
-          eur(l.netAmount),
-        ];
-        cols.forEach((c, j) => doc.text(vals[j], c.x + 2, y, { width: c.w - 4, align: c.a, lineBreak: j <= 1 }));
-        y += h;
-      });
-
-      // Resumo de IVA e totais
-      if (y > 600) {
-        doc.addPage();
-        y = 40;
-      }
-      y += 10;
-      doc.moveTo(40, y).lineTo(555, y).strokeColor('#d8dde6').stroke();
-      y += 10;
-      const taxGroups = new Map<string, { pct: string; base: Decimal; tax: Decimal; ex: string | null }>();
-      for (const l of d.lines) {
-        const k = `${l.taxCode}|${l.taxRegion}|${l.taxPercentage}|${l.exemptionCode ?? ''}`;
-        const g = taxGroups.get(k) ?? { pct: l.taxPercentage, base: new Decimal(0), tax: new Decimal(0), ex: l.exemptionCode ? `${l.exemptionCode} — ${l.exemptionReason}` : null };
-        g.base = g.base.plus(l.netAmount);
-        taxGroups.set(k, g);
-      }
-      doc.fillColor(GREY).font('Helvetica-Bold').fontSize(7.5);
-      doc.text('TAXA', 40, y).text('INCIDÊNCIA', 90, y, { width: 80, align: 'right' }).text('IVA', 175, y, { width: 70, align: 'right' });
-      y += 12;
-      doc.font('Helvetica').fontSize(8.5).fillColor('#222');
-      const exemptions: string[] = [];
-      for (const g of taxGroups.values()) {
-        const tax = g.base.mul(g.pct).div(100).toDecimalPlaces(2);
-        doc
-          .text(`${num(g.pct)}%`, 40, y)
-          .text(eur(g.base), 90, y, { width: 80, align: 'right' })
-          .text(eur(tax), 175, y, { width: 70, align: 'right' });
-        if (g.ex) exemptions.push(g.ex);
-        y += 12;
-      }
-      if (exemptions.length) {
-        doc
-          .fontSize(7.5)
-          .fillColor(GREY)
-          .text(`Isenção: ${[...new Set(exemptions)].join('; ')}`, 40, y + 4, { width: 270 });
-      }
-
-      const ty = y - 12 * taxGroups.size - 12;
-      const totals: Array<[string, string, boolean]> = [
-        ['Total ilíquido', eur(new Decimal(d.netTotal).plus(d.discountTotal)), false],
-        ['Descontos', eur(d.discountTotal), false],
-        ['Total sem IVA', eur(d.netTotal), false],
-        ['IVA', eur(d.taxTotal), false],
-        ['Total', eur(d.grossTotal), true],
-      ];
-      let yy = ty;
-      for (const [k, v, strong] of totals) {
-        if (strong) {
-          this.totalBox(doc, 355, yy - 4, 200, 22);
-          doc.font('Helvetica-Bold').fontSize(11);
-          doc.text(k, 362, yy + 1).text(v, 420, yy + 1, { width: 128, align: 'right' });
-          yy += 24;
-        } else {
-          doc.fillColor('#222').font('Helvetica').fontSize(9);
-          doc.text(k, 362, yy).text(v, 420, yy, { width: 128, align: 'right' });
-          yy += 14;
-        }
-      }
-
-      // Notas (o QR, o IBAN e o capital social estão no cabeçalho)
-      const qy = Math.max(yy, y) + 16 > 760 ? (doc.addPage(), 40) : Math.max(yy, y) + 16;
-      doc.fillColor(GREY).font('Helvetica').fontSize(8);
-      let ny = qy;
-      doc.y = qy;
-      if (d.notes) {
-        doc.text(d.notes, 40, ny, { width: 515 });
-        ny = doc.y + 6;
-      }
-      if ((d as { manualRef?: string | null }).manualRef) {
-        doc
-          .font('Helvetica-Bold')
-          .fillColor(this.t.dark)
-          .text(`Cópia do documento original-${(d as { manualRef?: string }).manualRef}`, 40, ny, { width: 515 });
-        doc.font('Helvetica');
-        ny = doc.y + 4;
-      }
-      if (d.status === 'A') doc.fillColor('#e3066a').text(`Documento anulado: ${d.cancelReason ?? ''}`, 40, ny, { width: 515 });
-      if (info?.category === 'working' || isMov) doc.fillColor(GREY).text('Este documento não serve de fatura.', 40, doc.y + 4, { width: 515 });
-      // bens colocados à disposição (faturas e notas de débito; guias se configurado) e RGPD (documentos a clientes)
+      this.t = themeFor(printSettingsOf(company));
+      const T = this.t;
       const ps = printSettingsOf(company);
-      const goods =
+      const isMov = info?.category === 'movement';
+      const receivable = !!info?.receivable && !d.supplierId;
+      const title = info?.name ?? d.documentType;
+      const qrTop = !company.isSandbox && qr ? qr : null;
+      const INK = '#1f2528';
+      const RULE = '#dfe3e6';
+      const band = T.box ?? null;
+
+      // ── cabeçalho ──
+      if (T.layout === 'moderno') doc.rect(0, 0, doc.page.width, 8).fill(T.accent);
+      let ly = 42;
+      const logo = logoBuffer(company);
+      if (logo) {
+        try {
+          doc.image(logo, 40, 38, { fit: [200, 42] });
+          ly = 86;
+        } catch {
+          /* imagem inválida: segue sem logótipo */
+        }
+        doc.fillColor(INK).font('Helvetica-Bold').fontSize(9.5).text(company.name, 40, ly, { width: 250, height: 12, ellipsis: true, lineBreak: false });
+        ly += 13;
+      } else {
+        doc.font('Helvetica-Bold').fontSize(20);
+        let size = 20;
+        while (size > 11 && doc.widthOfString(company.name) > 238) doc.fontSize((size -= 1));
+        doc.fillColor(T.dark).text(company.name, 40, ly, { width: 240, height: size + 4, ellipsis: true, lineBreak: false });
+        ly += size + 6;
+      }
+      const cl = [
+        [company.address, [company.postalCode, company.city].filter(Boolean).join(' ')].filter(Boolean).join(' · '),
+        [`NIF: ${company.taxId}`, company.commercialRegistry && `CRC: ${company.commercialRegistry}`].filter(Boolean).join(' · '),
+        [company.shareCapital && `Capital social: ${company.shareCapital}`, company.email].filter(Boolean).join(' · '),
+        [company.phone && `Tel. ${company.phone}`, company.website].filter(Boolean).join(' · '),
+      ].filter(Boolean);
+      doc.font('Helvetica').fontSize(7.6).fillColor('#3c4449');
+      for (const l of cl) {
+        doc.text(l, 40, ly, { width: 245, height: 10, ellipsis: true, lineBreak: false });
+        ly += 10;
+      }
+      // código QR ao centro, com o ATCUD imediatamente acima (Portaria 195/2020)
+      if (qrTop) {
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(6.5)
+          .fillColor(INK)
+          .text(`ATCUD: ${d.atcud || '—'}`, 290, 36, { width: 95, align: 'center', lineBreak: false });
+        doc.image(qrTop, 300, 45, { width: 80 });
+      }
+      // título e número à direita
+      doc.font('Helvetica-Bold').fontSize(20);
+      let ts = 20;
+      while (ts > 12 && doc.widthOfString(title.toUpperCase()) > 165) doc.fontSize((ts -= 1));
+      doc.fillColor(T.dark).text(title.toUpperCase(), 390, 46, { width: 165, align: 'right', lineBreak: false });
+      doc
+        .fontSize(12)
+        .fillColor(INK)
+        .text(d.fullNumber, 390, 46 + ts + 6, { width: 165, align: 'right', lineBreak: false });
+      let ry = 46 + ts + 22;
+      doc
+        .font(copy.includes('2.ª via') ? 'Helvetica-Bold' : 'Helvetica')
+        .fontSize(8.5)
+        .fillColor(copy.includes('2.ª via') ? T.dark : GREY)
+        .text(`${copy} · ${company.currency || 'EUR'}`, 390, ry, { width: 165, align: 'right' });
+      ry = doc.y;
+      if (!qrTop) {
+        doc
+          .font('Helvetica')
+          .fontSize(7.5)
+          .fillColor(GREY)
+          .text(`ATCUD: ${d.atcud || '—'}`, 390, ry + 1, { width: 165, align: 'right' });
+        ry = doc.y;
+      }
+      let y = Math.max(ly, ry, qrTop ? 130 : 0) + 10;
+      doc.moveTo(40, y).lineTo(555, y).lineWidth(1).strokeColor(T.dark).stroke();
+      y += 12;
+
+      // ── faturado a / local de entrega ──
+      const party = (label: string, name: string, lines: string[], px: number) => {
+        doc.font('Helvetica-Bold').fontSize(7).fillColor(T.accent).text(label, px, y, { width: 245, lineBreak: false });
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(11)
+          .fillColor(INK)
+          .text(name || '—', px, y + 10, { width: 245, height: 14, ellipsis: true, lineBreak: false });
+        doc.font('Helvetica').fontSize(8).fillColor('#3c4449');
+        let yy = y + 25;
+        for (const l of lines.filter(Boolean)) {
+          doc.text(l, px, yy, { width: 245, height: 10, ellipsis: true, lineBreak: false });
+          yy += 10;
+        }
+        return yy;
+      };
+      const ctaxId = d.customerTaxId === '999999990' ? 'Consumidor final' : d.customerTaxId;
+      const leftEnd = party(
+        d.supplierId ? 'FORNECEDOR' : isMov ? 'DESTINATÁRIO' : 'FATURADO A',
+        d.customerName,
+        [
+          [d.customerAddress, [d.customerPostalCode, d.customerCity].filter(Boolean).join(' ')].filter(Boolean).join(' · '),
+          [`NIF: ${ctaxId}`, x.customerCode && !d.supplierId ? `Cliente: ${x.customerCode}` : ''].filter(Boolean).join(' · '),
+        ],
+        40,
+      );
+      const site = (d.site ?? null) as { address?: string; postalCode?: string; city?: string; country?: string; phone?: string } | null;
+      const shipTo = (d.shipTo ?? null) as { address?: string; postalCode?: string; city?: string; country?: string } | null;
+      const fmt = (a: { address?: string; postalCode?: string; city?: string; country?: string } | null) =>
+        a ? [a.address, [a.postalCode, a.city].filter(Boolean).join(' '), a.country && a.country !== 'PT' ? a.country : ''].filter(Boolean).join(' · ') : '';
+      let rightEnd = y;
+      if (!d.supplierId) {
+        if (d.siteName)
+          rightEnd = party(isMov ? 'LOCAL DE DESCARGA' : 'LOCAL DE ENTREGA', d.siteName, [fmt(site) || fmt(shipTo), site?.phone ? `Contacto de entrega: ${site.phone}` : ''], 305);
+        else if (fmt(shipTo)) rightEnd = party(isMov ? 'LOCAL DE DESCARGA' : 'LOCAL DE ENTREGA', d.customerName, [fmt(shipTo)], 305);
+        else if (!isMov) rightEnd = party('LOCAL DE ENTREGA', d.customerName, ['Na morada de faturação'], 305);
+      }
+      y = Math.max(leftEnd, rightEnd) + 8;
+
+      // ── faixa com os dados do documento ──
+      const termsDays = d.dueDate && d.date ? Math.round((Date.parse(d.dueDate) - Date.parse(d.date)) / 86_400_000) : 0;
+      const payLabel = d.paymentMethod ? (PAYMENT_METHODS[d.paymentMethod] ?? d.paymentMethod) : '';
+      const goodsDate =
         !d.supplierId && !imported && (['FT', 'FS', 'FR', 'ND'].includes(d.documentType) || (isMov && ps.goodsOnGuides))
           ? d.movementStartTime
             ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Lisbon' }).format(new Date(d.movementStartTime))
             : d.date
           : null;
-      this.legalTexts(doc, company, doc.y + 10, { customer: !d.supplierId, goodsDate: goods });
+      const meta: Array<[string, string]> = [['Emissão', dmy(d.date)]];
+      if (d.dueDate) meta.push(['Vencimento', dmy(d.dueDate)]);
+      if (payLabel || termsDays > 0) meta.push(['Pagamento', [termsDays > 0 ? `${termsDays} dias` : '', payLabel].filter(Boolean).join(' · ')]);
+      if (x.salespersonName) meta.push(['Comercial', x.salespersonName]);
+      if (x.orderNumbers?.length && d.documentType !== 'NE') meta.push([x.orderNumbers.length > 1 ? 'Encomendas' : 'Encomenda', x.orderNumbers.join(', ')]);
+      if (x.customerOrderRefs?.length) meta.push(['Ref. cliente', x.customerOrderRefs.join(', ')]);
+      if (x.guideNumbers?.length && !isMov) meta.push([x.guideNumbers.length > 1 ? 'Guias de transporte' : 'Guia de transporte', x.guideNumbers.join(', ')]);
+      if (d.origin && !x.orderNumbers?.includes(d.origin.fullNumber) && !x.guideNumbers?.includes(d.origin.fullNumber)) meta.push(['Referência', d.origin.fullNumber]);
+      if (goodsDate) meta.push(['Data da operação', dmy(goodsDate)]);
+      const rows = Math.ceil(meta.length / 4);
+      const bh = rows * 24 + 4;
+      if (band) doc.rect(40, y, 515, bh).fill(band);
+      else {
+        doc
+          .moveTo(40, y)
+          .lineTo(555, y)
+          .moveTo(40, y + bh)
+          .lineTo(555, y + bh)
+          .lineWidth(0.6)
+          .strokeColor('#111111')
+          .stroke();
+      }
+      meta.forEach(([k, v], i) => {
+        const mx = 46 + (i % 4) * 128.5;
+        const my = y + 5 + Math.floor(i / 4) * 24;
+        doc.font('Helvetica-Bold').fontSize(6.2).fillColor(T.dark).text(k.toUpperCase(), mx, my, { width: 122, lineBreak: false });
+        let size = 8;
+        doc.font('Helvetica-Bold').fontSize(size);
+        while (size > 6.5 && doc.widthOfString(v || '—') > 122) doc.fontSize((size -= 0.5));
+        doc.fillColor(INK).text(v || '—', mx, my + 8, { width: 122, height: 11, ellipsis: true, lineBreak: false });
+      });
+      y += bh + 6;
+      if (d.reason) {
+        doc.font('Helvetica').fontSize(8).fillColor(GREY).text(`Motivo: ${d.reason}`, 40, y, { width: 515, height: 20, ellipsis: true });
+        y = doc.y + 4;
+      }
 
-      this.footer(
-        doc,
-        company.isSandbox
-          ? TRAINING_TEXT
-          : imported
-            ? 'Documento emitido noutro programa e importado como histórico — esta cópia não substitui o original nem tem valor fiscal'
-            : certificationText(d.hash),
-        company.isSandbox,
-      );
+      // ── dados do transporte (guias) ──
+      if (isMov) {
+        const start = d.movementStartTime ? new Date(d.movementStartTime) : null;
+        const startTxt = start ? new Intl.DateTimeFormat('pt-PT', { timeZone: 'Europe/Lisbon', dateStyle: 'short', timeStyle: 'short' }).format(start) : '—';
+        doc.roundedRect(40, y, 515, 54, 3).lineWidth(0.6).strokeColor(RULE).stroke();
+        const cell = (k: string, v: string, cx: number, cy: number, w: number) => {
+          doc.fillColor(T.dark).font('Helvetica-Bold').fontSize(6.2).text(k.toUpperCase(), cx, cy, { width: w, lineBreak: false });
+          doc
+            .fillColor(INK)
+            .font('Helvetica')
+            .fontSize(8)
+            .text(v || '—', cx, cy + 9, { width: w, height: 11, ellipsis: true, lineBreak: false });
+        };
+        cell('Local de carga', fmt(d.shipFrom as any), 48, y + 6, 250);
+        cell('Local de descarga', fmt(shipTo), 305, y + 6, 245);
+        cell('Início do transporte', startTxt, 48, y + 30, 120);
+        cell('Matrícula', d.vehiclePlate, 175, y + 30, 60);
+        cell('Peso bruto', new Decimal(d.weightKg || 0).gt(0) ? `${num(d.weightKg, 0)} kg` : '', 240, y + 30, 60);
+        cell('Código AT', d.atDocCodeId ?? 'Por comunicar', 305, y + 30, d.carrierName ? 115 : 245);
+        if (d.carrierName)
+          cell(
+            'Transportador',
+            [d.carrierName, d.carrierTaxId && `NIF ${d.carrierTaxId}`, d.trackingNumber && `Exp. ${d.trackingNumber}`].filter(Boolean).join(' · '),
+            425,
+            y + 30,
+            125,
+          );
+        y += 62;
+      }
+
+      // ── zona fixa do fim da última página (de baixo para cima) ──
+      const vars = { empresa: company.name, nif: company.taxId, email: company.email || 'os contactos da empresa', telefone: company.phone, data: dmy(goodsDate ?? '') };
+      const legal: Array<{ text: string; bold?: boolean }> = [];
+      if (goodsDate && ps.showGoods) legal.push({ text: fillText(ps.goodsText.trim() || DEFAULT_GOODS_TEXT, vars), bold: true });
+      if (!d.supplierId && ps.showRgpd) legal.push({ text: fillText(ps.rgpdText.trim() || DEFAULT_RGPD_TEXT, vars) });
+      if (ps.footerText.trim()) legal.push({ text: fillText(ps.footerText.trim(), vars) });
+      doc.fontSize(7);
+      const legalH = legal.reduce((a, p) => a + doc.font(p.bold ? 'Helvetica-Bold' : 'Helvetica').heightOfString(p.text, { width: 515 }) + 3, 0);
+      const legalTop = 782 - legalH;
+      const bank = extra.bank && extra.bank.iban ? extra.bank : company.iban ? { name: '', iban: company.iban, swift: '' } : null;
+      const notes = [
+        d.notes,
+        (d as { manualRef?: string | null }).manualRef ? `Cópia do documento original-${(d as { manualRef?: string }).manualRef}` : '',
+        d.status === 'A' ? `Documento anulado: ${d.cancelReason ?? ''}` : '',
+        info?.category === 'working' || isMov ? 'Este documento não serve de fatura.' : '',
+      ].filter(Boolean) as string[];
+      const showPay = receivable && !!bank;
+      const payH = showPay || notes.length ? 62 : 0;
+      const payTop = legalTop - 10 - payH;
+      const taxGroups = new Map<string, { pct: string; base: Decimal; ex: string | null }>();
+      for (const l of d.lines) {
+        const k = `${l.taxCode}|${l.taxRegion}|${l.taxPercentage}|${l.exemptionCode ?? ''}`;
+        const g = taxGroups.get(k) ?? { pct: l.taxPercentage, base: new Decimal(0), ex: l.exemptionCode ? `${l.exemptionCode} — ${l.exemptionReason}` : null };
+        g.base = g.base.plus(l.netAmount);
+        taxGroups.set(k, g);
+      }
+      const exemptions = [...new Set([...taxGroups.values()].map((g) => g.ex).filter(Boolean))] as string[];
+      const taxH = 26 + (taxGroups.size + 1) * 13 + (exemptions.length ? 22 : 0);
+      const totH = Math.max(taxH, 104);
+      const totTop = payTop - 8 - totH;
+      const sumTop = totTop - 18;
+      const tableEnd = sumTop - 4;
+
+      // ── linhas ──
+      const cols = [
+        { k: 'Ref.', x: 40, w: 58, a: 'left' as const },
+        { k: 'Descrição', x: 100, w: 188, a: 'left' as const },
+        { k: 'Qtd.', x: 290, w: 42, a: 'right' as const },
+        { k: 'Un.', x: 336, w: 30, a: 'center' as const },
+        { k: 'P. unit.', x: 368, w: 52, a: 'right' as const },
+        { k: 'Desc.', x: 422, w: 46, a: 'right' as const },
+        { k: 'IVA', x: 470, w: 30, a: 'right' as const },
+        { k: 'Líquido', x: 502, w: 53, a: 'right' as const },
+      ];
+      const drawHead = (hy: number) => {
+        this.bar(doc, 40, hy, 515, 16);
+        doc.font('Helvetica-Bold').fontSize(7);
+        cols.forEach((c) => doc.text(c.k.toUpperCase(), c.x + 3, hy + 5, { width: c.w - 6, align: c.a, lineBreak: false }));
+        return hy + 16;
+      };
+      // páginas seguintes: título e número por cima da tabela
+      const contHead = () => {
+        doc.font('Helvetica-Bold').fontSize(9).fillColor(T.dark).text(`${title} ${d.fullNumber}`, 40, 40, { width: 300, lineBreak: false });
+        doc.font('Helvetica').fontSize(8).fillColor(GREY).text(`${d.customerName} · continuação`, 255, 41, { width: 300, align: 'right', lineBreak: false });
+        return 58;
+      };
+      y = drawHead(y);
+      let packs = new Decimal(0);
+      let units = new Decimal(0);
+      let row = 0;
+      for (const l of d.lines) {
+        const offer = (l as { isOffer?: boolean }).isOffer;
+        const factor = new Decimal(l.unitFactor || 1);
+        if (factor.gt(1)) packs = packs.plus(l.quantity);
+        units = units.plus(new Decimal(l.quantity).mul(factor));
+        const sub = [factor.gt(1) ? `${num(l.quantity, 3)} ${l.unit.toLowerCase()} × ${num(factor, 3)} un` : '', offer ? 'Oferta' : ''].filter(Boolean).join(' · ');
+        doc.font('Helvetica-Bold').fontSize(8.5);
+        const dh = doc.heightOfString(l.description, { width: cols[1].w - 6 });
+        const h = Math.max(20, dh + (sub ? 10 : 0) + 9);
+        if (y + h > 780) {
+          doc.addPage();
+          y = drawHead(contHead());
+        }
+        if (row % 2 === 1 && T.stripe) doc.rect(40, y, 515, h).fill(T.stripe);
+        doc
+          .moveTo(40, y + h)
+          .lineTo(555, y + h)
+          .lineWidth(0.5)
+          .strokeColor(RULE)
+          .stroke();
+        const mid = y + (h - (sub ? 18 : 9)) / 2;
+        doc
+          .fillColor(INK)
+          .font('Helvetica-Bold')
+          .fontSize(8.5)
+          .text(l.description, cols[1].x + 3, mid, { width: cols[1].w - 6 });
+        if (sub)
+          doc
+            .font('Helvetica')
+            .fontSize(6.8)
+            .fillColor(GREY)
+            .text(sub, cols[1].x + 3, doc.y + 1, { width: cols[1].w - 6, lineBreak: false });
+        const cy = y + h / 2 - 4;
+        const vals = [
+          l.productCode,
+          '',
+          num(l.quantity, 3),
+          l.unit,
+          price(l.unitPrice),
+          offer
+            ? '100%'
+            : [l.discountPct, (l as { discount2Pct?: string }).discount2Pct ?? '0']
+                .filter((v) => !new Decimal(v).isZero())
+                .map((v) => `${num(v)}%`)
+                .join('+') || '0%',
+          l.exemptionCode ? l.exemptionCode : `${num(l.taxPercentage)}%`,
+          eur(l.netAmount).replace(' €', ''),
+        ];
+        doc.font('Helvetica').fontSize(8.5).fillColor(INK);
+        cols.forEach((c, j) => {
+          if (j === 1) return;
+          doc.font(j === 0 ? 'Helvetica-Bold' : 'Helvetica').text(vals[j], c.x + 3, cy, { width: c.w - 6, align: c.a, lineBreak: false });
+        });
+        y += h;
+        row++;
+      }
+      // resumo e totais na última página: se não couberem, vão para uma página nova
+      if (y > tableEnd) {
+        doc.addPage();
+        y = drawHead(contHead());
+      }
+      // linhas vazias até ao resumo (como num impresso)
+      while (y + 20 <= tableEnd) {
+        if (row % 2 === 1 && T.stripe) doc.rect(40, y, 515, 20).fill(T.stripe);
+        doc
+          .moveTo(40, y + 20)
+          .lineTo(555, y + 20)
+          .lineWidth(0.5)
+          .strokeColor(RULE)
+          .stroke();
+        y += 20;
+        row++;
+      }
+      if (tableEnd - y > 1) {
+        if (row % 2 === 1 && T.stripe) doc.rect(40, y, 515, tableEnd - y).fill(T.stripe);
+        y = tableEnd;
+      }
+      doc.moveTo(40, y).lineTo(555, y).lineWidth(0.8).strokeColor('#9aa3a8').stroke();
+
+      // ── resumo das quantidades ──
+      const weight = new Decimal(d.weightKg || 0).gt(0) ? new Decimal(d.weightKg) : new Decimal(extra.weightKg || 0);
+      const sum = [
+        packs.gt(0) ? `${num(packs, 3)} embalagens` : '',
+        `${num(units, 3)} unidades`,
+        weight.gt(0) ? `Peso bruto indicativo: ${num(weight, 1)} kg` : '',
+        'Valores unitários sem IVA',
+      ].filter(Boolean);
+      doc
+        .font('Helvetica')
+        .fontSize(7.5)
+        .fillColor(GREY)
+        .text(sum.join('  ·  '), 40, sumTop + 2, { width: 515, lineBreak: false });
+
+      // ── resumo de IVA ──
+      let ty = totTop;
+      doc.font('Helvetica-Bold').fontSize(7.5).fillColor(T.dark).text('RESUMO DE IVA', 40, ty);
+      ty += 13;
+      doc.font('Helvetica-Bold').fontSize(7).fillColor(GREY);
+      doc.text('Taxa', 40, ty).text('Incidência', 100, ty, { width: 100, align: 'right' }).text('IVA', 205, ty, { width: 75, align: 'right' });
+      ty += 11;
+      let baseT = new Decimal(0);
+      let taxT = new Decimal(0);
+      doc.font('Helvetica').fontSize(8.5).fillColor(INK);
+      for (const g of taxGroups.values()) {
+        const tax = g.base.mul(g.pct).div(100).toDecimalPlaces(2);
+        baseT = baseT.plus(g.base);
+        taxT = taxT.plus(tax);
+        doc
+          .text(`${num(g.pct)}%`, 40, ty)
+          .text(eur(g.base).replace(' €', ''), 100, ty, { width: 100, align: 'right' })
+          .text(eur(tax).replace(' €', ''), 205, ty, { width: 75, align: 'right' });
+        ty += 11;
+        doc.moveTo(40, ty).lineTo(280, ty).lineWidth(0.5).strokeColor(RULE).stroke();
+        ty += 2;
+      }
+      doc.font('Helvetica-Bold').text('Total', 40, ty).text(eur(baseT).replace(' €', ''), 100, ty, { width: 100, align: 'right' });
+      doc.text(eur(d.taxTotal).replace(' €', ''), 205, ty, { width: 75, align: 'right' });
+      ty += 11;
+      doc.moveTo(40, ty).lineTo(280, ty).lineWidth(0.5).strokeColor(RULE).stroke();
+      if (exemptions.length)
+        doc
+          .font('Helvetica')
+          .fontSize(6.8)
+          .fillColor(GREY)
+          .text(`Isenção: ${exemptions.join('; ')}`, 40, ty + 4, { width: 240, height: 18, ellipsis: true });
+
+      // ── resumo financeiro ──
+      let fy = totTop;
+      doc.font('Helvetica-Bold').fontSize(7.5).fillColor(T.dark).text('RESUMO FINANCEIRO', 330, fy);
+      fy += 13;
+      const fin: Array<[string, string]> = [
+        ['Total ilíquido', eur(new Decimal(d.netTotal).plus(d.discountTotal))],
+        ['Descontos', new Decimal(d.discountTotal).isZero() ? eur(0) : `-${eur(d.discountTotal)}`],
+        ['Total líquido', eur(d.netTotal)],
+        ['IVA', eur(d.taxTotal)],
+      ];
+      for (const [k, v] of fin) {
+        doc.font('Helvetica').fontSize(8.5).fillColor('#3c4449').text(k, 336, fy);
+        doc.font('Helvetica-Bold').fillColor(INK).text(v, 420, fy, { width: 129, align: 'right' });
+        fy += 13;
+      }
+      fy += 2;
+      this.totalBox(doc, 330, fy, 225, 30);
+      const totLabel = receivable && !['FR', 'NC'].includes(d.documentType) ? 'TOTAL A PAGAR' : d.documentType === 'NC' ? 'TOTAL A CREDITAR' : 'TOTAL';
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(8.5)
+        .text(totLabel, 338, fy + 11, { lineBreak: false });
+      doc.fontSize(15).text(eur(d.grossTotal), 400, fy + 7, { width: 149, align: 'right', lineBreak: false });
+
+      // ── instruções de pagamento e observações ──
+      if (payH) {
+        if (showPay && bank) {
+          doc.font('Helvetica-Bold').fontSize(7.5).fillColor(T.dark).text('INSTRUÇÕES DE PAGAMENTO', 40, payTop);
+          doc
+            .font('Helvetica-Bold')
+            .fontSize(9)
+            .fillColor(INK)
+            .text([d.documentType === 'FR' ? 'Pago' : 'Transferência bancária', bank.name].filter(Boolean).join('  ·  '), 40, payTop + 11, { width: 270, lineBreak: false });
+          doc.font('Helvetica').fontSize(8).fillColor('#3c4449');
+          const pl = [`IBAN: ${bank.iban}`, bank.swift ? `BIC/SWIFT: ${bank.swift}` : '', `Referência: ${d.fullNumber}`].filter(Boolean);
+          pl.forEach((l, i) => doc.text(l, 40, payTop + 24 + i * 10, { width: 270, lineBreak: false }));
+        }
+        if (notes.length) {
+          doc.font('Helvetica-Bold').fontSize(7.5).fillColor(T.dark).text('OBSERVAÇÕES', 330, payTop);
+          doc
+            .font('Helvetica')
+            .fontSize(8)
+            .fillColor('#3c4449')
+            .text(notes.join('\n'), 330, payTop + 11, { width: 225, height: payH - 12, ellipsis: true });
+        }
+      }
+
+      // ── textos legais completos (bens colocados à disposição e RGPD) ──
+      doc
+        .moveTo(40, legalTop - 5)
+        .lineTo(555, legalTop - 5)
+        .lineWidth(1)
+        .strokeColor(T.dark)
+        .stroke();
+      let gy = legalTop;
+      for (const p of legal) {
+        doc
+          .font(p.bold ? 'Helvetica-Bold' : 'Helvetica')
+          .fontSize(7)
+          .fillColor(p.bold ? INK : '#4a5257')
+          .text(p.text, 40, gy, { width: 515 });
+        gy = doc.y + 3;
+      }
+
+      if (d.status === 'A') {
+        doc
+          .save()
+          .rotate(-30, { origin: [300, 420] })
+          .fillColor('#e3066a')
+          .opacity(0.18)
+          .font('Helvetica-Bold')
+          .fontSize(90)
+          .text('ANULADO', 60, 380)
+          .restore();
+        doc.opacity(1);
+      }
+
+      // ── rodapé de todas as páginas: certificação, empresa e página ──
+      const hashText = company.isSandbox
+        ? TRAINING_TEXT
+        : imported
+          ? 'Documento emitido noutro programa e importado como histórico — esta cópia não substitui o original nem tem valor fiscal'
+          : certificationText(d.hash);
+      const range = doc.bufferedPageRange();
+      for (let i = range.start; i < range.start + range.count; i++) {
+        doc.switchToPage(i);
+        if (company.isSandbox) trainingMark(doc);
+        const bottom = doc.page.margins.bottom;
+        doc.page.margins.bottom = 0;
+        doc.font('Helvetica').fontSize(7.2).fillColor(GREY).text(hashText, 40, 790, { width: 515, lineBreak: false });
+        doc.font('Helvetica-Bold').fontSize(6.8).fillColor(GREY);
+        doc.text(`${company.name.toUpperCase()}  /  ${title.toUpperCase()} ${d.fullNumber}`, 40, 806, { width: 380, lineBreak: false });
+        doc.text(`PÁGINA ${i + 1} / ${range.count}`, 455, 806, { width: 100, align: 'right', lineBreak: false });
+        doc.page.margins.bottom = bottom;
+      }
     });
   }
 

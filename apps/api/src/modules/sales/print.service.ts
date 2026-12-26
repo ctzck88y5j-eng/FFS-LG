@@ -7,7 +7,7 @@ import { type Database, InjectDb } from '../../database/database.module';
 import { documents, receipts } from '../../database/schema';
 import { CompaniesService } from '../../core/companies';
 import { DocumentsService } from './documents.service';
-import { PdfService } from './pdf.service';
+import { type DocExtras, PdfService } from './pdf.service';
 import { ReceiptsService } from './receipts.service';
 import { DEFAULT_COPIES, loadSalesSettings } from './sales-settings';
 
@@ -70,9 +70,21 @@ export class PrintService {
     const labels = await this.labels(companyId, d.documentType, copy);
     const reprint = (await this.mark('document', id)) && !(d as { imported?: boolean }).imported;
     const parts: Buffer[] = [];
-    for (const l of labels) parts.push(await this.pdf.document(company, d, reprint ? `${l} · ${REPRINT}` : l));
+    const extra = await this.docExtras(companyId, id);
+    for (const l of labels) parts.push(await this.pdf.document(company, d, reprint ? `${l} · ${REPRINT}` : l, extra));
     await this.audit.log({ companyId, userId, action: 'PRINT', entity: 'document', entityId: id, data: { copies: labels, reprint } });
     return { buf: await this.merge(parts), doc: d };
+  }
+
+  /** Peso bruto dos artigos e conta bancária principal, para a impressão */
+  private async docExtras(companyId: string, id: string): Promise<DocExtras> {
+    const r = await this.db.execute(sql`
+      select (select coalesce(sum(l.quantity * l.unit_factor * p.weight_kg), 0)::text from document_lines l join products p on p.id = l.product_id
+                where l.document_id = ${id}) as "weightKg",
+             (select json_build_object('name', a.name, 'iban', a.iban, 'swift', a.swift) from treasury_accounts a
+                where a.company_id = ${companyId} and a.type = 'BANK' and a.active and a.iban <> '' order by a.is_default desc, a.code limit 1) as bank`);
+    const row = (r.rows[0] ?? {}) as DocExtras;
+    return { weightKg: row.weightKg ?? '0', bank: row.bank ?? null };
   }
 
   async receipt(companyId: string, userId: string | null, id: string, copy?: string) {
