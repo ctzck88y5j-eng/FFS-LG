@@ -54,7 +54,23 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     const msg = Array.isArray(data?.message) ? data.message.join('; ') : (data?.message ?? res.statusText);
     throw new ApiError(msg, res.status);
   }
+  if (opts.method && opts.method !== 'GET') announceChange();
   return data as T;
+}
+
+/**
+ * Várias janelas do programa: o que se grava numa fica logo efetivo nas outras.
+ * Cada gravação avisa as outras janelas, que voltam a ler os dados que estão a mostrar.
+ */
+const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('erp-dados') : null;
+function announceChange() {
+  channel?.postMessage({ at: Date.now() });
+  window.dispatchEvent(new Event('erp:changed'));
+}
+export function onDataChanged(fn: () => void) {
+  const h = () => fn();
+  channel?.addEventListener('message', h);
+  return () => channel?.removeEventListener('message', h);
 }
 
 export const get = <T = any>(path: string) => api<T>(path);

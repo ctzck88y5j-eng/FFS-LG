@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { get, openFile, post, put, qs } from '../lib/api';
+import { get, onDataChanged, openFile, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { EffectsView, type Simulation } from '../components/Effects';
 import { siteAddress, useSites } from '../components/CustomerSites';
@@ -286,7 +286,7 @@ export function DocumentForm() {
   }, []); // eslint-disable-line
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-  // Ao voltar a esta janela (ex.: depois de lançar uma fatura de fornecedor noutra), atualiza o stock dos artigos das linhas
+  // Gravou-se noutra janela (ex.: fatura de fornecedor) ou voltou-se a esta: atualiza o stock dos artigos das linhas
   useEffect(() => {
     const refresh = async () => {
       if (document.visibilityState !== 'visible') return;
@@ -298,9 +298,11 @@ export function DocumentForm() {
     };
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('focus', refresh);
+    const off = onDataChanged(refresh);
     return () => {
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('focus', refresh);
+      off();
     };
   }, [lines]);
   // Oferta: nova linha do mesmo artigo, logo abaixo, a 100% de desconto
