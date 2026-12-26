@@ -34,7 +34,7 @@ import {
   stockReservations,
 } from '../../database/schema';
 import { InventoryService } from '../inventory/inventory.service';
-import { TreasuryService } from '../treasury/treasury.service';
+import { type ChequeInput, TreasuryService } from '../treasury/treasury.service';
 import { buildAtcud, buildFullNumber } from './fiscal/atcud';
 import { DELIVERY_STATUS, DOCUMENT_TYPES, type DocumentType, FINAL_CONSUMER_TAX_ID, FS_LIMIT, isMovement, PAYMENT_METHODS } from './fiscal/document-types';
 import { buildQrCodeString } from './fiscal/qrcode';
@@ -93,8 +93,10 @@ export interface IssueDocumentInput {
   returnToStock?: boolean;
   /** NC a partir de uma guia de devolução do cliente: o stock já entrou com a guia */
   sourceGuideId?: string;
-  /** FR/FS: conta de tesouraria onde entra o valor */
+  /** FR/FS: conta de tesouraria onde entra o valor (banco da transferência / Multibanco) */
   accountId?: string | null;
+  /** FR/FS pagas com cheque: banco, número e data */
+  cheque?: ChequeInput | null;
   // documentos de transporte
   shipFrom?: ShipAddress | null;
   shipTo?: ShipAddress | null;
@@ -447,6 +449,12 @@ export class DocumentsService {
       if (info.paid) {
         paymentMethod = input.paymentMethod || 'NU';
         if (!PAYMENT_METHODS[paymentMethod]) throw bad('Meio de pagamento inválido');
+        // cartões passam a Multibanco; numerário e cheques entram na caixa
+        const pay = await this.treasury.paymentAccount(tx, ctx.companyId, paymentMethod, input.accountId);
+        paymentMethod = pay.method;
+        input.accountId = pay.accountId;
+        if (paymentMethod === 'CH' && (!input.cheque?.bank?.trim() || !input.cheque?.number?.trim() || !input.cheque?.date))
+          throw bad('Indique o banco, o número e a data do cheque');
       }
 
       // Linhas
@@ -846,7 +854,7 @@ export class DocumentsService {
 
       // Tesouraria: documentos pagos no ato
       if (info.paid) {
-        await this.treasury.record(tx, {
+        const mv = await this.treasury.record(tx, {
           companyId: ctx.companyId,
           date,
           amount: totals.grossTotal,
@@ -859,6 +867,19 @@ export class DocumentsService {
           category: 'Vendas a pronto',
           userId: user.id,
         });
+        if (paymentMethod === 'CH')
+          await this.treasury.registerCheque(tx, {
+            companyId: ctx.companyId,
+            originType: 'SALE',
+            originId: doc.id,
+            originNumber: fullNumber,
+            movementId: mv?.id,
+            customerId: input.customerId ?? null,
+            customerName: recipient.name,
+            amount: totals.grossTotal,
+            receivedDate: date,
+            cheque: input.cheque,
+          });
       }
 
       await this.audit.log({ companyId: ctx.companyId, userId: user.id, action: 'ISSUE', entity: 'document', entityId: doc.id, data: { fullNumber, grossTotal: grossStr } }, tx);

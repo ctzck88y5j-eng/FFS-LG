@@ -3649,3 +3649,11 @@ pre.xml {
 tr.row-total td {
   background: var(--surface-2, #f4f5ef);
 }
+
+/* cheques que já podem ser depositados */
+tr.row-due td {
+  background: #fff7e0;
+}
+.text-warn {
+  color: var(--amber, #b7791f);
+}

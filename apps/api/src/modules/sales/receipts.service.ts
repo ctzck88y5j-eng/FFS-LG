@@ -7,9 +7,9 @@ import { bad, notFound } from '../../common/errors';
 import { dec, s2, todayIso } from '../../common/util';
 import { config } from '../../config';
 import { type Database, InjectDb, type Tx, withTx } from '../../database/database.module';
-import { customerCreditMoves, customerCredits, customers, documents, documentSeries, receiptLines, receipts } from '../../database/schema';
+import { customerCreditMoves, customerCredits, customers, documents, documentSeries, receiptLines, receipts, cheques, treasuryAccounts } from '../../database/schema';
 import { buildAtcud, buildFullNumber } from './fiscal/atcud';
-import { TreasuryService } from '../treasury/treasury.service';
+import { type ChequeInput, TreasuryService } from '../treasury/treasury.service';
 import { FINAL_CONSUMER_TAX_ID, PAYMENT_METHODS } from './fiscal/document-types';
 
 export interface IssueReceiptInput {
@@ -19,6 +19,8 @@ export interface IssueReceiptInput {
   paymentMethod: string;
   /** Conta de tesouraria onde entra o valor (por omissão: caixa para numerário, banco para os restantes) */
   accountId?: string | null;
+  /** Cheque: banco, número e data (se for posterior, fica em carteira como pré-datado) */
+  cheque?: ChequeInput | null;
   notes?: string;
   lines: Array<{ documentId: string; amount: string }>;
   /**
@@ -86,7 +88,11 @@ export class ReceiptsService {
       .where(and(eq(customerCreditMoves.receiptId, id), eq(customerCreditMoves.kind, 'USE')));
     /** Dinheiro efetivamente recebido: liquidado − compensado + excesso */
     const received = dec(r.amount).minus(r.creditUsed).plus(r.excessAmount);
-    return { ...r, lines, received: s2(received), credit: credit ?? null, creditsUsed };
+    const [cheque] = await tx.select().from(cheques).where(eq(cheques.originId, id));
+    const [account] = r.accountId
+      ? await tx.select({ code: treasuryAccounts.code, name: treasuryAccounts.name }).from(treasuryAccounts).where(eq(treasuryAccounts.id, r.accountId))
+      : [];
+    return { ...r, lines, received: s2(received), credit: credit ?? null, creditsUsed, cheque: cheque ?? null, account: account ?? null };
   }
 
   // ───── créditos do cliente (valores recebidos a mais) ─────
@@ -305,6 +311,10 @@ export class ReceiptsService {
       if (cash.isZero() && input.paymentMethod !== 'CS') input.paymentMethod = 'CS';
       if (cash.gt(0) && input.paymentMethod === 'CS') throw bad('Indique o meio de pagamento do valor recebido');
       if (excess.gt(0) && creditUsed.gt(0)) throw bad('Não pode usar créditos anteriores e deixar novo crédito no mesmo recibo');
+      // cartões passam a Multibanco; transferência e Multibanco com o banco; numerário e cheques na caixa
+      const pay = cash.gt(0) ? await this.treasury.paymentAccount(tx, ctx.companyId, input.paymentMethod, input.accountId) : { method: input.paymentMethod, accountId: null };
+      input.paymentMethod = pay.method;
+      if (pay.method === 'CH' && (!input.cheque?.bank?.trim() || !input.cheque?.number?.trim() || !input.cheque?.date)) throw bad('Indique o banco, o número e a data do cheque');
 
       const number = series.nextNumber;
       const fullNumber = buildFullNumber('RC', series.code, number);
@@ -325,6 +335,7 @@ export class ReceiptsService {
           customerName: customer.name,
           customerTaxId: customer.taxId || FINAL_CONSUMER_TAX_ID,
           paymentMethod: input.paymentMethod,
+          accountId: pay.accountId,
           amount: s2(total),
           excessAmount: s2(excess),
           creditUsed: s2(creditUsed),
@@ -371,19 +382,32 @@ export class ReceiptsService {
         .update(documentSeries)
         .set({ nextNumber: number + 1, lastDate: date, lastSystemEntry: systemEntryDate })
         .where(eq(documentSeries.id, series.id));
-      await this.treasury.record(tx, {
+      const mv = await this.treasury.record(tx, {
         companyId: ctx.companyId,
         date,
         amount: cash,
-        description: `${fullNumber} · ${customer.name}${excess.gt(0) ? ` (inclui ${excess.toFixed(2)} € a crédito)` : ''}`,
+        description: `${fullNumber} · ${customer.name}${input.paymentMethod === 'CH' ? ` · cheque ${input.cheque!.number.trim()}` : ''}${excess.gt(0) ? ` (inclui ${excess.toFixed(2)} € a crédito)` : ''}`,
         paymentMethod: input.paymentMethod,
-        accountId: input.accountId,
+        accountId: pay.accountId,
         originType: 'RECEIPT',
         originId: r.id,
         reference: fullNumber,
         category: 'Recebimento de clientes',
         userId: user.id,
       });
+      if (input.paymentMethod === 'CH' && cash.gt(0))
+        await this.treasury.registerCheque(tx, {
+          companyId: ctx.companyId,
+          originType: 'RECEIPT',
+          originId: r.id,
+          originNumber: fullNumber,
+          movementId: mv?.id,
+          customerId: customer.id,
+          customerName: customer.name,
+          amount: cash,
+          receivedDate: date,
+          cheque: input.cheque,
+        });
       await this.audit.log(
         {
           companyId: ctx.companyId,

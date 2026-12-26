@@ -54,9 +54,9 @@ export const dmyhm = (v?: string | null) => (v ? toDate(v).toLocaleString('pt-PT
 export const localDateTime = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 export const PAYMENT: Record<string, string> = {
   NU: 'Numerário',
-  CC: 'Cartão de crédito',
-  CD: 'Cartão de débito',
-  MB: 'Referência MB / MB Way',
+  CC: 'Cartão de crédito (Multibanco)',
+  CD: 'Cartão de débito (Multibanco)',
+  MB: 'Multibanco',
   TB: 'Transferência bancária',
   CH: 'Cheque',
   CS: 'Compensação de saldos',

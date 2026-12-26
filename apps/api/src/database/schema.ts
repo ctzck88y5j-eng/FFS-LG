@@ -1071,6 +1071,8 @@ export const receipts = pgTable(
     customerName: varchar('customer_name', { length: 200 }).notNull(),
     customerTaxId: varchar('customer_tax_id', { length: 20 }).notNull(),
     paymentMethod: varchar('payment_method', { length: 2 }).notNull().default('NU'),
+    /** Conta de tesouraria onde entrou o valor (banco da transferência / Multibanco; caixa no numerário e cheques) */
+    accountId: uuid('account_id'),
     amount: money('amount'),
     /** Valor recebido a mais (fica como crédito do cliente em conta corrente, sem IVA) */
     excessAmount: money('excess_amount'),
@@ -1573,11 +1575,72 @@ export const treasuryMovements = pgTable(
     originId: uuid('origin_id'),
     reference: varchar('reference', { length: 100 }).notNull().default(''),
     transferId: uuid('transfer_id'),
+    /** Folha de caixa / depósito em que este numerário ou cheque foi depositado */
+    depositId: uuid('deposit_id'),
     reconciled: boolean('reconciled').notNull().default(false),
     createdBy: uuid('created_by'),
     createdAt: createdAt(),
   },
   (t) => [index('treasury_mov_account_idx').on(t.accountId, t.date), index('treasury_mov_origin_idx').on(t.originType, t.originId)],
+);
+
+/**
+ * Cheques recebidos de clientes. Estado: C em carteira (a depositar; pré-datado se a data do cheque for futura),
+ * D depositado, A anulado (recibo ou fatura anulados).
+ */
+export const cheques = pgTable(
+  'cheques',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    originType: varchar('origin_type', { length: 10 }).notNull(),
+    originId: uuid('origin_id').notNull(),
+    originNumber: varchar('origin_number', { length: 60 }).notNull().default(''),
+    movementId: uuid('movement_id'),
+    customerId: uuid('customer_id'),
+    customerName: varchar('customer_name', { length: 200 }).notNull().default(''),
+    bank: varchar('bank', { length: 100 }).notNull(),
+    number: varchar('number', { length: 40 }).notNull(),
+    chequeDate: date('cheque_date').notNull(),
+    receivedDate: date('received_date').notNull(),
+    amount: money('amount'),
+    status: varchar('status', { length: 1 }).notNull().default('C'),
+    depositId: uuid('deposit_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('cheques_status_idx').on(t.companyId, t.status, t.chequeDate), index('cheques_origin_idx').on(t.originId)],
+);
+
+/** Folhas de caixa para depósito: numerário e cheques levados ao banco */
+export const cashDeposits = pgTable(
+  'cash_deposits',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    fullNumber: varchar('full_number', { length: 30 }).notNull(),
+    date: date('date').notNull(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => treasuryAccounts.id),
+    cashAccountId: uuid('cash_account_id')
+      .notNull()
+      .references(() => treasuryAccounts.id),
+    cashAmount: money('cash_amount'),
+    chequesAmount: money('cheques_amount'),
+    total: money('total'),
+    status: varchar('status', { length: 1 }).notNull().default('N'),
+    bankReference: varchar('bank_reference', { length: 100 }).notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('cash_deposits_number_uq').on(t.companyId, t.fullNumber)],
 );
 
 /** Linhas de extrato bancário importadas, para conciliação */

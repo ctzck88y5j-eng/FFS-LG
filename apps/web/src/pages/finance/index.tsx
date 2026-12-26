@@ -34,6 +34,9 @@ const Accounts = lazyNamed(mTreasury, 'Accounts');
 const Forecast = lazyNamed(mTreasury, 'Forecast');
 const Movements = lazyNamed(mTreasury, 'Movements');
 const Reconciliation = lazyNamed(mTreasury, 'Reconciliation');
+const mDeposits = () => import('../treasury/Deposits');
+const DepositSheet = lazyNamed(mDeposits, 'DepositSheet');
+const Cheques = lazyNamed(mDeposits, 'Cheques');
 const mAccounting = () => import('./Accounting');
 const BalanceSheet = lazyNamed(mAccounting, 'BalanceSheet');
 const ChartOfAccounts = lazyNamed(mAccounting, 'ChartOfAccounts');
@@ -153,6 +156,24 @@ export const FINANCE: Group[] = [
           </Titled>
         ),
         role: M,
+      },
+      {
+        path: 'tesouraria/deposito',
+        label: '🧾 Folha de caixa e depósitos',
+        element: (
+          <Titled title="🧾 Folha de caixa e depósitos" sub="Numerário e cheques do dia a levar ao banco; o depósito passa os valores da caixa para a conta bancária">
+            {<DepositSheet />}
+          </Titled>
+        ),
+      },
+      {
+        path: 'tesouraria/cheques',
+        label: '📝 Cheques em carteira',
+        element: (
+          <Titled title="📝 Cheques em carteira" sub="Cheques recebidos de clientes: a depositar, pré-datados e depositados">
+            {<Cheques />}
+          </Titled>
+        ),
       },
       { path: 'tesouraria/movimentos', label: '↔️ Movimentos', element: <Titled title="↔️ Movimentos de tesouraria">{<Movements />}</Titled>, role: M },
       { path: 'tesouraria/conciliacao', label: '✅ Reconciliação bancária', element: <Titled title="✅ Reconciliação bancária">{<Reconciliation />}</Titled>, role: M },

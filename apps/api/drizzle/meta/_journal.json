@@ -351,6 +351,13 @@
       "when": 1797906503291,
       "tag": "0049_target_goals",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797906504291,
+      "tag": "0050_cheques_deposits",
+      "breakpoints": true
     }
   ]
 }

@@ -26,6 +26,12 @@ class LineDto {
   @IsOptional() @IsUUID() originLineId?: string;
 }
 
+class ChequeDto {
+  @IsString() @MaxLength(100) bank: string;
+  @IsString() @MaxLength(40) number: string;
+  @IsDateString() date: string;
+}
+
 class ShipAddressDto {
   @IsOptional() @IsString() @MaxLength(200) address?: string;
   @IsOptional() @IsString() @MaxLength(20) postalCode?: string;
@@ -41,6 +47,7 @@ class IssueDocumentDto {
   @IsOptional() @IsUUID() customerId?: string | null;
   @IsOptional() @IsUUID() supplierId?: string | null;
   @IsOptional() @IsUUID() accountId?: string | null;
+  @IsOptional() @ValidateNested() @Type(() => ChequeDto) cheque?: ChequeDto | null;
   @IsOptional() @ValidateNested() @Type(() => ShipAddressDto) shipFrom?: ShipAddressDto | null;
   @IsOptional() @ValidateNested() @Type(() => ShipAddressDto) shipTo?: ShipAddressDto | null;
   @IsOptional() @IsDateString() movementStartTime?: string | null;
@@ -89,6 +96,7 @@ class IssueReceiptDto {
   @IsOptional() @IsDateString() date?: string;
   @IsIn(Object.keys(PAYMENT_METHODS)) paymentMethod: string;
   @IsOptional() @IsUUID() accountId?: string | null;
+  @IsOptional() @ValidateNested() @Type(() => ChequeDto) cheque?: ChequeDto | null;
   @IsOptional() @IsString() notes?: string;
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => ReceiptLineDto) lines: ReceiptLineDto[];
   /** Valor recebido a mais: fica como crédito do cliente */

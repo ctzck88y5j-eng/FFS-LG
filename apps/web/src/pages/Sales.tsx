@@ -7,6 +7,7 @@ import { useAuth } from '../lib/auth';
 import { EffectsView, type Simulation } from '../components/Effects';
 import { siteAddress, useSites } from '../components/CustomerSites';
 import { fmtKg, LoadMeter } from '../components/Load';
+import { emptyPay, PaymentFields, payMissing, payPayload, type PayState } from '../components/Payment';
 import { DELIVERY, DOC_NAMES, dmy, dmyhm, eur, localDateTime, MOVEMENT_TYPES, n2, PAYMENT, qty, STATUS, today } from '../lib/format';
 import {
   Badge,
@@ -189,6 +190,7 @@ export function DocumentForm() {
   const [salespersonId, setSalespersonId] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('NU');
+  const [pay, setPay] = useState<PayState>(emptyPay());
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [customerOrderRef, setCustomerOrderRef] = useState('');
@@ -416,6 +418,8 @@ export function DocumentForm() {
     if (!customer && type !== 'GA' && !(type === 'GD' && !custReturn)) throw new Error('Escolha o cliente');
     if (type === 'GD' && !custReturn && !supplier) throw new Error('Escolha o fornecedor');
     if (custReturn && !origin) throw new Error('Escolha a fatura do cliente');
+    const payMiss = paid ? payMissing(paymentMethod, { ...pay, chequeDate: pay.chequeDate || date }) : null;
+    if (payMiss) throw new Error(payMiss);
     if (custReturn) {
       const over = lines.find((l) => l.maxQty != null && Number(l.quantity) > l.maxQty);
       if (over) throw new Error(`${over.code}: só pode devolver até ${over.maxQty}`);
@@ -441,6 +445,7 @@ export function DocumentForm() {
       originDocumentId: origin?.id,
       reason: reason || undefined,
       paymentMethod: paid ? paymentMethod : undefined,
+      ...(paid ? payPayload(paymentMethod, { ...pay, chequeDate: pay.chequeDate || date }) : {}),
       notes: notes || undefined,
       customerOrderRef: customerOrderRef.trim() || undefined,
       dueDate: ['FT', 'ND'].includes(type) && dueDate ? dueDate : undefined,
@@ -651,17 +656,7 @@ export function DocumentForm() {
               ))}
             </select>
           </Field>
-          {paid && (
-            <Field label="Meio de pagamento">
-              <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
-                {Object.entries(PAYMENT).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          )}
+          {paid && <PaymentFields method={paymentMethod} onMethod={setPaymentMethod} pay={{ ...pay, chequeDate: pay.chequeDate || date }} onPay={setPay} date={date} />}
           {custReturn ? (
             <Field label="Fatura do cliente (documento de origem)" className="span-2">
               <OriginPicker customerId={customer?.id} type={type} value={origin} onChange={pickReturnInvoice} />
@@ -1454,7 +1449,9 @@ export function Receipts() {
           }
         >
           <p>
-            {view.customerName} · {dmy(view.date)} · {PAYMENT[view.paymentMethod]} · ATCUD {view.atcud}
+            {view.customerName} · {dmy(view.date)} · {PAYMENT[view.paymentMethod]}
+            {view.account && ['TB', 'MB'].includes(view.paymentMethod) ? ` · ${view.account.name}` : ''}
+            {view.cheque ? ` · cheque n.º ${view.cheque.number} (${view.cheque.bank}, ${dmy(view.cheque.chequeDate)})` : ''} · ATCUD {view.atcud}
           </p>
           <DataTable
             rows={view.lines}
@@ -1480,6 +1477,7 @@ export function ReceiptForm({ initialCustomer, initialDocs, onClose }: { initial
   const { run, busy } = useAction();
   const [customer, setCustomer] = useState<CustomerRef | null>(null);
   const [method, setMethod] = useState('TB');
+  const [pay, setPay] = useState<PayState>(emptyPay());
   const [date, setDate] = useState(today());
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -1535,9 +1533,13 @@ export function ReceiptForm({ initialCustomer, initialDocs, onClose }: { initial
           disabled={busy || !customer || total <= 0 || excess < 0}
           onClick={() =>
             run(async () => {
+              const p = { ...pay, chequeDate: pay.chequeDate || date };
+              const miss = got > 0 ? payMissing(method, p) : null;
+              if (miss) throw new Error(miss);
               await post('/receipts', {
                 customerId: customer!.id,
                 paymentMethod: method,
+                ...(got > 0 ? payPayload(method, p) : {}),
                 date,
                 lines: Object.entries(amounts)
                   .filter(([, v]) => Number(v) !== 0)
@@ -1562,18 +1564,10 @@ export function ReceiptForm({ initialCustomer, initialDocs, onClose }: { initial
         <Field label="Data">
           <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
         </Field>
-        <Field label="Meio de pagamento">
-          <select value={method} onChange={(e) => setMethod(e.target.value)}>
-            {Object.entries(PAYMENT).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </Field>
         <Field label="Valor recebido €">
           <input inputMode="decimal" value={received ?? due.toFixed(2)} onChange={(e) => setReceived(e.target.value)} onFocus={(e) => e.target.select()} />
         </Field>
+        <PaymentFields method={method} onMethod={setMethod} pay={{ ...pay, chequeDate: pay.chequeDate || date }} onPay={setPay} date={date} />
       </div>
       {creditAvail > 0 && (
         <label className="row mt" style={{ gap: 8 }}>

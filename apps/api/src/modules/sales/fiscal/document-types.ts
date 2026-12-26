@@ -51,7 +51,7 @@ export const PAYMENT_METHODS: Record<string, string> = {
   NU: 'Numerário',
   CC: 'Cartão de crédito',
   CD: 'Cartão de débito',
-  MB: 'Referência MB / MB Way',
+  MB: 'Multibanco (cartão, MB Way, referência MB)',
   TB: 'Transferência bancária',
   CH: 'Cheque',
   CS: 'Compensação de saldos (encontro de contas)',

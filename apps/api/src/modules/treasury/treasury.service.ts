@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { bad, notFound } from '../../common/errors';
 import { addDays, dec, likePattern, s2, todayIso } from '../../common/util';
 import { type Database, InjectDb, type Tx } from '../../database/database.module';
-import { bankStatementLines, documents, payrollRuns, purchaseDocuments, treasuryAccounts, treasuryMovements } from '../../database/schema';
+import { bankStatementLines, cashDeposits, cheques, documents, payrollRuns, purchaseDocuments, treasuryAccounts, treasuryMovements } from '../../database/schema';
 import { parseCsv, parseNumber } from '../master-data/import';
 
 export type TreasuryOrigin = 'RECEIPT' | 'CUSTOMER_CREDIT' | 'SALE' | 'SUPPLIER_PAYMENT' | 'PAYROLL' | 'TRANSFER' | 'MANUAL' | 'STATEMENT' | 'LOAN';
@@ -23,6 +23,23 @@ export interface RecordInput {
   reference?: string;
   category?: string;
   userId?: string | null;
+}
+
+/** Dados de um cheque recebido */
+export interface ChequeInput {
+  bank: string;
+  number: string;
+  date: string;
+}
+
+export interface DepositInput {
+  date?: string;
+  /** Banco onde se deposita */
+  accountId: string;
+  movementIds?: string[];
+  chequeIds?: string[];
+  bankReference?: string;
+  notes?: string;
 }
 
 export interface AccountDto {
@@ -112,6 +129,55 @@ export class TreasuryService {
     });
   }
 
+  /**
+   * Meio e conta de um recebimento: cartões passam a Multibanco (MB); numerário e cheques entram na caixa
+   * (os cheques ficam em carteira até ao depósito); transferência e Multibanco entram no banco indicado.
+   */
+  async paymentAccount(tx: Tx, companyId: string, method: string, accountId?: string | null) {
+    const m = method === 'CC' || method === 'CD' ? 'MB' : method;
+    if (m === 'NU' || m === 'CH') return { method: m, accountId: (await this.accountFor(tx, companyId, 'NU')).id };
+    if ((m === 'TB' || m === 'MB') && accountId) {
+      const a = await this.getAccount(companyId, accountId, tx);
+      if (a.type !== 'BANK' || !a.active) throw bad(`Escolha um banco ativo para ${m === 'TB' ? 'a transferência' : 'o Multibanco'}`);
+    }
+    return { method: m, accountId: accountId ?? null };
+  }
+
+  /** Regista um cheque recebido (fica em carteira até entrar numa folha de depósito) */
+  async registerCheque(
+    tx: Tx,
+    c: {
+      companyId: string;
+      originType: 'RECEIPT' | 'SALE';
+      originId: string;
+      originNumber: string;
+      movementId?: string | null;
+      customerId?: string | null;
+      customerName: string;
+      amount: Decimal.Value;
+      receivedDate: string;
+      cheque?: ChequeInput | null;
+    },
+  ) {
+    const q = c.cheque;
+    if (!q?.bank?.trim() || !q.number?.trim() || !q.date) throw bad('Indique o banco, o número e a data do cheque');
+    if (q.date < addDays(c.receivedDate, -180)) throw bad('A data do cheque tem mais de 6 meses: o cheque já não pode ser apresentado');
+    await tx.insert(cheques).values({
+      companyId: c.companyId,
+      originType: c.originType,
+      originId: c.originId,
+      originNumber: c.originNumber,
+      movementId: c.movementId ?? null,
+      customerId: c.customerId ?? null,
+      customerName: c.customerName.slice(0, 200),
+      bank: q.bank.trim().slice(0, 100),
+      number: q.number.trim().slice(0, 40),
+      chequeDate: q.date,
+      receivedDate: c.receivedDate,
+      amount: s2(dec(c.amount)),
+    });
+  }
+
   /** Conta a usar por omissão: numerário → caixa; restantes → banco predefinido. */
   async accountFor(tx: Tx, companyId: string, paymentMethod?: string | null) {
     const rows = (await this.ensureAccounts(tx, companyId)).filter((a) => a.active);
@@ -133,7 +199,9 @@ export class TreasuryService {
     if (amount.isZero()) return null;
     // compensação de saldos (encontro de contas): não movimenta dinheiro
     if (m.paymentMethod === 'CS') return null;
-    const account = m.accountId ? await this.getAccount(m.companyId, m.accountId, tx) : await this.accountFor(tx, m.companyId, m.paymentMethod);
+    // cheques recebidos ficam na caixa (em carteira) até serem depositados
+    const method = m.paymentMethod === 'CH' && amount.gt(0) ? 'NU' : m.paymentMethod;
+    const account = m.accountId ? await this.getAccount(m.companyId, m.accountId, tx) : await this.accountFor(tx, m.companyId, method);
     const [row] = await tx
       .insert(treasuryMovements)
       .values({
@@ -162,6 +230,16 @@ export class TreasuryService {
       .select()
       .from(treasuryMovements)
       .where(and(eq(treasuryMovements.companyId, companyId), eq(treasuryMovements.originType, originType), eq(treasuryMovements.originId, originId)));
+    const dep = rows.find((r) => r.depositId);
+    if (dep) {
+      const [d] = await tx.select({ n: cashDeposits.fullNumber }).from(cashDeposits).where(eq(cashDeposits.id, dep.depositId!));
+      throw bad(`Este valor já foi depositado (folha de depósito ${d?.n ?? ''}): anule primeiro o depósito`);
+    }
+    // cheque em carteira deste documento fica anulado
+    await tx
+      .update(cheques)
+      .set({ status: 'A' })
+      .where(and(eq(cheques.companyId, companyId), eq(cheques.originId, originId), eq(cheques.status, 'C')));
     for (const r of rows) {
       if (!r.reconciled) {
         await tx.update(bankStatementLines).set({ matchedMovementId: null }).where(eq(bankStatementLines.matchedMovementId, r.id));
@@ -224,6 +302,7 @@ export class TreasuryService {
       if (!m) throw notFound('Movimento');
       if (!['MANUAL', 'STATEMENT', 'TRANSFER'].includes(m.originType)) throw bad('Este movimento resulta de um documento: anule o documento de origem');
       if (m.reconciled) throw bad('Movimento conciliado: desfaça primeiro a conciliação');
+      if (m.originType === 'TRANSFER' && m.originId) throw bad('Movimento de uma folha de depósito: anule o depósito em Tesouraria › Folha de caixa e depósitos');
       const ids = m.transferId
         ? (await tx.select({ id: treasuryMovements.id }).from(treasuryMovements).where(eq(treasuryMovements.transferId, m.transferId))).map((r) => r.id)
         : [m.id];
@@ -448,6 +527,207 @@ export class TreasuryService {
    * − pagamentos a fornecedores (por vencimento) − salários (último processamento, no fim de cada mês).
    * Valores vencidos entram na semana corrente.
    */
+  // ───────────── cheques em carteira e folhas de depósito ─────────────
+
+  /** Cheques recebidos: em carteira (C), depositados (D), anulados (A) ou todos */
+  async cheques(companyId: string, status = 'C') {
+    const conds: SQL[] = [eq(cheques.companyId, companyId)];
+    if (status !== 'ALL') conds.push(eq(cheques.status, status));
+    return this.db
+      .select({ c: cheques, depositNumber: cashDeposits.fullNumber })
+      .from(cheques)
+      .leftJoin(cashDeposits, eq(cashDeposits.id, cheques.depositId))
+      .where(and(...conds))
+      .orderBy(asc(cheques.chequeDate), asc(cheques.createdAt))
+      .limit(2000)
+      .then((rows) => rows.map((r) => ({ ...r.c, depositNumber: r.depositNumber })));
+  }
+
+  /**
+   * Folha de caixa de um dia: numerário recebido e ainda não depositado, cheques do dia e cheques em carteira
+   * com data até esse dia (os pré-datados aparecem à parte, só para informação).
+   */
+  async depositSheet(companyId: string, date = todayIso(), cashAccountId?: string) {
+    const accs = (await this.ensureAccounts(this.db, companyId)).filter((a) => a.active);
+    const cash = accs.find((a) => a.id === cashAccountId) ?? accs.find((a) => a.type === 'CASH');
+    if (!cash) throw bad('Não existe nenhuma conta de caixa');
+    const money = await this.db
+      .select()
+      .from(treasuryMovements)
+      .where(
+        and(
+          eq(treasuryMovements.companyId, companyId),
+          eq(treasuryMovements.accountId, cash.id),
+          eq(treasuryMovements.paymentMethod, 'NU'),
+          isNull(treasuryMovements.depositId),
+          sql`${treasuryMovements.amount} > 0`,
+          lte(treasuryMovements.date, date),
+          inArray(treasuryMovements.originType, ['RECEIPT', 'SALE']),
+        ),
+      )
+      .orderBy(asc(treasuryMovements.date), asc(treasuryMovements.createdAt));
+    const all = await this.cheques(companyId, 'C');
+    return {
+      date,
+      cashAccount: { id: cash.id, code: cash.code, name: cash.name },
+      cash: money,
+      cheques: all.filter((c) => c.chequeDate <= date),
+      predated: all.filter((c) => c.chequeDate > date),
+    };
+  }
+
+  async deposits(companyId: string, f: { from?: string; to?: string } = {}) {
+    const conds: SQL[] = [eq(cashDeposits.companyId, companyId)];
+    if (f.from) conds.push(gte(cashDeposits.date, f.from));
+    if (f.to) conds.push(lte(cashDeposits.date, f.to));
+    return this.db
+      .select({ d: cashDeposits, bank: treasuryAccounts.name })
+      .from(cashDeposits)
+      .innerJoin(treasuryAccounts, eq(treasuryAccounts.id, cashDeposits.accountId))
+      .where(and(...conds))
+      .orderBy(desc(cashDeposits.date), desc(cashDeposits.number))
+      .limit(1000)
+      .then((rows) => rows.map((r) => ({ ...r.d, bank: r.bank })));
+  }
+
+  async deposit(companyId: string, id: string, tx: Tx = this.db) {
+    const [r] = await tx
+      .select({ d: cashDeposits, bank: treasuryAccounts.name, iban: treasuryAccounts.iban })
+      .from(cashDeposits)
+      .innerJoin(treasuryAccounts, eq(treasuryAccounts.id, cashDeposits.accountId))
+      .where(and(eq(cashDeposits.companyId, companyId), eq(cashDeposits.id, id)));
+    if (!r) throw notFound('Depósito');
+    const cash = await tx
+      .select()
+      .from(treasuryMovements)
+      .where(and(eq(treasuryMovements.depositId, id), eq(treasuryMovements.paymentMethod, 'NU')))
+      .orderBy(asc(treasuryMovements.date));
+    const chq = await tx.select().from(cheques).where(eq(cheques.depositId, id)).orderBy(asc(cheques.chequeDate));
+    return { ...r.d, bank: r.bank, iban: r.iban, cash, cheques: chq };
+  }
+
+  /** Regista a folha de depósito: o numerário e os cheques escolhidos passam da caixa para o banco */
+  async createDeposit(companyId: string, userId: string, dto: DepositInput) {
+    return this.db.transaction(async (tx) => {
+      const date = dto.date || todayIso();
+      if (date > todayIso()) throw bad('A data do depósito não pode ser futura');
+      const bank = await this.getAccount(companyId, dto.accountId, tx);
+      if (bank.type !== 'BANK' || !bank.active) throw bad('Escolha o banco onde vai depositar');
+      const mIds = [...new Set(dto.movementIds ?? [])];
+      const cIds = [...new Set(dto.chequeIds ?? [])];
+      if (!mIds.length && !cIds.length) throw bad('Escolha o numerário e/ou os cheques a depositar');
+      const moves = mIds.length
+        ? await tx
+            .select()
+            .from(treasuryMovements)
+            .where(and(eq(treasuryMovements.companyId, companyId), inArray(treasuryMovements.id, mIds)))
+            .for('update')
+        : [];
+      const chqs = cIds.length
+        ? await tx
+            .select()
+            .from(cheques)
+            .where(and(eq(cheques.companyId, companyId), inArray(cheques.id, cIds)))
+            .for('update')
+        : [];
+      if (moves.length !== mIds.length || chqs.length !== cIds.length) throw notFound('Valor a depositar');
+      let cashAccountId: string | null = null;
+      for (const m of moves) {
+        if (m.depositId) throw bad(`${m.reference || m.description} já foi depositado`);
+        if (m.paymentMethod !== 'NU' || dec(m.amount).lte(0)) throw bad(`${m.reference || m.description} não é numerário recebido`);
+        if (m.date > date) throw bad(`${m.reference || m.description} é posterior à data do depósito`);
+        if (cashAccountId && cashAccountId !== m.accountId) throw bad('O numerário tem de ser todo da mesma caixa');
+        cashAccountId = m.accountId;
+      }
+      const chqMoves = new Map<string, (typeof moves)[number]>();
+      for (const c of chqs) {
+        if (c.status !== 'C') throw bad(`O cheque ${c.number} não está em carteira`);
+        if (c.chequeDate > date) throw bad(`O cheque ${c.number} é pré-datado para ${c.chequeDate}: só pode ser depositado a partir dessa data`);
+        if (c.movementId) {
+          const [m] = await tx.select().from(treasuryMovements).where(eq(treasuryMovements.id, c.movementId)).for('update');
+          if (m) {
+            if (cashAccountId && cashAccountId !== m.accountId) throw bad('Os valores têm de estar todos na mesma caixa');
+            cashAccountId = m.accountId;
+            chqMoves.set(c.id, m);
+          }
+        }
+      }
+      if (!cashAccountId) cashAccountId = (await this.accountFor(tx, companyId, 'NU')).id;
+      const cashAmount = moves.reduce((a, m) => a.plus(m.amount), new Decimal(0));
+      const chequesAmount = chqs.reduce((a, c) => a.plus(c.amount), new Decimal(0));
+      const total = cashAmount.plus(chequesAmount);
+      const year = date.slice(0, 4);
+      const [{ n }] = (await tx.execute(sql`select coalesce(max(number), 0) + 1 n from cash_deposits where company_id = ${companyId} and full_number like ${`DEP ${year}/%`}`))
+        .rows as Array<{ n: number }>;
+      const fullNumber = `DEP ${year}/${n}`;
+      const [d] = await tx
+        .insert(cashDeposits)
+        .values({
+          companyId,
+          number: Number(n),
+          fullNumber,
+          date,
+          accountId: bank.id,
+          cashAccountId,
+          cashAmount: s2(cashAmount),
+          chequesAmount: s2(chequesAmount),
+          total: s2(total),
+          bankReference: (dto.bankReference ?? '').trim().slice(0, 100),
+          notes: dto.notes ?? '',
+          createdBy: userId,
+        })
+        .returning();
+      if (mIds.length) await tx.update(treasuryMovements).set({ depositId: d.id }).where(inArray(treasuryMovements.id, mIds));
+      const cm = [...chqMoves.values()].map((m) => m.id);
+      if (cm.length) await tx.update(treasuryMovements).set({ depositId: d.id }).where(inArray(treasuryMovements.id, cm));
+      if (cIds.length) await tx.update(cheques).set({ status: 'D', depositId: d.id }).where(inArray(cheques.id, cIds));
+      // transferência caixa → banco
+      const desc = `Depósito ${fullNumber}: ${cashAmount.gt(0) ? `numerário ${cashAmount.toFixed(2)} €` : ''}${cashAmount.gt(0) && chqs.length ? ' + ' : ''}${chqs.length ? `${chqs.length} cheque(s) ${chequesAmount.toFixed(2)} €` : ''}`;
+      for (const [acc, amt] of [
+        [cashAccountId, total.neg()],
+        [bank.id, total],
+      ] as const) {
+        await tx.insert(treasuryMovements).values({
+          companyId,
+          accountId: acc,
+          date,
+          description: desc.slice(0, 200),
+          amount: s2(amt),
+          category: 'Depósitos',
+          originType: 'TRANSFER',
+          originId: d.id,
+          transferId: d.id,
+          reference: fullNumber,
+          createdBy: userId,
+        });
+      }
+      return this.deposit(companyId, d.id, tx);
+    });
+  }
+
+  /** Anula a folha de depósito: o numerário e os cheques voltam à caixa / à carteira */
+  async cancelDeposit(companyId: string, id: string) {
+    return this.db.transaction(async (tx) => {
+      const [d] = await tx
+        .select()
+        .from(cashDeposits)
+        .where(and(eq(cashDeposits.companyId, companyId), eq(cashDeposits.id, id)))
+        .for('update');
+      if (!d) throw notFound('Depósito');
+      if (d.status === 'A') throw bad('O depósito já está anulado');
+      const tm = await tx
+        .select()
+        .from(treasuryMovements)
+        .where(and(eq(treasuryMovements.originType, 'TRANSFER'), eq(treasuryMovements.originId, id)));
+      if (tm.some((m) => m.reconciled)) throw bad('O depósito já está conciliado com o extrato: desfaça primeiro a conciliação');
+      await tx.delete(treasuryMovements).where(inArray(treasuryMovements.id, tm.map((m) => m.id).concat('00000000-0000-0000-0000-000000000000')));
+      await tx.update(treasuryMovements).set({ depositId: null }).where(eq(treasuryMovements.depositId, id));
+      await tx.update(cheques).set({ status: 'C', depositId: null }).where(eq(cheques.depositId, id));
+      await tx.update(cashDeposits).set({ status: 'A', cancelledAt: new Date() }).where(eq(cashDeposits.id, id));
+      return this.deposit(companyId, id, tx);
+    });
+  }
+
   async forecast(companyId: string, weeks = 12) {
     const accounts = await this.accounts(companyId);
     const balance = accounts.filter((a) => a.active).reduce((s, a) => s.plus(a.balance), new Decimal(0));

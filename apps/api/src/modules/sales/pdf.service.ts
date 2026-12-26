@@ -879,7 +879,12 @@ export class PdfService {
       this.customerBox(doc, 130, r);
       this.meta(doc, 140, [
         ['Data', dmy(r.date)],
-        ['Pagamento', PAYMENT_METHODS[r.paymentMethod] ?? r.paymentMethod],
+        ['Pagamento', r.paymentMethod === 'MB' ? 'Multibanco' : (PAYMENT_METHODS[r.paymentMethod] ?? r.paymentMethod)],
+        ...(r.cheque
+          ? [['Cheque', `N.º ${r.cheque.number} · ${r.cheque.bank} · ${dmy(r.cheque.chequeDate)}`] as [string, string]]
+          : r.account && (r.paymentMethod === 'TB' || r.paymentMethod === 'MB')
+            ? [['Banco', r.account.name] as [string, string]]
+            : []),
       ]);
       let y = 225;
       this.bar(doc, 40, y, 515, 18);

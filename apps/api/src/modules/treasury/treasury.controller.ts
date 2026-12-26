@@ -32,6 +32,15 @@ class TransferDto {
   @IsOptional() @IsString() @MaxLength(200) description?: string;
 }
 
+class DepositDto {
+  @IsOptional() @IsDateString() date?: string;
+  @IsUUID() accountId: string;
+  @IsOptional() @IsUUID('all', { each: true }) movementIds?: string[];
+  @IsOptional() @IsUUID('all', { each: true }) chequeIds?: string[];
+  @IsOptional() @IsString() @MaxLength(100) bankReference?: string;
+  @IsOptional() @IsString() @MaxLength(2000) notes?: string;
+}
+
 class StatementDto {
   @IsString() @MaxLength(10_000_000) csv: string;
 }
@@ -74,6 +83,24 @@ export class TreasuryController {
   @Roles('MANAGER') @Delete('movements/:id') deleteMovement(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.deleteManual(c.companyId, id);
   }
+  @Get('cheques') cheques(@Company() c: CompanyContext, @Query('status') status?: string) {
+    return this.svc.cheques(c.companyId, ['C', 'D', 'A', 'ALL'].includes(status ?? '') ? status : 'C');
+  }
+  @Get('deposit-sheet') depositSheet(@Company() c: CompanyContext, @Query('date') date?: string, @Query('cashAccountId') cashAccountId?: string) {
+    return this.svc.depositSheet(c.companyId, date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined, cashAccountId || undefined);
+  }
+  @Get('deposits') deposits(@Company() c: CompanyContext, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.svc.deposits(c.companyId, { from, to });
+  }
+  @Get('deposits/:id') deposit(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.deposit(c.companyId, id);
+  }
+  @Post('deposits') createDeposit(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: DepositDto) {
+    return this.svc.createDeposit(c.companyId, u.id, dto);
+  }
+  @Roles('MANAGER') @Post('deposits/:id/cancel') cancelDeposit(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.cancelDeposit(c.companyId, id);
+  }
   @Roles('MANAGER') @Post('transfers') transfer(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: TransferDto) {
     return this.svc.transfer(c.companyId, u.id, dto);
   }
@@ -96,7 +123,12 @@ export class TreasuryController {
   @Roles('MANAGER') @Post('statement-lines/:id/unmatch') unmatch(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.unmatch(c.companyId, id);
   }
-  @Roles('MANAGER') @Post('statement-lines/:id/create-movement') fromLine(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FromLineDto) {
+  @Roles('MANAGER') @Post('statement-lines/:id/create-movement') fromLine(
+    @Company() c: CompanyContext,
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: FromLineDto,
+  ) {
     return this.svc.createFromLine(c.companyId, u.id, id, dto.category ?? '');
   }
   @Roles('MANAGER') @Delete('statement-lines/:id') deleteLine(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
