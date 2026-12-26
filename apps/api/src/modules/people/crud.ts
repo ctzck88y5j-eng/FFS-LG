@@ -97,6 +97,7 @@ export const ENTITIES: Record<string, Entity> = {
       reason: S(200),
       notes: { t: 'text' },
     },
+    ro: ['file_name', 'file_size'],
     order: 't.start_date desc',
     sel: EMPS,
     join: EMPJ,

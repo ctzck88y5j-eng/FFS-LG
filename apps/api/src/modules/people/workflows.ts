@@ -16,6 +16,7 @@ const monthEnd = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).toISOStri
 /** Ficheiros aceites (documentos, CV, recibos de despesas) */
 const FILES: Record<string, { table: string; data: string; name: string; mime: string; size?: string }> = {
   documents: { table: 'hr_documents', data: 'file', name: 'file_name', mime: 'mime', size: 'size' },
+  contracts: { table: 'hr_contracts', data: 'file', name: 'file_name', mime: 'file_mime', size: 'file_size' },
   candidates: { table: 'hr_candidates', data: 'cv', name: 'cv_name', mime: 'cv_mime' },
   expenses: { table: 'hr_expenses', data: 'receipt', name: 'receipt_name', mime: 'receipt_mime' },
 };
@@ -73,7 +74,10 @@ export class PeopleWorkflowService {
       reports,
       balance,
     ] = await Promise.all([
-      q(sql`select * from hr_contracts where employee_id = ${id} order by start_date desc`),
+      q(
+        sql`select id, kind, start_date, end_date, trial_days, job_title, department, base_salary, weekly_hours, renewals, status, reason, notes, file_name, file_size, created_at
+              from hr_contracts where employee_id = ${id} order by start_date desc`,
+      ),
       q(sql`select id, kind, name, issued, expires, file_name, mime, size, notes, created_at from hr_documents where employee_id = ${id} order by created_at desc`),
       q(sql`select * from absences where employee_id = ${id} and end_date >= ${`${year - 1}-01-01`} order by start_date desc`),
       q(sql`select p.id, p.run_id, r.year, r.month, r.status, p.gross_total, p.net, p.irs, p.ss, p.employer_ss from payslips p join payroll_runs r on r.id = p.run_id
@@ -97,6 +101,13 @@ export class PeopleWorkflowService {
       q(sql`select id, name, job_title from employees where manager_id = ${id} and active and termination_date is null order by name`),
       this.balances(companyId, year, id),
     ]);
+    // quebras / faltas de stock de que é responsável (as imputadas ficam a dever à empresa, conta 278)
+    const breakages = await q(
+      sql`select m.id, m.date, m.reason, m.notes, m.reference, -m.quantity::float quantity, m.unit_cost::float unit_cost, round(-m.quantity * m.unit_cost, 2)::float value,
+            m.charge_responsible, p.code, p.description, w.code warehouse
+          from stock_movements m join products p on p.id = m.product_id join warehouses w on w.id = m.warehouse_id
+          where m.company_id = ${companyId} and m.responsible_id = ${id} and m.quantity < 0 order by m.date desc, m.created_at desc limit 200`,
+    );
     const today = todayIso();
     const alerts: Array<{ level: string; text: string }> = [];
     if (e.contractEndDate && e.contractEndDate >= today && e.contractEndDate <= addDays(today, 60))
@@ -120,6 +131,8 @@ export class PeopleWorkflowService {
       monthlyCost: r2(monthlyCost),
       trainingHours: hours,
       balance: balance[0] ?? null,
+      breakages,
+      chargedTotal: r2(breakages.filter((b) => b.chargeResponsible).reduce((t, b) => t + num(b.value), 0)),
       contracts,
       documents,
       absences,
@@ -693,6 +706,7 @@ export class PeopleWorkflowService {
     if (!f) throw notFound('Área');
     const mime = String(b.mime ?? '').toLowerCase();
     if (!MIMES.test(mime)) throw bad('Formato não aceite (PDF, JPG, PNG, WEBP, HEIC ou Word)');
+    if (entity === 'contracts' && mime !== 'application/pdf') throw bad('O contrato tem de ser um ficheiro PDF');
     const buf = Buffer.from(String(b.data ?? '').replace(/^data:[^,]*,/, ''), 'base64');
     if (!buf.length) throw bad('Ficheiro vazio');
     if (buf.length > 8 * 1024 * 1024) throw bad('Ficheiro demasiado grande (máximo 8 MB)');

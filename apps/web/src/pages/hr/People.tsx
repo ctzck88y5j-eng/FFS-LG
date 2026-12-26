@@ -181,7 +181,7 @@ function OrgModal({ emp, onClose }: { emp: Row; onClose: () => void }) {
   );
 }
 
-type T360 = 'resumo' | 'contrato' | 'tempo' | 'desenvolvimento' | 'documentos' | 'recibos';
+type T360 = 'resumo' | 'contrato' | 'tempo' | 'desenvolvimento' | 'documentos' | 'quebras' | 'recibos';
 
 /** Ficha 360° do colaborador: tudo o que diz respeito a uma pessoa */
 export function Employee360() {
@@ -265,6 +265,7 @@ export function Employee360() {
               ['tempo', 'Tempos e ausências'],
               ['desenvolvimento', 'Desenvolvimento'],
               ['documentos', 'Documentos e equipamentos'],
+              ['quebras', `Quebras${x?.chargedTotal ? ` (${money(x.chargedTotal)})` : ''}`],
               ['recibos', 'Recibos'],
             ]}
             value={tab}
@@ -344,6 +345,19 @@ export function Employee360() {
                     { h: 'Renovações', r: (c: Row) => c.renewals, num: true },
                     { h: 'Vencimento', r: (c: Row) => money(c.baseSalary), num: true },
                     { h: 'Estado', r: (c: Row) => <St s={c.status} /> },
+                    {
+                      h: 'Contrato (PDF)',
+                      r: (c: Row) =>
+                        can('MANAGER') ? (
+                          <FileBox entity="contracts" id={c.id} name={c.fileName || null} accept="application/pdf,.pdf" label="📎 Anexar PDF" compact />
+                        ) : c.fileName ? (
+                          <button className="btn small" onClick={() => openFile(`/hr/people/files/contracts/${c.id}`)}>
+                            📎 Abrir
+                          </button>
+                        ) : (
+                          '—'
+                        ),
+                    },
                   ]}
                 />
               </Section>
@@ -529,6 +543,29 @@ export function Employee360() {
               </Section>
             </>
           )}
+          {tab === 'quebras' && (
+            <Section title="Quebras e faltas de stock de que é responsável">
+              <p className="muted small">
+                As quebras imputadas ao colaborador ficam a dever à empresa (conta 278 — outros devedores). Total imputado: <strong>{money(x.chargedTotal ?? 0)}</strong>. As
+                restantes são perda da empresa (conta 684).
+              </p>
+              <DataTable
+                rows={x.breakages ?? []}
+                exportTitle={`Quebras ${e?.name ?? ''}`}
+                empty="Sem quebras registadas com este responsável."
+                columns={[
+                  { h: 'Data', r: (b: Row) => dd(b.date) },
+                  { h: 'Artigo', r: (b: Row) => `${b.code} ${b.description}` },
+                  { h: 'Armazém', r: (b: Row) => b.warehouse },
+                  { h: 'Motivo', r: (b: Row) => b.reason },
+                  { h: 'Notas', r: (b: Row) => b.notes || b.reference },
+                  { h: 'Qtd.', r: (b: Row) => b.quantity, num: true },
+                  { h: 'Valor', r: (b: Row) => money(b.value), num: true },
+                  { h: 'Imputado', r: (b: Row) => (b.chargeResponsible ? <strong>Sim</strong> : 'Não') },
+                ]}
+              />
+            </Section>
+          )}
           {tab === 'recibos' && (
             <Section title="Recibos de vencimento">
               <DataTable
@@ -612,6 +649,13 @@ export function Contracts() {
       sub="Contratos de trabalho, renovações e termos (até 3 renovações e 2 anos no termo certo)"
       filters={['employee', { k: 'status', label: 'Estado', options: { ATIVO: 'Ativo', TERMINADO: 'Terminado' } }, { k: 'kind', label: 'Tipo', options: CONTRACTS }]}
       fields={CONTRACT_FIELDS}
+      formExtra={(r) =>
+        r ? (
+          <FileBox entity="contracts" id={r.id} name={r.fileName} accept="application/pdf,.pdf" label="📎 Anexar contrato (PDF)" />
+        ) : (
+          <p className="muted small">Grave o contrato para anexar o PDF.</p>
+        )
+      }
       newLabel="➕ Novo contrato"
       rowActions={(c) => <RenewBtn c={c} />}
       columns={[
@@ -623,6 +667,7 @@ export function Contracts() {
         { h: 'Função', r: (c) => c.jobTitle },
         { h: 'Vencimento', r: (c) => money(c.baseSalary), num: true },
         { h: 'Estado', r: (c) => <St s={c.status} /> },
+        { h: 'PDF', r: (c) => (c.fileName ? '📎' : '') },
       ]}
     />
   );

@@ -541,7 +541,21 @@ export function StatusBtn({ entity, id, to, label, cls = 'small' }: { entity: st
 }
 
 /** Enviar e abrir ficheiros (documentos, CV, recibos de despesas) */
-export function FileBox({ entity, id, name }: { entity: string; id: string; name?: string | null }) {
+export function FileBox({
+  entity,
+  id,
+  name,
+  accept = '.pdf,image/*,.doc,.docx',
+  label = '📤 Anexar ficheiro',
+  compact,
+}: {
+  entity: string;
+  id: string;
+  name?: string | null;
+  accept?: string;
+  label?: string;
+  compact?: boolean;
+}) {
   const { run, busy } = useAction();
   const refresh = useHrRefresh();
   const upload = (file: File) =>
@@ -561,17 +575,17 @@ export function FileBox({ entity, id, name }: { entity: string; id: string; name
     await openFile(`/hr/people/files/${entity}/${id}`);
   };
   return (
-    <div className="row" style={{ gap: 8, marginTop: 12, alignItems: 'center' }}>
+    <div className="row" style={{ gap: 8, marginTop: compact ? 0 : 12, alignItems: 'center' }}>
       {name ? (
         <button className="btn small" onClick={open}>
           📎 {name}
         </button>
       ) : (
-        <span className="muted small">Sem ficheiro.</span>
+        !compact && <span className="muted small">Sem ficheiro.</span>
       )}
       <label className="btn small">
-        {busy ? 'A enviar…' : name ? 'Substituir' : '📤 Anexar ficheiro'}
-        <input type="file" hidden accept=".pdf,image/*,.doc,.docx" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+        {busy ? 'A enviar…' : name ? 'Substituir' : label}
+        <input type="file" hidden accept={accept} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
       </label>
     </div>
   );

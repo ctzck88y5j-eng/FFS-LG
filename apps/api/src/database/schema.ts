@@ -3756,6 +3756,11 @@ export const hrContracts = pgTable(
     status: varchar('status', { length: 10 }).notNull().default('ATIVO'),
     reason: vc('reason', 200),
     notes: txt('notes'),
+    /** Contrato assinado (PDF) */
+    file: bytea('file'),
+    fileName: vc('file_name', 200),
+    fileMime: vc('file_mime', 100),
+    fileSize: integer('file_size').notNull().default(0),
     createdAt: createdAt(),
   },
   (t) => [index('hr_contracts_emp_idx').on(t.employeeId, t.startDate)],
