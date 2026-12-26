@@ -4,8 +4,8 @@
   <clipPath id="disc"><circle cx="32" cy="33" r="17"/></clipPath>
   <!-- esfera: luz de cima à esquerda, sombra própria em baixo à direita -->
   <radialGradient id="sphere" cx="50%" cy="50%" r="62%" fx="34%" fy="28%">
-    <stop offset="0" stop-color="#ffb08a"/><stop offset=".18" stop-color="#f6693f"/><stop offset=".45" stop-color="#df4422"/>
-    <stop offset=".72" stop-color="#b32c15"/><stop offset=".9" stop-color="#7f1c0c"/><stop offset="1" stop-color="#5e1308"/>
+    <stop offset="0" stop-color="#ffb08a"/><stop offset=".16" stop-color="#f76a40"/><stop offset=".42" stop-color="#e0451f"/>
+    <stop offset=".68" stop-color="#bb3014"/><stop offset=".86" stop-color="#8e210d"/><stop offset="1" stop-color="#6c180a"/>
   </radialGradient>
   <!-- luz refletida na borda de baixo (como numa esfera real) -->
   <radialGradient id="rim" cx="36%" cy="30%" r="74%">
@@ -17,12 +17,8 @@
   </radialGradient>
   <!-- sombra própria: escurece a borda do lado oposto à luz -->
   <radialGradient id="shade" cx="32%" cy="26%" r="88%">
-    <stop offset="0" stop-color="#2a0702" stop-opacity="0"/><stop offset=".5" stop-color="#2a0702" stop-opacity="0"/>
-    <stop offset=".78" stop-color="#2a0702" stop-opacity=".38"/><stop offset="1" stop-color="#1a0401" stop-opacity=".75"/>
-  </radialGradient>
-  <!-- escurecimento suave da borda do lado iluminado (curvatura) -->
-  <radialGradient id="edge" cx="50%" cy="50%" r="50%">
-    <stop offset=".82" stop-color="#5e1308" stop-opacity="0"/><stop offset="1" stop-color="#5e1308" stop-opacity=".45"/>
+    <stop offset="0" stop-color="#2a0702" stop-opacity="0"/><stop offset=".48" stop-color="#2a0702" stop-opacity="0"/>
+    <stop offset=".8" stop-color="#2a0702" stop-opacity=".32"/><stop offset="1" stop-color="#1a0401" stop-opacity=".55"/>
   </radialGradient>
   <linearGradient id="win" x1="0" y1="0" x2="1" y2="1">
     <stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity=".35"/>
@@ -38,18 +34,19 @@
     <rect x="-10" y="-10" width="84" height="84" fill="#fff"/>
     <path d="M15 33 A17 17 0 0 1 49 33 Z" fill="#000"/>
   </mask>
+  <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation=".35"/></filter>
+  <filter id="soft2" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation=".18"/></filter>
 </defs>
 <!-- planeta -->
 <circle cx="32" cy="33" r="17" fill="url(#sphere)"/>
 <circle cx="32" cy="33" r="17" fill="url(#shade)"/>
-<circle cx="32" cy="33" r="17" fill="url(#edge)"/>
 <circle cx="32" cy="33" r="17" fill="url(#rim)"/>
 <g clip-path="url(#disc)"><ellipse cx="36" cy="45" rx="11" ry="5" transform="rotate(-20 36 45)" fill="url(#bounce)"/></g>
 <ellipse cx="25.5" cy="25.6" rx="8" ry="5.4" transform="rotate(-35 25.5 25.6)" fill="url(#spec)"/>
 <!-- reflexo de uma janela, curvado pela esfera -->
-<path d="M20.6 25.6 C21.2 22.4 23.6 20.2 26.6 19.6 C27.3 19.5 27.7 20 27.4 20.6 L26.6 22 C26.3 22.5 25.8 22.7 25.3 22.9 C24 23.4 23 24.4 22.5 25.7 C22.3 26.2 21.9 26.5 21.4 26.5 C20.9 26.5 20.5 26.1 20.6 25.6 Z" fill="url(#win)"/>
-<circle cx="28.9" cy="21.2" r=".75" fill="#fff" opacity=".85"/>
-<circle cx="32" cy="33" r="16.8" fill="none" stroke="#4a0f06" stroke-width=".5" opacity=".55"/>
+<path d="M20.6 25.6 C21.2 22.4 23.6 20.2 26.6 19.6 C27.3 19.5 27.7 20 27.4 20.6 L26.6 22 C26.3 22.5 25.8 22.7 25.3 22.9 C24 23.4 23 24.4 22.5 25.7 C22.3 26.2 21.9 26.5 21.4 26.5 C20.9 26.5 20.5 26.1 20.6 25.6 Z" fill="url(#win)" opacity=".85" filter="url(#soft)"/>
+<circle cx="28.9" cy="21.2" r=".7" fill="#fff" opacity=".9" filter="url(#soft2)"/>
+
 <g transform="rotate(-20 32 33)">
   <!-- sombra do anel e separação clara, só sobre o planeta -->
   <g clip-path="url(#disc)">
