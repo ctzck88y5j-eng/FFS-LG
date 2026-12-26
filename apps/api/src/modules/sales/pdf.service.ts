@@ -588,7 +588,10 @@ export class PdfService {
       const legalH = legal.reduce((a, p) => a + doc.font(p.bold ? 'Helvetica-Bold' : 'Helvetica').heightOfString(p.text, { width: 515 }) + 3, 0);
       const legalTop = 782 - legalH;
       const bank = extra.bank && extra.bank.iban ? extra.bank : company.iban ? { name: '', iban: company.iban, swift: '' } : null;
+      // a menção da guia só aparece quando o documento tem guia de transporte (campo da faixa preenchido)
+      const guides = !isMov ? (x.guideNumbers ?? []) : [];
       const notes = [
+        guides.length ? `Mercadoria entregue conforme ${guides.length > 1 ? 'guias de transporte' : 'guia de transporte'} ${guides.join(', ')}.` : '',
         d.notes,
         (d as { manualRef?: string | null }).manualRef ? `Cópia do documento original-${(d as { manualRef?: string }).manualRef}` : '',
         d.status === 'A' ? `Documento anulado: ${d.cancelReason ?? ''}` : '',
@@ -697,7 +700,7 @@ export class PdfService {
             .font('Helvetica')
             .fontSize(6.5)
             .fillColor(GREY)
-            .text(`em escada = ${num(eff)}%`, cols[5].x, cy + 10, { width: cols[5].w - 3, align: 'right', lineBreak: false });
+            .text(`efetivo ${num(eff)}%`, cols[5].x, cy + 10, { width: cols[5].w - 3, align: 'right', lineBreak: false });
         }
         y += h;
         row++;
