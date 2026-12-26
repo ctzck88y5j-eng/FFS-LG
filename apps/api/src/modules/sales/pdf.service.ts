@@ -516,33 +516,31 @@ export class PdfService {
       if (isMov && d.movementStartTime)
         meta[6][1] = new Intl.DateTimeFormat('pt-PT', { timeZone: 'Europe/Lisbon', dateStyle: 'short', timeStyle: 'short' }).format(new Date(d.movementStartTime));
       if (d.origin && !x.orderNumbers?.includes(d.origin.fullNumber) && !x.guideNumbers?.includes(d.origin.fullNumber)) meta.push(['Documento de origem', d.origin.fullNumber]);
+      // compacta: rótulo e valor na mesma linha, 4 colunas
       const rows = Math.ceil(meta.length / 4);
-      const RH = 27;
-      const bh = rows * RH;
+      const RH = 12;
+      const bh = rows * RH + 6;
       const cw = 515 / 4;
-      if (band) doc.roundedRect(40, y, 515, bh, 3).fill(band);
-      else doc.roundedRect(40, y, 515, bh, 3).lineWidth(0.6).strokeColor('#111111').stroke();
-      // divisórias entre colunas e entre linhas
-      doc.lineWidth(0.6).strokeColor(band ? '#ffffff' : '#c9ced2');
+      if (band) doc.roundedRect(40, y, 515, bh, 2).fill(band);
+      else doc.roundedRect(40, y, 515, bh, 2).lineWidth(0.6).strokeColor('#111111').stroke();
+      doc.lineWidth(0.5).strokeColor(band ? '#ffffff' : '#c9ced2');
       for (let c = 1; c < 4; c++)
         doc
-          .moveTo(40 + c * cw, y + 4)
-          .lineTo(40 + c * cw, y + bh - 4)
-          .stroke();
-      for (let r = 1; r < rows; r++)
-        doc
-          .moveTo(46, y + r * RH)
-          .lineTo(549, y + r * RH)
+          .moveTo(40 + c * cw, y + 3)
+          .lineTo(40 + c * cw, y + bh - 3)
           .stroke();
       meta.forEach(([k, v], i) => {
-        const mx = 40 + (i % 4) * cw + 8;
-        const my = y + Math.floor(i / 4) * RH + 6;
-        const w = cw - 16;
-        doc.font('Helvetica-Bold').fontSize(6).fillColor(T.accent).text(k.toUpperCase(), mx, my, { width: w, characterSpacing: 0.3, lineBreak: false });
-        let size = 8.5;
+        const mx = 40 + (i % 4) * cw + 6;
+        const my = y + 4.5 + Math.floor(i / 4) * RH;
+        const w = cw - 12;
+        doc.font('Helvetica-Bold').fontSize(5.6).fillColor(T.accent);
+        const label = k.toUpperCase();
+        const lw = doc.widthOfString(label) + 4;
+        doc.text(label, mx, my + 1.2, { lineBreak: false });
+        let size = 7.5;
         doc.font('Helvetica-Bold').fontSize(size);
-        while (size > 6.5 && doc.widthOfString(v || '—') > w) doc.fontSize((size -= 0.5));
-        doc.fillColor(v ? INK : '#9aa3a8').text(v || '—', mx, my + 9, { width: w, height: 11, ellipsis: true, lineBreak: false });
+        while (size > 5.5 && doc.widthOfString(v || '—') > w - lw) doc.fontSize((size -= 0.5));
+        doc.fillColor(v ? INK : '#9aa3a8').text(v || '—', mx + lw, my, { width: w - lw, height: 9, ellipsis: true, lineBreak: false });
       });
       y += bh + 8;
       if (d.reason) {
