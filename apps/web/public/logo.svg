@@ -1,10 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-<!-- To Mate: planeta com anel e seta a subir (360°, tudo num só) -->
-<defs><clipPath id="disc"><circle cx="32" cy="33" r="17"/></clipPath></defs>
-<g transform="rotate(-20 32 33)"><path d="M4.00 33.00 A28 8.5 0 0 1 56.25 28.75" fill="none" stroke="#4d6b1f" stroke-width="4.5" stroke-linecap="round"/></g>
-<circle cx="32" cy="33" r="17" fill="#e5482c"/>
+<!-- To Mate: planeta com anel e seta a subir (360°, tudo num só), com volume -->
+<defs>
+  <clipPath id="disc"><circle cx="32" cy="33" r="17"/></clipPath>
+  <radialGradient id="sphere" cx="36%" cy="30%" r="78%">
+    <stop offset="0" stop-color="#ff9b72"/><stop offset=".45" stop-color="#e8502f"/><stop offset=".85" stop-color="#b52c18"/><stop offset="1" stop-color="#8a1e10"/>
+  </radialGradient>
+  <linearGradient id="ring" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#9fc25a"/><stop offset=".45" stop-color="#5a7d22"/><stop offset="1" stop-color="#2f4510"/>
+  </linearGradient>
+  <linearGradient id="ringBack" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#5f7f2a"/><stop offset="1" stop-color="#2a3d0e"/>
+  </linearGradient>
+</defs>
+<!-- metade de trás do anel (mais escura, na sombra) -->
+<g transform="rotate(-20 32 33)"><path d="M4.00 33.00 A28 8.5 0 0 1 56.25 28.75" fill="none" stroke="url(#ringBack)" stroke-width="4.5" stroke-linecap="round"/></g>
+<!-- esfera com luz de cima à esquerda -->
+<circle cx="32" cy="33" r="17" fill="url(#sphere)"/>
+<ellipse cx="25.5" cy="25" rx="6" ry="3.6" transform="rotate(-30 25.5 25)" fill="#fff" opacity=".38"/>
 <g transform="rotate(-20 32 33)">
-<g clip-path="url(#disc)"><path d="M4.00 33.00 A28 8.5 0 0 0 58.63 35.63" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/></g>
-<path d="M4.00 33.00 A28 8.5 0 0 0 58.63 35.63" fill="none" stroke="#4d6b1f" stroke-width="4.5" stroke-linecap="round"/>
-<path d="M63.74 30.85 L61.77 38.99 L55.49 32.27 Z" fill="#4d6b1f" stroke="#4d6b1f" stroke-width="1.5" stroke-linejoin="round"/>
-</g></svg>
+  <!-- sombra do anel sobre a esfera -->
+  <g clip-path="url(#disc)">
+    <path d="M4.00 36.6 A28 8.5 0 0 0 58.63 39.2" fill="none" stroke="#5a1209" stroke-width="4" stroke-linecap="round" opacity=".35"/>
+    <path d="M4.00 33.00 A28 8.5 0 0 0 58.63 35.63" fill="none" stroke="#fff" stroke-width="6.2" stroke-linecap="round" opacity=".55"/>
+  </g>
+  <!-- metade da frente do anel, como um tubo, e a seta -->
+  <path d="M4.00 33.00 A28 8.5 0 0 0 58.63 35.63" fill="none" stroke="url(#ring)" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M5.2 32.2 A27 7.6 0 0 0 57.6 34.6" fill="none" stroke="#d6ec9e" stroke-width=".9" stroke-linecap="round" opacity=".7"/>
+  <path d="M63.74 30.85 L61.77 38.99 L55.49 32.27 Z" fill="url(#ring)" stroke="#4d6b1f" stroke-width="1.2" stroke-linejoin="round"/>
+</g>
+</svg>
