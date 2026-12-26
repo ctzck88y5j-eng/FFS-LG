@@ -627,6 +627,8 @@ input[type='file'] {
 .overlay {
   position: fixed;
   inset: 0;
+  /* no iPad/iPhone: altura visível real (barras do Safari e teclado) */
+  height: var(--vvh, 100dvh);
   background: rgba(47, 58, 26, 0.35);
   display: grid;
   place-items: center;
@@ -638,7 +640,11 @@ input[type='file'] {
   border-radius: 10px;
   width: min(760px, 100%);
   max-height: 92vh;
-  overflow: auto;
+  max-height: calc(var(--vvh, 100dvh) - 32px);
+  /* cabeçalho e botões (Guardar) sempre visíveis; só o conteúdo desliza */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.2);
 }
 .modal.wide {
@@ -657,6 +663,10 @@ input[type='file'] {
 }
 .modal-body {
   padding: 18px;
+  overflow: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+  -webkit-overflow-scrolling: touch;
 }
 .modal-foot {
   display: flex;
@@ -664,8 +674,7 @@ input[type='file'] {
   gap: 8px;
   padding: 12px 18px;
   border-top: 1px solid var(--line);
-  position: sticky;
-  bottom: 0;
+  flex: 0 0 auto;
   background: #fff;
 }
 

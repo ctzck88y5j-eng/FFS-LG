@@ -10,6 +10,7 @@ import { SALES_MENU } from '../pages/sales';
 import { MenuSearch, type SearchEntry } from './MenuSearch';
 import { Loading } from './ui';
 import { DOC_NAMES } from '../lib/format';
+import { recordVisit, setAreaResolver } from '../lib/trail';
 
 /** Mapa de módulos do ERP. Os que ainda não existem aparecem como "brevemente". */
 type MenuItem = { to?: string; label: string; role?: 'MANAGER' | 'ADMIN'; children?: MenuItem[] };
@@ -113,6 +114,22 @@ function isActive(to: string, path: string, search: string) {
   return q ? new URLSearchParams(search).get('tab') === new URLSearchParams(q).get('tab') : true;
 }
 
+// a que menu principal pertence um endereço: o item de menu com o caminho mais comprido que o contém
+const MENU_PATHS: Array<[string, string]> = (() => {
+  const out: Array<[string, string]> = [];
+  const walk = (title: string, items: MenuItem[]) =>
+    items.forEach((i) => {
+      if (i.to) out.push([i.to.split('?')[0], title]);
+      if (i.children) walk(title, i.children);
+    });
+  MODULES.forEach((g) => walk(g.title, g.items));
+  return out.sort((a, b) => b[0].length - a[0].length);
+})();
+setAreaResolver((path) => {
+  const hit = MENU_PATHS.find(([p]) => p !== '/' && (path === p || path.startsWith(p + '/')));
+  return hit ? hit[1] : path.split('/')[1] || 'inicio';
+});
+
 export function Layout() {
   const { user, companies, company, selectCompany, logout, can, perm } = useAuth();
   const { pathname, search } = useLocation();
@@ -127,6 +144,7 @@ export function Layout() {
   useEffect(() => {
     setOpen(null);
     setMob(false);
+    recordVisit(pathname, pathname + search);
   }, [pathname, search]);
   useEffect(() => setSubs({}), [open]);
   useEffect(() => {

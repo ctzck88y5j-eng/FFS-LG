@@ -1,5 +1,6 @@
-import { useNavigate } from 'react-router-dom';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { backTarget } from '../lib/trail';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { get, openFile, printFile, qs } from '../lib/api';
@@ -57,13 +58,14 @@ export function useAction() {
 }
 
 // ───────────── Estrutura ─────────────
-/** Botão «Voltar»: regressa ao ecrã anterior (só aparece quando há um ecrã anterior nesta janela) */
+/** Botão «Voltar»: regressa ao ecrã anterior do MESMO menu (só aparece quando há um) */
 export function BackButton() {
   const nav = useNavigate();
-  const canBack = ((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0;
-  if (!canBack) return null;
+  const { pathname, search } = useLocation();
+  const target = backTarget(pathname, pathname + search);
+  if (!target) return null;
   return (
-    <button type="button" className="btn small back-btn" onClick={() => nav(-1)} aria-label="Voltar ao ecrã anterior">
+    <button type="button" className="btn small back-btn" onClick={() => nav(target)} aria-label="Voltar ao ecrã anterior">
       ← Voltar
     </button>
   );
@@ -100,8 +102,22 @@ export function Modal({ title, onClose, children, footer, wide }: { title: strin
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+  // iPad/iPhone: com o teclado aberto a janela visível encolhe; o modal acompanha para os botões não ficarem escondidos
+  const [vvh, setVvh] = useState<number | null>(null);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const upd = () => setVvh(Math.round(vv.height));
+    upd();
+    vv.addEventListener('resize', upd);
+    return () => vv.removeEventListener('resize', upd);
+  }, []);
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div
+      className="overlay"
+      style={vvh ? ({ '--vvh': `${vvh}px`, top: window.visualViewport?.offsetTop ?? 0 } as CSSProperties) : undefined}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
       <div className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-label={title}>
         <div className="modal-head">
           <h2 style={{ margin: 0 }}>{title}</h2>
