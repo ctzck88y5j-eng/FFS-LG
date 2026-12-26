@@ -1,18 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
-    <radialGradient id="tf" cx="36%" cy="34%" r="75%"><stop offset="0" stop-color="#ff7152"/><stop offset=".55" stop-color="#e23c25"/><stop offset="1" stop-color="#a32314"/></radialGradient>
+    <radialGradient id="tf" cx="36%" cy="34%" r="75%"><stop offset="0" stop-color="#ff8a5c"/><stop offset=".5" stop-color="#e5482c"/><stop offset="1" stop-color="#9c2416"/></radialGradient>
   </defs>
-  <!-- anel à volta do tomate, como o de Saturno, com seta a subir (software 360°) -->
+  <!-- anel à volta da esfera, como o de Saturno, com seta a subir (software 360°) -->
   <g transform="rotate(-18 32 36)">
     <!-- metade de trás do anel (passa por trás do tomate) -->
     <path d="M5.00 36.00 A27 8.5 0 0 1 54.90 31.50" fill="none" stroke="#4d5c22" stroke-width="3.2" stroke-linecap="round"/>
   </g>
-  <!-- tomate -->
-  <path d="M32 21 C22.5 20.6 15 26.5 15 35.5 C15 44.2 22 50 32 50 C42 50 49 44.2 49 35.5 C49 26.5 41.5 21.4 32 21 Z" fill="url(#tf)"/>
-  <path d="M23 25 C19 30 19 41 23 46 M41 25 C45 30 45 41 41 46" fill="none" stroke="#9e2213" stroke-width="1" opacity=".45" stroke-linecap="round"/>
-  <path d="M32 21 L25.5 19.6 L29.4 22.5 L25 26 L30.8 24.1 L32.3 27.8 L33.8 24.1 L39.4 25.5 L35.3 22.3 L38.8 19.5 L33.8 20.3 Z" fill="#5f7a26"/>
-  <path d="M32 21.5 C31.6 18 32.6 15.4 34.6 14" fill="none" stroke="#4d5c22" stroke-width="2.2" stroke-linecap="round"/>
-  <ellipse cx="22" cy="33.5" rx="2.3" ry="4.2" transform="rotate(20 22 33.5)" fill="#fff" opacity=".35"/>
+  <!-- esfera (o tomate de origem, disfarçado: só a pequena folha o denuncia) -->
+  <circle cx="32" cy="35.5" r="15.5" fill="url(#tf)"/>
+  <path d="M20.5 29 C23 24.5 27.5 22 32 21.6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".35"/>
+  <path d="M33.2 20.6 C34.6 17.2 37.8 15.8 41 16.4 C39.8 19.6 36.6 21.2 33.2 20.6 Z" fill="#6f8a2e"/>
   <g transform="rotate(-18 32 36)">
     <!-- metade da frente do anel e ponta da seta, a subir -->
     <path d="M5.00 36.00 A27 8.5 0 0 0 56.67 39.46" fill="none" stroke="#6f8a2e" stroke-width="3.2" stroke-linecap="round"/>
