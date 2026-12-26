@@ -3638,3 +3638,9 @@ pre.xml {
   font-size: 26px;
   line-height: 1;
 }
+
+/* botão «Voltar» por cima do título do ecrã */
+.page-head .back-btn {
+  margin-bottom: 6px;
+  padding: 3px 10px;
+}

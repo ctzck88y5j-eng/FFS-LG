@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -56,10 +57,23 @@ export function useAction() {
 }
 
 // ───────────── Estrutura ─────────────
+/** Botão «Voltar»: regressa ao ecrã anterior (só aparece quando há um ecrã anterior nesta janela) */
+export function BackButton() {
+  const nav = useNavigate();
+  const canBack = ((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0;
+  if (!canBack) return null;
+  return (
+    <button type="button" className="btn small back-btn" onClick={() => nav(-1)} aria-label="Voltar ao ecrã anterior">
+      ← Voltar
+    </button>
+  );
+}
+
 export function PageHead({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
   return (
     <div className="page-head">
       <div>
+        <BackButton />
         <h1>{title}</h1>
         {sub && <div className="sub">{sub}</div>}
       </div>

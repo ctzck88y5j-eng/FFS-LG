@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { PostalCodeField } from '../components/PostalCodeField';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { del, get, post, put, qs } from '../lib/api';
 import { deliveryWeekday, DOC_NAMES, dmy, eur, n2, SEGMENTS, today, WEEK_DAYS } from '../lib/format';
 import { Attachments, Proposals } from '../components/ClientFiles';
@@ -12,6 +12,7 @@ import { Badge, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type 
 
 import { CHANNELS, RefSelect, useSalesRefs } from './sales/common';
 import { Customer360, CustomerHistory } from './sales/Customers';
+import { ReceiptForm } from './Sales';
 
 const blank = {
   code: '',
@@ -278,7 +279,10 @@ export function CustomerForm({ initial, onClose, onSaved }: { initial?: any; onC
 
 export function CustomerList() {
   const nav = useNavigate();
-  const [q, setQ] = useState('');
+  // a pesquisa fica no endereço: ao voltar da ficha do cliente, a lista aparece como estava
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') ?? '';
+  const setQ = (v: string) => setParams(v ? { q: v } : {}, { replace: true });
   const [all, setAll] = useState(false);
   const [edit, setEdit] = useState<any>(null);
   const { data } = useQuery({ queryKey: ['customers', q, all], queryFn: () => get('/customers' + qs({ q, all: all ? 1 : undefined })) });
@@ -322,7 +326,7 @@ export function CustomerList() {
   );
 }
 
-type Tab = '360' | 'historico' | 'resumo' | 'estabelecimentos' | 'conta' | 'artigos' | 'visitas' | 'pendentes' | 'precos' | 'documentos' | 'propostas';
+type Tab = '360' | 'historico' | 'resumo' | 'estabelecimentos' | 'conta' | 'abertos' | 'artigos' | 'visitas' | 'pendentes' | 'precos' | 'documentos' | 'propostas';
 
 export function CustomerView() {
   const { id } = useParams();
@@ -413,6 +417,7 @@ export function CustomerView() {
             ['historico', 'Histórico comercial'],
             ['estabelecimentos', '🏪 Estabelecimentos'],
             ['conta', 'Conta corrente'],
+            ['abertos', 'Documentos em aberto'],
             ['artigos', 'Artigos comprados'],
             ['visitas', 'Visitas'],
             ['pendentes', 'Pendentes'],
@@ -452,6 +457,7 @@ export function CustomerView() {
           </div>
         </div>
       )}
+      {tab === 'abertos' && <OpenDocuments customerId={c.id} />}
       {tab === 'conta' && <CustomerCredits customerId={c.id} />}
       {tab === 'conta' && (
         <div className="card flush mt">
@@ -741,6 +747,94 @@ function CustomerPrices({ customerId }: { customerId: string }) {
           },
         ]}
       />
+    </div>
+  );
+}
+
+/** Documentos em aberto do cliente: escolhem-se um ou mais e emite-se o recibo só desses */
+function OpenDocuments({ customerId }: { customerId: string }) {
+  const { data: docs } = useQuery<any[]>({ queryKey: ['open', customerId], queryFn: () => get(`/receipts/open/${customerId}`) });
+  const [sel, setSel] = useState<string[]>([]);
+  const [receipt, setReceipt] = useState(false);
+  if (!docs) return <Loading />;
+  const open = docs.filter((d) => Number(d.openAmount) !== 0);
+  const signed = (d: any) => (d.documentType === 'NC' ? -Math.abs(Number(d.openAmount)) : Number(d.openAmount));
+  const total = open.filter((d) => sel.includes(d.id)).reduce((t, d) => t + signed(d), 0);
+  const todayIso = today();
+  const toggle = (id: string) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const all = open.length > 0 && sel.length === open.length;
+  return (
+    <div className="card flush mt">
+      <div className="row" style={{ padding: 12, justifyContent: 'space-between' }}>
+        <span className="muted">
+          {open.length} documento(s) em aberto · total {eur(open.reduce((t, d) => t + signed(d), 0))}
+          {sel.length > 0 && (
+            <>
+              {' '}
+              ·{' '}
+              <strong>
+                selecionado(s) {sel.length}: {eur(total)}
+              </strong>
+            </>
+          )}
+        </span>
+        <span className="row">
+          <button className="btn" disabled={!open.length} onClick={() => setSel(all ? [] : open.map((d) => d.id))}>
+            {all ? 'Limpar seleção' : 'Selecionar todos'}
+          </button>
+          <button className="btn primary" disabled={!sel.length || total <= 0} onClick={() => setReceipt(true)}>
+            Emitir recibo{sel.length ? ` de ${eur(total)}` : ''}
+          </button>
+        </span>
+      </div>
+      <DataTable
+        rows={open}
+        empty="Sem documentos em aberto"
+        onRow={(d: any) => toggle(d.id)}
+        columns={[
+          {
+            h: '',
+            w: 36,
+            r: (d: any) => (
+              <input type="checkbox" aria-label={`Selecionar ${d.fullNumber}`} checked={sel.includes(d.id)} onChange={() => toggle(d.id)} onClick={(e) => e.stopPropagation()} />
+            ),
+          },
+          {
+            h: 'Documento',
+            r: (d: any) => (
+              <Link to={`/vendas/documentos/${d.id}`} onClick={(e) => e.stopPropagation()}>
+                {d.fullNumber}
+              </Link>
+            ),
+          },
+          { h: 'Tipo', r: (d: any) => DOC_NAMES[d.documentType] ?? d.documentType },
+          { h: 'Data', r: (d: any) => dmy(d.date) },
+          {
+            h: 'Vencimento',
+            r: (d: any) =>
+              d.dueDate ? (
+                <span style={d.dueDate < todayIso ? { color: 'var(--red)', fontWeight: 600 } : undefined}>
+                  {dmy(d.dueDate)}
+                  {d.dueDate < todayIso ? ' · vencido' : ''}
+                </span>
+              ) : (
+                '—'
+              ),
+          },
+          { h: 'Total', r: (d: any) => eur(d.grossTotal), num: true },
+          { h: 'Em aberto', r: (d: any) => <strong>{eur(signed(d))}</strong>, num: true },
+        ]}
+      />
+      {receipt && (
+        <ReceiptForm
+          initialCustomer={customerId}
+          initialDocs={sel}
+          onClose={() => {
+            setReceipt(false);
+            setSel([]);
+          }}
+        />
+      )}
     </div>
   );
 }

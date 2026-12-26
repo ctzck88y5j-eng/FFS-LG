@@ -1455,7 +1455,8 @@ export function Receipts() {
   );
 }
 
-function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | null; onClose: () => void }) {
+/** Novo recibo. Com initialDocs, só esses documentos vêm selecionados (ex.: escolhidos na ficha do cliente). */
+export function ReceiptForm({ initialCustomer, initialDocs, onClose }: { initialCustomer: string | null; initialDocs?: string[]; onClose: () => void }) {
   const qc = useQueryClient();
   const { run, busy } = useAction();
   const [customer, setCustomer] = useState<CustomerRef | null>(null);
@@ -1467,7 +1468,14 @@ function ReceiptForm({ initialCustomer, onClose }: { initialCustomer: string | n
   }, [initialCustomer]);
   const { data: docs } = useQuery({ queryKey: ['open', customer?.id], queryFn: () => get(`/receipts/open/${customer!.id}`), enabled: !!customer });
   useEffect(() => {
-    if (docs) setAmounts(Object.fromEntries(docs.filter((d: any) => Number(d.openAmount) > 0).map((d: any) => [d.id, String(Number(d.openAmount))])));
+    if (docs)
+      setAmounts(
+        Object.fromEntries(
+          docs
+            .filter((d: any) => Number(d.openAmount) !== 0 && (initialDocs ? initialDocs.includes(d.id) : Number(d.openAmount) > 0))
+            .map((d: any) => [d.id, String(Math.abs(Number(d.openAmount)))]),
+        ),
+      );
   }, [docs]);
   const total = Object.entries(amounts).reduce((s, [id, v]) => {
     const d = docs?.find((x: any) => x.id === id);
