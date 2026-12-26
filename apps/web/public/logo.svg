@@ -15,6 +15,21 @@
   <radialGradient id="spec" cx="50%" cy="50%" r="50%">
     <stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset=".4" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
   </radialGradient>
+  <!-- sombra própria: escurece a borda do lado oposto à luz -->
+  <radialGradient id="shade" cx="32%" cy="26%" r="88%">
+    <stop offset="0" stop-color="#2a0702" stop-opacity="0"/><stop offset=".5" stop-color="#2a0702" stop-opacity="0"/>
+    <stop offset=".78" stop-color="#2a0702" stop-opacity=".38"/><stop offset="1" stop-color="#1a0401" stop-opacity=".75"/>
+  </radialGradient>
+  <!-- escurecimento suave da borda do lado iluminado (curvatura) -->
+  <radialGradient id="edge" cx="50%" cy="50%" r="50%">
+    <stop offset=".82" stop-color="#5e1308" stop-opacity="0"/><stop offset="1" stop-color="#5e1308" stop-opacity=".45"/>
+  </radialGradient>
+  <linearGradient id="win" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity=".35"/>
+  </linearGradient>
+  <radialGradient id="bounce" cx="50%" cy="50%" r="50%">
+    <stop offset="0" stop-color="#9cc457" stop-opacity=".28"/><stop offset="1" stop-color="#9cc457" stop-opacity="0"/>
+  </radialGradient>
   <radialGradient id="ground" cx="50%" cy="50%" r="50%">
     <stop offset="0" stop-color="#3a0c05" stop-opacity=".35"/><stop offset="1" stop-color="#3a0c05" stop-opacity="0"/>
   </radialGradient>
@@ -26,9 +41,14 @@
 </defs>
 <!-- planeta -->
 <circle cx="32" cy="33" r="17" fill="url(#sphere)"/>
+<circle cx="32" cy="33" r="17" fill="url(#shade)"/>
+<circle cx="32" cy="33" r="17" fill="url(#edge)"/>
 <circle cx="32" cy="33" r="17" fill="url(#rim)"/>
-<ellipse cx="25.2" cy="25.4" rx="7.5" ry="5" transform="rotate(-35 25.2 25.4)" fill="url(#spec)"/>
-<ellipse cx="24.2" cy="24.4" rx="2.1" ry="1.4" transform="rotate(-35 24.2 24.4)" fill="#fff" opacity=".8"/>
+<g clip-path="url(#disc)"><ellipse cx="36" cy="45" rx="11" ry="5" transform="rotate(-20 36 45)" fill="url(#bounce)"/></g>
+<ellipse cx="25.5" cy="25.6" rx="8" ry="5.4" transform="rotate(-35 25.5 25.6)" fill="url(#spec)"/>
+<!-- reflexo de uma janela, curvado pela esfera -->
+<path d="M20.6 25.6 C21.2 22.4 23.6 20.2 26.6 19.6 C27.3 19.5 27.7 20 27.4 20.6 L26.6 22 C26.3 22.5 25.8 22.7 25.3 22.9 C24 23.4 23 24.4 22.5 25.7 C22.3 26.2 21.9 26.5 21.4 26.5 C20.9 26.5 20.5 26.1 20.6 25.6 Z" fill="url(#win)"/>
+<circle cx="28.9" cy="21.2" r=".75" fill="#fff" opacity=".85"/>
 <circle cx="32" cy="33" r="16.8" fill="none" stroke="#4a0f06" stroke-width=".5" opacity=".55"/>
 <g transform="rotate(-20 32 33)">
   <!-- sombra do anel e separação clara, só sobre o planeta -->
