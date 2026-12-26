@@ -293,22 +293,23 @@ function AiReads() {
   const usd = (v: unknown) => `${Number(v ?? 0).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} US$`;
   return (
     <>
-      <div className="row" style={{ gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-        <Field label="Mês">
-          <input type="month" value={month} max={now} onChange={(e) => e.target.value && setMonth(e.target.value)} />
-        </Field>
-        <div className="muted small" style={{ alignSelf: 'end', flex: 1 }}>
-          Preço geral: <strong>{eur(data?.pricePerRead)}</strong> por leitura (sem IVA) · {data?.includedReads ?? 0} leituras incluídas por mês. Cada empresa pode ter condições
-          próprias (Empresas-cliente › empresa).
+      <div className="row" style={{ gap: 12, marginBottom: 8, flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between' }}>
+        <div style={{ width: 220 }}>
+          <Field label="Mês">
+            <input type="month" value={month} max={now} onChange={(e) => e.target.value && setMonth(e.target.value)} />
+          </Field>
         </div>
         <button
           className="btn"
-          style={{ alignSelf: 'end' }}
           onClick={() => setPricing({ pricePerRead: String(data?.pricePerRead ?? '0.20').replace('.', ','), includedReads: String(data?.includedReads ?? 0) })}
         >
           Preço geral…
         </button>
       </div>
+      <p className="muted small" style={{ margin: '0 0 12px' }}>
+        Preço geral: <strong>{eur(data?.pricePerRead)}</strong> por leitura (sem IVA) · {data?.includedReads ?? 0} leituras incluídas por mês. Cada empresa pode ter condições
+        próprias em Empresas-cliente › empresa.
+      </p>
       <div className="grid grid-4" style={{ marginBottom: 12 }}>
         <div className="kpi">
           <div className="label">Leituras no mês</div>
