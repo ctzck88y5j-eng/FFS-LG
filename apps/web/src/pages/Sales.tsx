@@ -286,6 +286,23 @@ export function DocumentForm() {
   }, []); // eslint-disable-line
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  // Ao voltar a esta janela (ex.: depois de lançar uma fatura de fornecedor noutra), atualiza o stock dos artigos das linhas
+  useEffect(() => {
+    const refresh = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const ids = [...new Set(lines.filter((l) => l.product?.trackStock).map((l) => l.productId))];
+      if (!ids.length) return;
+      const fresh = await Promise.all(ids.map((id) => get<ProductRef>(`/products/${id}`).catch(() => null)));
+      const stock = new Map(fresh.filter(Boolean).map((p) => [p!.id, p!.stock]));
+      setLines((ls) => ls.map((l) => (l.product && stock.has(l.product.id) ? { ...l, product: { ...l.product, stock: stock.get(l.product.id)! } } : l)));
+    };
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [lines]);
   // Oferta: nova linha do mesmo artigo, logo abaixo, a 100% de desconto
   const canOffer = ['NE', 'OR', 'FT', 'FS', 'FR'].includes(type);
   const addOffer = (key: number) =>
