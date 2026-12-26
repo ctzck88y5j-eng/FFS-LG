@@ -2,13 +2,20 @@
   <defs>
     <radialGradient id="tf" cx="36%" cy="34%" r="75%"><stop offset="0" stop-color="#ff7152"/><stop offset=".55" stop-color="#e23c25"/><stop offset="1" stop-color="#a32314"/></radialGradient>
   </defs>
-  <!-- seta circular (360°): o programa trata a empresa toda, à volta -->
-  <path d="M51.5 18.5 A26 26 0 1 0 57.6 37.5" fill="none" stroke="#5f7a26" stroke-width="4.2" stroke-linecap="round"/>
-  <path d="M46.2 15.4 L57.4 13.4 L55.6 24.6 Z" fill="#5f7a26" stroke="#5f7a26" stroke-width="1.6" stroke-linejoin="round"/>
+  <!-- anel à volta do tomate, como o de Saturno, com seta a subir (software 360°) -->
+  <g transform="rotate(-18 32 36)">
+    <!-- metade de trás do anel (passa por trás do tomate) -->
+    <path d="M5.00 36.00 A27 8.5 0 0 1 54.90 31.50" fill="none" stroke="#4d5c22" stroke-width="3.2" stroke-linecap="round"/>
+  </g>
   <!-- tomate -->
-  <path d="M32 21 C22.5 20.6 14.5 26.5 14.5 35.5 C14.5 44.2 22 50 32 50 C42 50 49.5 44.2 49.5 35.5 C49.5 26.5 41.5 21.4 32 21 Z" fill="url(#tf)"/>
+  <path d="M32 21 C22.5 20.6 15 26.5 15 35.5 C15 44.2 22 50 32 50 C42 50 49 44.2 49 35.5 C49 26.5 41.5 21.4 32 21 Z" fill="url(#tf)"/>
   <path d="M23 25 C19 30 19 41 23 46 M41 25 C45 30 45 41 41 46" fill="none" stroke="#9e2213" stroke-width="1" opacity=".45" stroke-linecap="round"/>
   <path d="M32 21 L25.5 19.6 L29.4 22.5 L25 26 L30.8 24.1 L32.3 27.8 L33.8 24.1 L39.4 25.5 L35.3 22.3 L38.8 19.5 L33.8 20.3 Z" fill="#5f7a26"/>
   <path d="M32 21.5 C31.6 18 32.6 15.4 34.6 14" fill="none" stroke="#4d5c22" stroke-width="2.2" stroke-linecap="round"/>
-  <ellipse cx="21.5" cy="33.5" rx="2.4" ry="4.4" transform="rotate(20 21.5 33.5)" fill="#fff" opacity=".35"/>
+  <ellipse cx="22" cy="33.5" rx="2.3" ry="4.2" transform="rotate(20 22 33.5)" fill="#fff" opacity=".35"/>
+  <g transform="rotate(-18 32 36)">
+    <!-- metade da frente do anel e ponta da seta, a subir -->
+    <path d="M5.00 36.00 A27 8.5 0 0 0 56.67 39.46" fill="none" stroke="#6f8a2e" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M61.97 35.70 L58.98 42.72 L54.36 36.19 Z" fill="#6f8a2e" stroke="#6f8a2e" stroke-width="1.2" stroke-linejoin="round"/>
+  </g>
 </svg>
