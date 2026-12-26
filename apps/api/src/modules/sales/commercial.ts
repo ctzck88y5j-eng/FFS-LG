@@ -1457,7 +1457,7 @@ export class CommercialService {
       from documents d where d.company_id = ${companyId} and d.document_type = 'NC' and d.status = 'N' and d.open_amount <> 0 order by d.date`);
     const gds = await this.rows(sql`select d.id, d.full_number "fullNumber", d.date, d.customer_name "customerName", d.gross_total "grossTotal"
       from documents d where d.company_id = ${companyId} and d.document_type = 'GD' and d.status <> 'A'
-        and not exists (select 1 from documents n where n.origin_document_id = d.id and n.document_type = 'NC' and n.status <> 'A') order by d.date`);
+        and not exists (select 1 from documents n where (n.origin_document_id = d.id or n.source_guide_id = d.id) and n.document_type = 'NC' and n.status <> 'A') order by d.date`);
     return {
       issues,
       creditNotes: ncs.map((r) => ({ ...r, date: iso(r.date), grossTotal: num(r.grossTotal), openAmount: num(r.openAmount) })),

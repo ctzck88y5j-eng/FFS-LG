@@ -60,6 +60,7 @@ class IssueDocumentDto {
   @IsOptional() @IsString() @MaxLength(60) customerOrderRef?: string;
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsBoolean() returnToStock?: boolean;
+  @IsOptional() @IsUUID() sourceGuideId?: string;
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => LineDto) lines: LineDto[];
 }
 

@@ -91,6 +91,8 @@ export interface IssueDocumentInput {
   customerOrderRef?: string;
   /** NC: devolve as quantidades ao stock (devolução de mercadoria). Por omissão: sim. */
   returnToStock?: boolean;
+  /** NC a partir de uma guia de devolução do cliente: o stock já entrou com a guia */
+  sourceGuideId?: string;
   /** FR/FS: conta de tesouraria onde entra o valor */
   accountId?: string | null;
   // documentos de transporte
@@ -205,7 +207,7 @@ export class DocumentsService {
         status: documents.status,
       })
       .from(documents)
-      .where(eq(documents.originDocumentId, id));
+      .where(or(eq(documents.originDocumentId, id), eq(documents.sourceGuideId, id)));
     const payments = await tx
       .select({ id: receipts.id, fullNumber: receipts.fullNumber, date: receipts.date, amount: receiptLines.amount, status: receipts.status })
       .from(receiptLines)
@@ -420,6 +422,24 @@ export class DocumentsService {
       }
       if (customerReturn && !origin) throw bad('Indique a fatura do cliente a que se refere a devolução');
       if (info.requiresOrigin && !origin) throw bad(`${info.name} exige o documento de origem`);
+      // NC a partir de guia de devolução do cliente: a guia tem de ser deste cliente, da mesma fatura e ainda sem crédito
+      let sourceGuide: typeof documents.$inferSelect | undefined;
+      if (input.sourceGuideId) {
+        if (input.documentType !== 'NC') throw bad('Só a nota de crédito pode referir uma guia de devolução');
+        [sourceGuide] = await tx
+          .select()
+          .from(documents)
+          .where(and(eq(documents.companyId, ctx.companyId), eq(documents.id, input.sourceGuideId)))
+          .for('update');
+        if (!sourceGuide || sourceGuide.documentType !== 'GD' || sourceGuide.status === 'A') throw bad('Guia de devolução inválida');
+        if (sourceGuide.customerId !== (customer?.id ?? null) || sourceGuide.originDocumentId !== (origin?.id ?? null))
+          throw bad('A guia de devolução é de outro cliente ou de outra fatura');
+        const [dup] = await tx
+          .select({ n: documents.fullNumber })
+          .from(documents)
+          .where(and(eq(documents.sourceGuideId, sourceGuide.id), eq(documents.documentType, 'NC'), ne(documents.status, 'A')));
+        if (dup) throw bad(`A guia ${sourceGuide.fullNumber} já foi creditada na ${dup.n}`);
+      }
       if ((input.documentType === 'NC' || input.documentType === 'ND') && !input.reason?.trim()) throw bad('Indique o motivo da emissão');
 
       // Pagamento (documentos já pagos)
@@ -715,6 +735,7 @@ export class DocumentsService {
           trackingNumber: (input.trackingNumber ?? '').trim().slice(0, 60),
           weightKg: s2(prepared.reduce((t, l) => t.plus(l.baseQty.times(dec(l.product.weightKg))), new Decimal(0))),
           originDocumentId: origin?.id ?? null,
+          sourceGuideId: sourceGuide?.id ?? null,
           reason: input.reason?.trim() ?? '',
           paymentMethod,
           netTotal: s2(totals.netTotal),
@@ -792,7 +813,8 @@ export class DocumentsService {
       }
 
       // Stock
-      const stockSign = (input.documentType === 'NC' && input.returnToStock === false) || fromGuide || input.noStock ? 0 : customerReturn ? 1 : info.stockEffect;
+      const stockSign =
+        (input.documentType === 'NC' && (input.returnToStock === false || !!input.sourceGuideId)) || fromGuide || input.noStock ? 0 : customerReturn ? 1 : info.stockEffect;
       if (toWarehouse && warehouseId) {
         // GA: transferência entre armazéns próprios
         for (const l of prepared) {
@@ -915,6 +937,37 @@ export class DocumentsService {
     const d = await this.get(companyId, id);
     // devolução do cliente (GD a partir da fatura): como o crédito, só o que ainda não foi devolvido
     const isReturn = targetType === 'GD' && ['FT', 'FS', 'FR'].includes(d.documentType);
+    // NC a partir da guia de devolução do cliente: credita a fatura de origem com as quantidades devolvidas
+    if (targetType === 'NC' && d.documentType === 'GD' && d.customerId && d.originDocumentId) {
+      const [inv] = await this.db.select({ fullNumber: documents.fullNumber }).from(documents).where(eq(documents.id, d.originDocumentId));
+      return {
+        documentType: targetType,
+        customerId: d.customerId,
+        originDocumentId: d.originDocumentId,
+        originNumber: inv?.fullNumber ?? '',
+        sourceGuideId: d.id,
+        sourceGuideNumber: d.fullNumber,
+        reason: `Devolução de mercadoria (${d.fullNumber})`,
+        supplierId: null,
+        salespersonId: d.salespersonId,
+        siteId: d.siteId,
+        customerOrderRef: d.customerOrderRef ?? '',
+        warehouseId: d.warehouseId,
+        lines: d.lines.map((l) => ({
+          productId: l.productId,
+          productCode: l.productCode,
+          unit: l.unit,
+          description: l.description,
+          quantity: l.quantity,
+          unitPrice: l.unitPrice,
+          discountPct: l.discountPct,
+          discount2Pct: l.discount2Pct,
+          exemptionCode: l.exemptionCode,
+          originLineId: l.originLineId,
+          isOffer: l.isOffer,
+        })),
+      };
+    }
     const isCredit = targetType === 'NC' || isReturn;
     const creditedByLine = new Map<string, Decimal>();
     if (isCredit) {

@@ -194,6 +194,8 @@ export function DocumentForm() {
   const [customerOrderRef, setCustomerOrderRef] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [returnToStock, setReturnToStock] = useState(true);
+  // NC a partir de uma guia de devolução do cliente (o stock já entrou com a guia)
+  const [sourceGuide, setSourceGuide] = useState<{ id: string; fullNumber: string } | null>(null);
   const [origin, setOrigin] = useState<{ id: string; fullNumber: string } | null>(null);
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
   // documentos de transporte
@@ -266,7 +268,13 @@ export function DocumentForm() {
       if (tpl.shipTo) setShipTo({ address: tpl.shipTo.address ?? '', postalCode: tpl.shipTo.postalCode ?? '', city: tpl.shipTo.city ?? '' });
       setSalespersonId(tpl.salespersonId ?? '');
       setCustomerOrderRef(tpl.customerOrderRef ?? '');
-      if (tpl.originDocumentId) setOrigin({ id: src.id, fullNumber: src.fullNumber });
+      if (tpl.originDocumentId)
+        setOrigin(tpl.originDocumentId === src.id ? { id: src.id, fullNumber: src.fullNumber } : { id: tpl.originDocumentId, fullNumber: tpl.originNumber });
+      if (tpl.sourceGuideId) {
+        setSourceGuide({ id: tpl.sourceGuideId, fullNumber: tpl.sourceGuideNumber });
+        setReturnToStock(false);
+        setReason(tpl.reason ?? '');
+      }
       if (type === 'GD') setGdFrom(tpl.supplierId ? 'S' : 'C');
       setLines(linesFromTemplate(tpl, src));
     })().catch(() => {});
@@ -436,7 +444,8 @@ export function DocumentForm() {
       notes: notes || undefined,
       customerOrderRef: customerOrderRef.trim() || undefined,
       dueDate: ['FT', 'ND'].includes(type) && dueDate ? dueDate : undefined,
-      returnToStock: type === 'NC' ? returnToStock : undefined,
+      returnToStock: type === 'NC' ? returnToStock && !sourceGuide : undefined,
+      sourceGuideId: type === 'NC' ? sourceGuide?.id : undefined,
       lines: calc.map((l) => ({
         productId: l.productId,
         description: l.description,
@@ -731,7 +740,12 @@ export function DocumentForm() {
               </Field>
             </>
           )}
-          {type === 'NC' && (
+          {type === 'NC' && sourceGuide && (
+            <p className="muted small span-2">
+              Nota de crédito da guia de devolução <strong>{sourceGuide.fullNumber}</strong>: a mercadoria já entrou em stock com a guia, por isso não volta a entrar.
+            </p>
+          )}
+          {type === 'NC' && !sourceGuide && (
             <label className="field check">
               <input type="checkbox" checked={returnToStock} onChange={(e) => setReturnToStock(e.target.checked)} /> Devolver as quantidades ao stock
             </label>
@@ -1025,6 +1039,11 @@ export function DocumentView() {
         {d.status === 'N' && isInvoice && (
           <Link className="btn" to={`/vendas/novo?type=NC&from=${d.id}`}>
             Nota de crédito
+          </Link>
+        )}
+        {d.status === 'N' && d.documentType === 'GD' && d.customerId && d.origin && !d.related?.some((r: any) => r.documentType === 'NC' && r.status !== 'A') && (
+          <Link className="btn primary" to={`/vendas/novo?type=NC&from=${d.id}`}>
+            Emitir nota de crédito
           </Link>
         )}
         {d.status === 'N' && ['GT', 'GR'].includes(d.documentType) && (

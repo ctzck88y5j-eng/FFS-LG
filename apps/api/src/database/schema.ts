@@ -819,6 +819,8 @@ export const documents = pgTable(
     warehouseId: uuid('warehouse_id').references(() => warehouses.id),
     /** Documento de origem (NC/ND → fatura; FT → OR/NE convertidos) */
     originDocumentId: uuid('origin_document_id'),
+    /** NC emitida a partir de uma guia de devolução do cliente (a origem fiscal continua a ser a fatura) */
+    sourceGuideId: uuid('source_guide_id'),
     reason: varchar('reason', { length: 200 }).notNull().default(''),
     /** Meio de pagamento (FR/FS): NU, CC, CD, MB, TB, CH, OU */
     paymentMethod: varchar('payment_method', { length: 2 }),
