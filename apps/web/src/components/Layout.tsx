@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { type ModuleKey, useAuth } from '../lib/auth';
+import { useWindowNo } from '../lib/windows';
 import { EXEC_MENU } from '../pages/executive';
 import { FINANCE_MENU } from '../pages/finance';
 import { HR_MENU } from '../pages/hr';
@@ -212,6 +213,11 @@ export function Layout() {
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups.length, company?.id, user?.id]);
+  const win = useWindowNo();
+  useEffect(() => {
+    const base = document.title.replace(/^W\d+ · /, '');
+    document.title = win.count > 1 ? `W${win.n} · ${base}` : base;
+  }, [win.n, win.count, pathname]);
   return (
     <div className="app">
       <header className="appbar">
@@ -224,6 +230,11 @@ export function Layout() {
             <span className="brand-name">
               To <span className="brand-accent">Mate</span>
             </span>
+            {win.count > 1 && (
+              <span className="win-badge" title={`Janela ${win.n} de ${win.count} janelas abertas`}>
+                W{win.n}
+              </span>
+            )}
           </div>
           <div className="appbar-user">
             {companies.length > 1 ? (
