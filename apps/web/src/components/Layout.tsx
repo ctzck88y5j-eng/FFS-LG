@@ -220,6 +220,15 @@ export function Layout() {
               <strong>{company?.name}</strong>
             )}
             <MenuSearch entries={entries} />
+            <button
+              type="button"
+              className="appbar-config search-btn"
+              title="Abrir esta página noutra janela, para trabalhar em várias tarefas ao mesmo tempo"
+              aria-label="Nova janela"
+              onClick={() => window.open(window.location.href, '_blank')}
+            >
+              ⧉<span> Nova janela</span>
+            </button>
             {perm('configuracao') && (
               <NavLink
                 to="/configuracao"

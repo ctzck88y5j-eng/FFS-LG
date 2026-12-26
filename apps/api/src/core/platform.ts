@@ -1,4 +1,5 @@
-import { Body, Controller, ForbiddenException, Get, Injectable, Module, OnModuleInit, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Injectable, Module, OnModuleInit, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import bcrypt from 'bcryptjs';
 import Decimal from 'decimal.js';
 import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { and, eq, sql } from 'drizzle-orm';
@@ -8,6 +9,7 @@ import { bad, notFound } from '../common/errors';
 import { loadSoftware, software } from '../common/software';
 import { type Database, InjectDb } from '../database/database.module';
 import { accessProfiles, companies, companyUsers, invites, platformSettings, users } from '../database/schema';
+import { checkUserLimit } from './invites';
 import { isValidPortugueseNif } from '../modules/sales/fiscal/nif';
 import { billable, currentMonth } from '../modules/purchases/ai-usage';
 import { createInvite } from './invites';
@@ -57,6 +59,25 @@ class ProducerDto {
 class PlatformUserDto {
   @IsOptional() @IsBoolean() isPlatformAdmin?: boolean;
   @IsOptional() @IsBoolean() active?: boolean;
+  @IsOptional() @IsString() @Length(2, 200) name?: string;
+  @IsOptional() @IsEmail() @MaxLength(200) email?: string;
+  @IsOptional() @IsString() @Length(8, 100) password?: string;
+}
+
+class NewPlatformUserDto {
+  @IsString() @Length(2, 200) name!: string;
+  @IsEmail() @MaxLength(200) email!: string;
+  @IsString() @Length(8, 100) password!: string;
+  @IsOptional() @IsBoolean() isPlatformAdmin?: boolean;
+  @IsOptional() @IsString() companyId?: string;
+  @IsOptional() @IsString() profileId?: string;
+  @IsOptional() @IsString() @MaxLength(60) jobTitle?: string;
+}
+
+class MembershipDto {
+  @IsString() companyId!: string;
+  @IsOptional() @IsString() profileId?: string;
+  @IsOptional() @IsString() @MaxLength(60) jobTitle?: string;
 }
 
 /**
@@ -309,10 +330,96 @@ export class PlatformService implements OnModuleInit {
     const set: Partial<typeof users.$inferInsert> = {};
     if (dto.isPlatformAdmin != null) set.isPlatformAdmin = dto.isPlatformAdmin;
     if (dto.active != null) set.active = dto.active;
+    if (dto.name != null) set.name = dto.name.trim();
+    if (dto.email != null) {
+      const email = dto.email.trim().toLowerCase();
+      const [other] = await this.db.select({ id: users.id }).from(users).where(eq(users.email, email));
+      if (other && other.id !== id) throw bad('Já existe outro utilizador com este email');
+      set.email = email;
+    }
+    if (dto.password) set.passwordHash = await bcrypt.hash(dto.password, 10);
     if (!Object.keys(set).length) return { ok: true };
     await this.db.update(users).set(set).where(eq(users.id, id));
-    await this.audit.log({ userId, action: 'PLATFORM_USER', entity: 'user', entityId: id, data: dto });
+    await this.audit.log({ userId, action: 'PLATFORM_USER', entity: 'user', entityId: id, data: { ...dto, password: dto.password ? '(alterada)' : undefined } });
     return { ok: true };
+  }
+
+  /** Cria um utilizador diretamente (sem convite), opcionalmente já ligado a uma empresa */
+  async createUser(userId: string, dto: NewPlatformUserDto) {
+    await this.assert(userId);
+    const email = dto.email.trim().toLowerCase();
+    const [exists] = await this.db.select({ id: users.id }).from(users).where(eq(users.email, email));
+    if (exists) throw bad('Já existe um utilizador com este email');
+    const id = await this.db.transaction(async (tx) => {
+      const [u] = await tx
+        .insert(users)
+        .values({ email, name: dto.name.trim(), passwordHash: await bcrypt.hash(dto.password, 10), isPlatformAdmin: !!dto.isPlatformAdmin })
+        .returning({ id: users.id });
+      if (dto.companyId) await this.addMember(tx, u.id, { companyId: dto.companyId, profileId: dto.profileId, jobTitle: dto.jobTitle }, !dto.isPlatformAdmin);
+      return u.id;
+    });
+    await this.audit.log({ userId, action: 'PLATFORM_USER_NEW', entity: 'user', entityId: id, data: { email, companyId: dto.companyId } });
+    return { id };
+  }
+
+  private async addMember(tx: any, uid: string, m: MembershipDto, countLimit: boolean) {
+    const [c] = await tx.select({ id: companies.id, isSandbox: companies.isSandbox }).from(companies).where(eq(companies.id, m.companyId));
+    if (!c || c.isSandbox) throw bad('Empresa inválida');
+    const [p] = m.profileId
+      ? await tx
+          .select({ id: accessProfiles.id, role: accessProfiles.baseRole })
+          .from(accessProfiles)
+          .where(and(eq(accessProfiles.id, m.profileId), eq(accessProfiles.companyId, m.companyId)))
+      : await tx
+          .select({ id: accessProfiles.id, role: accessProfiles.baseRole })
+          .from(accessProfiles)
+          .where(and(eq(accessProfiles.companyId, m.companyId), eq(accessProfiles.systemKey, 'admin')));
+    if (m.profileId && !p) throw bad('Perfil inválido para esta empresa');
+    const [cur] = await tx
+      .select({ u: companyUsers.userId })
+      .from(companyUsers)
+      .where(and(eq(companyUsers.companyId, m.companyId), eq(companyUsers.userId, uid)));
+    if (!cur && countLimit) await checkUserLimit(tx, m.companyId);
+    const values = { role: (p?.role ?? 'USER') as 'ADMIN' | 'MANAGER' | 'USER', profileId: p?.id ?? null, jobTitle: m.jobTitle ?? '' };
+    await tx
+      .insert(companyUsers)
+      .values({ companyId: m.companyId, userId: uid, ...values })
+      .onConflictDoUpdate({ target: [companyUsers.companyId, companyUsers.userId], set: values });
+  }
+
+  /** Empresas de um utilizador, com o perfil em cada uma */
+  async userCompanies(userId: string, id: string) {
+    await this.assert(userId);
+    const r = await this.db.execute(sql`
+      select c.id as "companyId", c.name, c.tax_id as "taxId", cu.profile_id as "profileId", p.name as "profileName", cu.role, cu.job_title as "jobTitle"
+      from company_users cu join companies c on c.id = cu.company_id left join access_profiles p on p.id = cu.profile_id
+      where cu.user_id = ${id} and not c.is_sandbox order by c.name`);
+    return r.rows;
+  }
+
+  async companyProfiles(userId: string, companyId: string) {
+    await this.assert(userId);
+    return this.db
+      .select({ id: accessProfiles.id, name: accessProfiles.name, baseRole: accessProfiles.baseRole, systemKey: accessProfiles.systemKey })
+      .from(accessProfiles)
+      .where(eq(accessProfiles.companyId, companyId))
+      .orderBy(accessProfiles.name);
+  }
+
+  async setMembership(userId: string, id: string, m: MembershipDto) {
+    await this.assert(userId);
+    const [u] = await this.db.select({ admin: users.isPlatformAdmin }).from(users).where(eq(users.id, id));
+    if (!u) throw notFound('Utilizador');
+    await this.db.transaction((tx) => this.addMember(tx, id, m, !u.admin));
+    await this.audit.log({ companyId: m.companyId, userId, action: 'PLATFORM_MEMBER', entity: 'user', entityId: id, data: m });
+    return this.userCompanies(userId, id);
+  }
+
+  async removeMembership(userId: string, id: string, companyId: string) {
+    await this.assert(userId);
+    await this.db.delete(companyUsers).where(and(eq(companyUsers.companyId, companyId), eq(companyUsers.userId, id)));
+    await this.audit.log({ companyId, userId, action: 'PLATFORM_MEMBER_OUT', entity: 'user', entityId: id });
+    return this.userCompanies(userId, id);
   }
 
   async invites(userId: string, companyId: string) {
@@ -364,6 +471,21 @@ export class PlatformController {
   }
   @NoCompany() @Get('users') users(@CurrentUser() u: AuthUser) {
     return this.svc.users(u.id);
+  }
+  @NoCompany() @Post('users') createUser(@CurrentUser() u: AuthUser, @Body() dto: NewPlatformUserDto) {
+    return this.svc.createUser(u.id, dto);
+  }
+  @NoCompany() @Get('users/:id/companies') userCompanies(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.userCompanies(u.id, id);
+  }
+  @NoCompany() @Put('users/:id/companies') setMembership(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MembershipDto) {
+    return this.svc.setMembership(u.id, id, dto);
+  }
+  @NoCompany() @Delete('users/:id/companies/:cid') removeMembership(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('cid', ParseUUIDPipe) cid: string) {
+    return this.svc.removeMembership(u.id, id, cid);
+  }
+  @NoCompany() @Get('companies/:id/profiles') companyProfiles(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.companyProfiles(u.id, id);
   }
   @NoCompany() @Put('users/:id') updateUser(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PlatformUserDto) {
     return this.svc.updateUser(u.id, id, dto);

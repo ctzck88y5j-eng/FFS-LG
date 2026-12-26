@@ -9,12 +9,19 @@ export const session = {
     if (v) localStorage.setItem('erp.token', v);
     else localStorage.removeItem('erp.token');
   },
+  // A empresa ativa é de cada janela/separador (sessionStorage), para poder trabalhar em várias janelas,
+  // até em empresas diferentes, sem uma mudar a outra. A última escolhida serve de ponto de partida às janelas novas.
   get companyId() {
-    return localStorage.getItem('erp.company');
+    return sessionStorage.getItem('erp.company') ?? localStorage.getItem('erp.company');
   },
   set companyId(v: string | null) {
-    if (v) localStorage.setItem('erp.company', v);
-    else localStorage.removeItem('erp.company');
+    if (v) {
+      sessionStorage.setItem('erp.company', v);
+      localStorage.setItem('erp.company', v);
+    } else {
+      sessionStorage.removeItem('erp.company');
+      localStorage.removeItem('erp.company');
+    }
   },
 };
 

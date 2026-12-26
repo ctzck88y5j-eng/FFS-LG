@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { get, post, put } from '../lib/api';
+import { del, get, post, put } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Badge, DataTable, Field, Modal, PageHead, Tabs, useAction } from '../components/ui';
 import { eur } from '../lib/format';
@@ -497,39 +497,215 @@ function Producer() {
 function PlatformUsers() {
   const qc = useQueryClient();
   const { user } = useAuth();
-  const { run } = useAction();
+  const { run, busy } = useAction();
+  const [edit, setEdit] = useState<any | null>(null);
   const { data = [] } = useQuery({ queryKey: ['platform-users'], queryFn: () => get<any[]>('/platform/users') });
+  const refresh = () => qc.invalidateQueries({ queryKey: ['platform-users'] });
   const toggle = (u: any, k: 'isPlatformAdmin' | 'active') =>
     run(async () => {
       await put(`/platform/users/${u.id}`, { [k]: !u[k] });
-      qc.invalidateQueries({ queryKey: ['platform-users'] });
+      refresh();
     });
   return (
-    <div className="card flush">
-      <DataTable
-        rows={data}
-        columns={[
-          { h: 'Nome', r: (u: any) => u.name },
-          { h: 'Email', r: (u: any) => u.email },
-          { h: 'Empresas', r: (u: any) => u.companies || <span className="muted">—</span> },
-          {
-            h: 'Administrador da plataforma',
-            r: (u: any) => (
-              <label className="check">
-                <input type="checkbox" checked={u.isPlatformAdmin} disabled={u.id === user?.id} onChange={() => toggle(u, 'isPlatformAdmin')} /> {u.isPlatformAdmin ? 'Sim' : 'Não'}
-              </label>
-            ),
-          },
-          {
-            h: 'Conta',
-            r: (u: any) => (
-              <label className="check">
-                <input type="checkbox" checked={u.active} disabled={u.id === user?.id} onChange={() => toggle(u, 'active')} /> {u.active ? 'Ativa' : 'Bloqueada'}
-              </label>
-            ),
-          },
-        ]}
-      />
-    </div>
+    <>
+      <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 12 }}>
+        <button className="btn primary" onClick={() => setEdit({ name: '', email: '', password: '', isPlatformAdmin: false, companyId: '', profileId: '' })}>
+          + Novo utilizador
+        </button>
+      </div>
+      <div className="card flush">
+        <DataTable
+          rows={data}
+          onRow={(u: any) => setEdit({ ...u, password: '' })}
+          columns={[
+            { h: 'Nome', r: (u: any) => u.name },
+            { h: 'Email', r: (u: any) => u.email },
+            { h: 'Empresas', r: (u: any) => u.companies || <span className="muted">—</span> },
+            {
+              h: 'Administrador da plataforma',
+              r: (u: any) => (
+                <label className="check" onClick={(e) => e.stopPropagation()}>
+                  <input type="checkbox" checked={u.isPlatformAdmin} disabled={u.id === user?.id} onChange={() => toggle(u, 'isPlatformAdmin')} />{' '}
+                  {u.isPlatformAdmin ? 'Sim' : 'Não'}
+                </label>
+              ),
+            },
+            {
+              h: 'Conta',
+              r: (u: any) => (
+                <label className="check" onClick={(e) => e.stopPropagation()}>
+                  <input type="checkbox" checked={u.active} disabled={u.id === user?.id} onChange={() => toggle(u, 'active')} /> {u.active ? 'Ativa' : 'Bloqueada'}
+                </label>
+              ),
+            },
+          ]}
+        />
+      </div>
+      <p className="muted small mt">Toque num utilizador para o editar: nome, email, palavra-passe, empresas a que tem acesso e perfil em cada uma.</p>
+      {edit && (
+        <UserModal
+          u={edit}
+          self={edit.id === user?.id}
+          busy={busy}
+          onClose={() => setEdit(null)}
+          onSave={(body: any) =>
+            run(
+              async () => {
+                if (edit.id) await put(`/platform/users/${edit.id}`, body);
+                else await post('/platform/users', body);
+                setEdit(null);
+                refresh();
+              },
+              edit.id ? 'Utilizador guardado' : 'Utilizador criado',
+            )
+          }
+        />
+      )}
+    </>
+  );
+}
+
+function UserModal({ u, self, busy, onClose, onSave }: { u: any; self: boolean; busy: boolean; onClose: () => void; onSave: (b: any) => void }) {
+  const qc = useQueryClient();
+  const { run } = useAction();
+  const [f, setF] = useState<any>(u);
+  const [add, setAdd] = useState({ companyId: '', profileId: '' });
+  const isNew = !u.id;
+  const { data: companiesList = [] } = useQuery({ queryKey: ['platform-companies'], queryFn: () => get<any[]>('/platform/companies') });
+  const realCompanies = companiesList.filter((c: any) => !c.isSandbox);
+  const { data: memberships = [] } = useQuery({
+    queryKey: ['platform-user-companies', u.id],
+    queryFn: () => get<any[]>(`/platform/users/${u.id}/companies`),
+    enabled: !isNew,
+  });
+  const pickCompany = isNew ? f.companyId : add.companyId;
+  const { data: profiles = [] } = useQuery({
+    queryKey: ['platform-profiles', pickCompany],
+    queryFn: () => get<any[]>(`/platform/companies/${pickCompany}/profiles`),
+    enabled: !!pickCompany,
+  });
+  const memberChanged = (rows: any) => {
+    qc.setQueryData(['platform-user-companies', u.id], rows);
+    qc.invalidateQueries({ queryKey: ['platform-users'] });
+  };
+  const save = () => {
+    const body: any = { name: f.name, email: f.email, isPlatformAdmin: !!f.isPlatformAdmin };
+    if (f.password) body.password = f.password;
+    if (isNew) {
+      body.password = f.password;
+      if (f.companyId) Object.assign(body, { companyId: f.companyId, profileId: f.profileId || undefined });
+    }
+    if (self) delete body.isPlatformAdmin;
+    onSave(body);
+  };
+  const profileSelect = (value: string, onChange: (v: string) => void) => (
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">Administrador</option>
+      {profiles
+        .filter((p: any) => p.systemKey !== 'admin')
+        .map((p: any) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+    </select>
+  );
+  return (
+    <Modal
+      title={isNew ? 'Novo utilizador' : `Utilizador · ${u.name}`}
+      onClose={onClose}
+      wide
+      footer={
+        <button className="btn primary" disabled={busy || !f.name || !f.email || (isNew && (f.password ?? '').length < 8)} onClick={save}>
+          {isNew ? 'Criar utilizador' : 'Guardar'}
+        </button>
+      }
+    >
+      <div className="form-grid">
+        <Field label="Nome">
+          <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        </Field>
+        <Field label="Email (para entrar)">
+          <input type="email" autoCapitalize="none" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+        </Field>
+        <Field label={isNew ? 'Palavra-passe (mínimo 8)' : 'Nova palavra-passe (vazio = mantém)'}>
+          <input type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+        </Field>
+        <Field label="Administrador da plataforma">
+          <label className="check">
+            <input type="checkbox" checked={!!f.isPlatformAdmin} disabled={self} onChange={(e) => setF({ ...f, isPlatformAdmin: e.target.checked })} /> Pode gerir empresas-cliente
+            e utilizadores
+          </label>
+        </Field>
+      </div>
+      <h3 className="mt">Empresas</h3>
+      {isNew ? (
+        <div className="form-grid">
+          <Field label="Empresa (opcional)">
+            <select value={f.companyId} onChange={(e) => setF({ ...f, companyId: e.target.value, profileId: '' })}>
+              <option value="">— nenhuma —</option>
+              {realCompanies.map((c: any) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {f.companyId && <Field label="Perfil">{profileSelect(f.profileId, (v) => setF({ ...f, profileId: v }))}</Field>}
+        </div>
+      ) : (
+        <>
+          <DataTable
+            rows={memberships}
+            empty="Sem acesso a nenhuma empresa."
+            columns={[
+              { h: 'Empresa', r: (m: any) => m.name },
+              { h: 'NIF', r: (m: any) => m.taxId },
+              { h: 'Perfil', r: (m: any) => m.profileName || ({ ADMIN: 'Administrador', MANAGER: 'Gestor', USER: 'Utilizador' } as Record<string, string>)[m.role] || m.role },
+              {
+                h: '',
+                r: (m: any) => (
+                  <button
+                    className="btn small danger"
+                    onClick={() =>
+                      confirm(`Retirar o acesso de ${u.name} à empresa ${m.name}?`) &&
+                      run(async () => memberChanged(await del(`/platform/users/${u.id}/companies/${m.companyId}`)), 'Acesso retirado')
+                    }
+                  >
+                    Retirar
+                  </button>
+                ),
+              },
+            ]}
+          />
+          <div className="form-grid mt" style={{ alignItems: 'end' }}>
+            <Field label="Dar acesso a (ou mudar perfil em)">
+              <select value={add.companyId} onChange={(e) => setAdd({ companyId: e.target.value, profileId: '' })}>
+                <option value="">— escolher empresa —</option>
+                {realCompanies.map((c: any) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {add.companyId && <Field label="Perfil">{profileSelect(add.profileId, (v) => setAdd({ ...add, profileId: v }))}</Field>}
+            {add.companyId && (
+              <button
+                className="btn"
+                onClick={() =>
+                  run(async () => {
+                    memberChanged(await put(`/platform/users/${u.id}/companies`, { companyId: add.companyId, profileId: add.profileId || undefined }));
+                    setAdd({ companyId: '', profileId: '' });
+                  }, 'Acesso guardado')
+                }
+              >
+                Guardar acesso
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </Modal>
   );
 }
