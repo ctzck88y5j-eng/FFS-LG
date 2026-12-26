@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
 import { IsBoolean, IsEmail, IsUUID, IsNumberString, IsOptional, IsString, Length, ValidateIf } from 'class-validator';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { Company, type CompanyContext, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
 import { type Database, InjectDb } from '../../database/database.module';
@@ -16,7 +16,8 @@ class SalespersonDto {
 }
 
 class BrandDto {
-  @IsString() @Length(1, 20) code: string;
+  /** atribuído pelo sistema; ignorado se vier */
+  @IsOptional() @IsString() code?: string;
   @IsString() @Length(1, 200) name: string;
   @IsOptional() @IsString() productCodePrefix?: string;
   /** Sub-marca de (marca-mãe) */
@@ -91,14 +92,22 @@ export class BrandsService {
   list(companyId: string) {
     return this.db.select().from(brands).where(eq(brands.companyId, companyId)).orderBy(brands.name);
   }
+  /** O código da marca é atribuído pelo sistema: o número seguinte ao maior código numérico da empresa (001, 002…) */
   async create(companyId: string, dto: BrandDto) {
-    const [r] = await this.db
-      .insert(brands)
-      .values({ ...dto, companyId })
-      .returning();
-    return r;
+    const { code: _ignored, ...data } = dto;
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'brands:' + companyId}))`);
+      const [{ n }] = (await tx.execute(sql`select coalesce(max(code::int), 0) + 1 as n from ${brands} where ${brands.companyId} = ${companyId} and code ~ '^[0-9]{1,9}$'`))
+        .rows as Array<{ n: number }>;
+      const [r] = await tx
+        .insert(brands)
+        .values({ ...data, code: String(n).padStart(3, '0'), companyId })
+        .returning();
+      return r;
+    });
   }
   async update(companyId: string, id: string, dto: BrandDto) {
+    delete dto.code; // o código não muda
     if (dto.parentId) {
       // não pode ser sub-marca de si própria nem de uma das suas sub-marcas
       const all = await this.list(companyId);

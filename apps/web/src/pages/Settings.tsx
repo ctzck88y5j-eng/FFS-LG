@@ -392,6 +392,7 @@ export function SimpleCrud({
   blank,
   hint,
   upper = [],
+  auto = [],
 }: {
   endpoint: string;
   title: string;
@@ -403,6 +404,8 @@ export function SimpleCrud({
   hint?: ReactNode;
   /** campos escritos sempre em maiúsculas (ex.: matrícula) */
   upper?: string[];
+  /** campos atribuídos pelo sistema (ex.: código): só de leitura e não enviados */
+  auto?: string[];
 }) {
   const qc = useQueryClient();
   const { can } = useAuth();
@@ -447,7 +450,7 @@ export function SimpleCrud({
               disabled={busy}
               onClick={() =>
                 run(async () => {
-                  const body = Object.fromEntries([...fields.map(([k]) => k), ...flags.map(([k]) => k), 'active'].map((k) => [k, edit[k]]));
+                  const body = Object.fromEntries([...fields.map(([k]) => k).filter((k) => !auto.includes(k)), ...flags.map(([k]) => k), 'active'].map((k) => [k, edit[k]]));
                   selects.forEach(([k]) => (body[k] = edit[k] || null));
                   if (edit.id) await put(`${endpoint}/${edit.id}`, body);
                   else await post(endpoint, body);
@@ -464,7 +467,9 @@ export function SimpleCrud({
             {fields.map(([k, l]) => (
               <Field key={k} label={l}>
                 <input
-                  value={edit[k] ?? ''}
+                  value={auto.includes(k) && !edit.id ? '' : (edit[k] ?? '')}
+                  disabled={auto.includes(k)}
+                  placeholder={auto.includes(k) ? 'Atribuído automaticamente' : undefined}
                   autoCapitalize={upper.includes(k) ? 'characters' : undefined}
                   style={upper.includes(k) ? { textTransform: 'uppercase' } : undefined}
                   onChange={(e) => setEdit({ ...edit, [k]: upper.includes(k) ? e.target.value.toUpperCase() : e.target.value })}
@@ -1043,6 +1048,7 @@ export function BrandsCrud() {
         ['productCodePrefix', 'Prefixo do código de artigo'],
       ]}
       selects={[['parentId', 'Sub-marca de', '/brands']]}
+      auto={['code']}
       blank={{ code: '', name: '', productCodePrefix: '', parentId: '', active: true }}
     />
   );
