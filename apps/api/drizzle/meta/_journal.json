@@ -330,6 +330,13 @@
       "when": 1797906500291,
       "tag": "0046_ai_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797906501291,
+      "tag": "0047_unit_catalog",
+      "breakpoints": true
     }
   ]
 }

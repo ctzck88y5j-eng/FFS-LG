@@ -285,16 +285,18 @@ function UnitsEditor({ value, onChange, disabled, barcodes }: { value: any[]; on
     onChange(value.map((u, j) => (j === i ? { ...u, [k]: v, ...(k === 'unit' ? { name: presets.find(([c]) => c === v)?.[1] ?? u.name } : {}) } : u)));
   return (
     <div style={{ display: 'grid', gap: 4 }}>
-      <datalist id="wms-unit-presets">
-        {presets.map(([c, n]) => (
-          <option key={c} value={c}>
-            {n}
-          </option>
-        ))}
-      </datalist>
       {value.map((u, i) => (
         <div key={i} className="row" style={{ gap: 4 }}>
-          <input disabled={disabled} list="wms-unit-presets" style={{ width: 70 }} placeholder="CX" value={u.unit} onChange={(e) => upd(i, 'unit', e.target.value.toUpperCase())} />
+          <select disabled={disabled} style={{ width: 110 }} value={u.unit} onChange={(e) => upd(i, 'unit', e.target.value)}>
+            {!presets.some(([c]) => c === u.unit) && <option value={u.unit}>{u.unit}</option>}
+            {presets
+              .filter(([c]) => c === u.unit || !value.some((x) => x.unit === c))
+              .map(([c, n]) => (
+                <option key={c} value={c}>
+                  {c} · {n}
+                </option>
+              ))}
+          </select>
           <span>=</span>
           <input disabled={disabled} style={{ width: 55 }} inputMode="decimal" value={u.factor} onChange={(e) => upd(i, 'factor', e.target.value)} />
           {barcodes && (

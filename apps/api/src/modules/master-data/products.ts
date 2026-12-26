@@ -7,11 +7,24 @@ import { type AuthUser, Company, type CompanyContext, CurrentUser, Roles } from 
 import { bad, notFound } from '../../common/errors';
 import { likePattern, todayIso } from '../../common/util';
 import { resolvePrices } from '../sales/pricing';
-import { normalizeUnits } from '../../common/units';
+import { canonicalUnit, catalogUnit, normalizeUnits } from '../../common/units';
 import { changedUnits, usedUnits, LOCK_HINT, productUsed } from '../../common/product-lock';
 import { type Database, InjectDb } from '../../database/database.module';
 import { FamiliesService } from './families';
-import { brands, customerPrices, partners, productLocations, warehouses, documentLines, products, stockLevels, supplierProducts, suppliers, taxRates } from '../../database/schema';
+import {
+  brands,
+  customerPrices,
+  partners,
+  productLocations,
+  warehouses,
+  documentLines,
+  products,
+  stockLevels,
+  supplierProducts,
+  suppliers,
+  taxRates,
+  unitTypes,
+} from '../../database/schema';
 
 export class LocationDto {
   @IsUUID() warehouseId: string;
@@ -217,11 +230,16 @@ export class ProductsService {
     if (dto.type && dto.type !== 'P') dto.trackStock = false;
     dto.familyId = dto.familyId || null;
     if (dto.units !== undefined || dto.unit) {
-      const base = (dto.unit || 'UN').toUpperCase();
+      const base = canonicalUnit(dto.unit || 'UN');
+      dto.unit = base;
       dto.units = normalizeUnits(base, dto.units);
+      // só unidades da lista única ou criadas em Logística › Unidades e embalagens
+      const own = new Set((await this.db.select({ code: unitTypes.code }).from(unitTypes).where(eq(unitTypes.companyId, companyId))).map((u) => u.code));
+      for (const u of [base, ...dto.units.map((x) => x.unit)])
+        if (!catalogUnit(u) && !own.has(u)) throw bad(`A unidade ${u} não existe. Escolha uma da lista ou crie-a em Logística › Unidades e embalagens.`);
       const valid = new Set([base, ...dto.units.map((u) => u.unit)]);
       for (const k of ['saleUnit', 'purchaseUnit'] as const) {
-        const v = (dto[k] ?? '').toUpperCase();
+        const v = canonicalUnit(dto[k] ?? '');
         if (v && !valid.has(v)) throw bad(`A unidade ${v} não existe no artigo`);
         dto[k] = v === base ? '' : v;
       }

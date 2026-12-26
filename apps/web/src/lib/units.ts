@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { get } from './api';
 
-/** Unidades de medida mais comuns (código curto usado nos documentos e no SAF-T) */
+/** Lista única de unidades: um só código por tipo (igual à do servidor, common/units.ts) */
 export const UNIT_PRESETS: Array<[string, string]> = [
   ['UN', 'Unidade'],
-  ['GR', 'Garrafa'],
+  ['GRF', 'Garrafa'],
   ['CX', 'Caixa'],
-  ['PAC', 'Pack'],
+  ['PACK', 'Pack'],
+  ['TAB', 'Tabuleiro'],
   ['EMB', 'Embalagem'],
   ['FD', 'Fardo'],
   ['PAL', 'Palete'],

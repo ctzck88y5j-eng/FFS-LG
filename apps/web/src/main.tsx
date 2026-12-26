@@ -7,6 +7,7 @@ import { ToastProvider } from './components/ui';
 import { AuthProvider } from './lib/auth';
 import './styles.css';
 import { applyTheme } from './lib/theme';
+import { installTabOrder } from './lib/tab-order';
 import { onDataChanged } from './lib/api';
 
 applyTheme();
@@ -29,3 +30,5 @@ createRoot(document.getElementById('root')!).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+installTabOrder();

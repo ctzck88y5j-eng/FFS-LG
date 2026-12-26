@@ -6,7 +6,7 @@ import { bad } from '../../common/errors';
 import { dec, todayIso } from '../../common/util';
 import { type Database, InjectDb } from '../../database/database.module';
 import { brands, customers, partners, productLocations, products, stockLevels, supplierProducts, suppliers, taxRates } from '../../database/schema';
-import { normalizeUnits } from '../../common/units';
+import { canonicalUnit, normalizeUnits } from '../../common/units';
 import { InventoryService } from '../inventory/inventory.service';
 import { isValidTaxId } from '../sales/fiscal/nif';
 import { FamiliesService } from './families';
@@ -174,7 +174,7 @@ export class ImportService {
       if ((supName || supNif) && !supplier) errors.push(`Linha ${i + 2} (${code}): fornecedor «${supName || supNif}» não existe — crie-o primeiro em Compras › Fornecedores`);
       const partner = supplier ? partnerRows.find((x) => x.supplierId === supplier.id && x.active) : byName(partnerRows, pick(r, 'parceiro', 'partner', 'representada'));
       const cost = parseNumber(pick(r, 'custo', 'customedio', 'pcm', 'cost'));
-      const unit = (pick(r, 'unidade', 'unidadebase', 'uni', 'un', 'unit') || 'UN').toUpperCase().slice(0, 10);
+      const unit = canonicalUnit(pick(r, 'unidade', 'unidadebase', 'uni', 'un', 'unit') || 'UN');
       const unitsText = pick(r, 'unidades', 'unidadesalternativas', 'embalagens');
       const num = (k: string[]) => {
         const v = pick(r, ...k);
@@ -215,8 +215,9 @@ export class ImportService {
           ['saleUnit', ['unidadevenda', 'unvenda']],
           ['purchaseUnit', ['unidadecompra', 'uncompra']],
         ] as const) {
-          const v = pick(r, ...keys).toUpperCase();
-          if (!v) continue;
+          const raw = pick(r, ...keys);
+          if (!raw) continue;
+          const v = canonicalUnit(raw);
           if (!valid.has(v)) throw new Error(`a unidade ${v} não existe no artigo (indique-a na coluna «unidades»)`);
           data[k] = v === unit ? '' : v;
         }

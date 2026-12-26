@@ -170,19 +170,9 @@ function ProductForm({ initial, onClose }: { initial?: any; onClose: () => void 
                 {c} · {n}
               </option>
             ))}
-            <option value="__other">Outra…</option>
+            {otherUnit && <option value="__other">{f.values.unit}</option>}
           </select>
-          {otherUnit && (
-            <input
-              className="mt-s"
-              disabled={used}
-              value={f.values.unit}
-              maxLength={10}
-              autoCapitalize="characters"
-              placeholder="Código da unidade (ex.: SACO)"
-              onChange={(e) => f.set('unit', e.target.value.toUpperCase())}
-            />
-          )}
+          <span className="muted small">Falta uma unidade? Crie-a em Logística › Unidades e embalagens.</span>
         </Field>
         <Field label={`Preço de venda s/ IVA (por ${f.values.unit || 'unidade'})`}>
           <input inputMode="decimal" {...f.bind('price')} />
@@ -795,13 +785,6 @@ function UnitsEditor({
   return (
     <div className="locations mt">
       <h4>Unidades de medida</h4>
-      <datalist id="unit-presets">
-        {presets.map(([c, n]) => (
-          <option key={c} value={c}>
-            {n}
-          </option>
-        ))}
-      </datalist>
       <p className="muted small" style={{ margin: '0 0 8px' }}>
         O stock conta-se sempre na unidade base ({base}). Acrescente as embalagens em que vende ou compra e quantas {base} tem cada uma — ex.: CX = 6, PAL = 600.
       </p>
@@ -824,18 +807,25 @@ function UnitsEditor({
               return (
                 <tr key={i}>
                   <td>
-                    <input
+                    <select
                       disabled={lk}
                       value={u.unit}
-                      list="unit-presets"
                       onChange={(e) => {
-                        const v = e.target.value.toUpperCase();
-                        setUnits(units.map((x, j) => (j === i ? { ...x, unit: v, name: x.name || unitName(v) || presets.find(([c]) => c === v)?.[1] || '' } : x)));
+                        const v = e.target.value;
+                        setUnits(units.map((x, j) => (j === i ? { ...x, unit: v, name: presets.find(([c]) => c === v)?.[1] || unitName(v) || '' } : x)));
                       }}
-                      placeholder="CX"
-                      style={{ width: 80 }}
+                      style={{ width: 130 }}
                       aria-label="Unidade"
-                    />
+                    >
+                      {!presets.some(([c]) => c === u.unit) && <option value={u.unit}>{u.unit}</option>}
+                      {presets
+                        .filter(([c]) => c === u.unit || (c !== base && !units.some((x) => x.unit === c)))
+                        .map(([c, n]) => (
+                          <option key={c} value={c}>
+                            {c} · {n}
+                          </option>
+                        ))}
+                    </select>
                   </td>
                   <td>
                     <input value={u.name} onChange={(e) => upd(i, 'name', e.target.value)} placeholder="Caixa" aria-label="Nome da unidade" />
@@ -869,7 +859,13 @@ function UnitsEditor({
           </tbody>
         </table>
       )}
-      <button className="btn small" onClick={() => setUnits([...units, { unit: '', name: '', factor: '', barcode: '' }])}>
+      <button
+        className="btn small"
+        onClick={() => {
+          const free = presets.find(([c]) => c !== base && !units.some((x) => x.unit === c) && c !== 'UN') ?? ['', ''];
+          setUnits([...units, { unit: free[0], name: free[1], factor: '', barcode: '' }]);
+        }}
+      >
         + Unidade
       </button>
     </div>

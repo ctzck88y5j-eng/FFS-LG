@@ -4,6 +4,7 @@ import { IsIn, IsNumberString, IsOptional, IsString, Length, Matches } from 'cla
 import { and, eq, sql } from 'drizzle-orm';
 import { Company, type CompanyContext, Roles } from '../../common/auth.decorators';
 import { bad, notFound } from '../../common/errors';
+import { catalogUnit, UNIT_CATALOG, unitKey } from '../../common/units';
 import { type Database, InjectDb } from '../../database/database.module';
 import { products, unitTypes } from '../../database/schema';
 
@@ -46,8 +47,18 @@ export class UnitTypesService {
     };
   }
 
+  /** Não pode haver duas unidades para o mesmo tipo: nem um código ou nome da lista única, nem um nome repetido */
+  private async noDuplicate(companyId: string, v: { code: string; name: string }, id?: string) {
+    const same = catalogUnit(v.code, v.name);
+    if (same) throw bad(`Já existe a unidade ${same.name} com o código ${same.code}: use essa.`);
+    const others = await this.db.select().from(unitTypes).where(eq(unitTypes.companyId, companyId));
+    const dupName = others.find((o) => o.id !== id && unitKey(o.name) === unitKey(v.name));
+    if (dupName) throw bad(`Já existe a unidade ${dupName.name} com o código ${dupName.code}: use essa.`);
+  }
+
   async create(companyId: string, dto: UnitTypeDto) {
     const v = this.clean(dto);
+    await this.noDuplicate(companyId, v);
     const [dup] = await this.db
       .select({ id: unitTypes.id })
       .from(unitTypes)
@@ -69,6 +80,7 @@ export class UnitTypesService {
     const v = this.clean(dto);
     // o código pode estar nos artigos e nos documentos: não muda
     if (v.code !== cur.code) throw bad('O código da unidade não pode ser alterado; crie uma unidade nova.');
+    await this.noDuplicate(companyId, v, id);
     const [r] = await this.db.update(unitTypes).set(v).where(eq(unitTypes.id, id)).returning();
     return r;
   }
@@ -87,6 +99,10 @@ export class UnitTypesController {
   constructor(private readonly svc: UnitTypesService) {}
   @Get() list(@Company() c: CompanyContext) {
     return this.svc.list(c.companyId);
+  }
+  /** Lista única de unidades (um código por tipo de unidade) */
+  @Get('catalog') catalog() {
+    return UNIT_CATALOG.map(({ code, name, aliases }) => ({ code, name, aliases }));
   }
   @Roles('MANAGER') @Post() create(@Company() c: CompanyContext, @Body() dto: UnitTypeDto) {
     return this.svc.create(c.companyId, dto);
