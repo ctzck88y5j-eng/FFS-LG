@@ -540,7 +540,7 @@ export class PeopleIntelService {
   async productivity(companyId: string) {
     const today = todayIso();
     const from = `${ym(addMonths(today, -11))}-01`;
-    const [rev, heads, att, ot, sp] = await Promise.all([
+    const [rev, heads, att, ot, sp, brk, dmg] = await Promise.all([
       this.core.rows<Row>(
         sql`select to_char(date, 'YYYY-MM') k, sum(case when document_type = 'NC' then -net_total else net_total end)::float v from documents
             where company_id = ${companyId} and status = 'N' and document_type in ('FT','FS','FR','ND','NC') and date >= ${from} group by 1`,
@@ -564,6 +564,16 @@ export class PeopleIntelService {
             where e.company_id = ${companyId} and e.active group by e.id order by v desc limit 15`,
         )
         .catch(() => [] as Row[]),
+      // quebras e faltas de stock por responsável (12 meses)
+      this.core.rows<Row>(
+        sql`select e.id, e.name, e.department, count(*)::int n, round(sum(-m.quantity * m.unit_cost), 2)::float v from stock_movements m join employees e on e.id = m.responsible_id
+            where m.company_id = ${companyId} and m.quantity < 0 and m.date >= ${from} group by e.id order by v desc limit 15`,
+      ),
+      // danos e acidentes com bens da empresa por colaborador (12 meses), custo sem o que o seguro pagou
+      this.core.rows<Row>(
+        sql`select e.id, e.name, e.department, count(*)::int n, count(*) filter (where d.fault = 'CULPA')::int culpa, sum(d.cost - d.insurance)::float v
+            from hr_damages d join employees e on e.id = d.employee_id where d.company_id = ${companyId} and d.date >= ${from} group by e.id order by v desc limit 15`,
+      ),
     ]);
     const r = new Map(rev.map((x) => [x.k, num(x.v)]));
     const a = new Map(att.map((x) => [x.k, x]));
@@ -582,7 +592,7 @@ export class PeopleIntelService {
         latePct: at?.n ? pct(at.late, at.n) : null,
       };
     });
-    return { months, salespeople: sp.map(camelRow) };
+    return { months, salespeople: sp.map(camelRow), breakages: brk.map(camelRow), damages: dmg.map(camelRow) };
   }
 
   async absenteeism(companyId: string) {

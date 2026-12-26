@@ -276,8 +276,8 @@ export class LedgerService {
         case when (x.acc = '32') = (sm.quantity > 0) then 0 else abs(sm.quantity) * coalesce(nullif(sm.unit_cost, 0), p.average_cost) end,
         p.code || ' ' || coalesce(nullif(sm.reason, ''), sm.type) || case when sm.responsible_name <> '' then ' · ' || sm.responsible_name else '' end, p.family_id, null, null, null
       from stock_movements sm join products p on p.id = sm.product_id
-        -- quebras imputadas ao responsável ficam a dever (278); as restantes são perdas (684) ou ganhos (784) em inventários
-        cross join lateral (values ('32'), (case when sm.reference like 'Importação de stock%' then '56' when sm.quantity > 0 then '784' when sm.charge_responsible then '278' else '684' end)) x(acc)
+        -- quebras e faltas são perdas em inventários (684), mesmo com responsável (fica na ficha do colaborador); sobras são ganhos (784)
+        cross join lateral (values ('32'), (case when sm.reference like 'Importação de stock%' then '56' when sm.quantity > 0 then '784' else '684' end)) x(acc)
       where sm.company_id = ${c} and sm.type in ('ADJUST', 'IN', 'OUT', 'INV') and sm.quantity <> 0 and ${between(sql`sm.date`)}
       union all
       -- Lançamentos manuais

@@ -7,7 +7,8 @@ export const emptyResp = (): Resp => ({ responsibleId: '', chargeResponsible: fa
 
 /**
  * Responsável por uma quebra / falta de stock (ex.: o motorista que partiu 2 caixas no transporte).
- * Se o valor lhe for imputado, a contabilidade regista-o como valor a receber do colaborador (278) em vez de perda (684).
+ * Na contabilidade a quebra é sempre uma perda em inventários (684), ao preço de compra.
+ * O valor fica na ficha do colaborador (separador Quebras), como indicador para a avaliação.
  */
 export function ResponsibleFields({ value, onChange, valueEur }: { value: Resp; onChange: (r: Resp) => void; valueEur?: number }) {
   const { data: employees = [] } = useQuery({ queryKey: ['/hr/employees', false], queryFn: () => get<any[]>('/hr/employees') });
@@ -24,13 +25,10 @@ export function ResponsibleFields({ value, onChange, valueEur }: { value: Resp; 
           ))}
         </select>
       </Field>
-      <label className="field check self-end">
-        <span>
-          <input type="checkbox" checked={value.chargeResponsible} disabled={!value.responsibleId} onChange={(e) => onChange({ ...value, chargeResponsible: e.target.checked })} />{' '}
-          Imputar o valor ao responsável{valueEur ? ` (${valueEur.toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' })})` : ''}
-        </span>
-        <span className="muted small">{value.chargeResponsible ? 'Fica a dever à empresa (conta 278)' : 'Perda da empresa ao preço de compra (conta 684)'}</span>
-      </label>
+      <p className="muted small self-end">
+        {valueEur ? `${valueEur.toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' })} · ` : ''}Contabilidade: quebras de stock (perdas em inventários, 684), ao preço de
+        compra. O valor fica na ficha do colaborador, para a avaliação.
+      </p>
     </>
   );
 }

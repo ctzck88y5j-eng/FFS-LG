@@ -455,6 +455,60 @@ export function Vehicles() {
   );
 }
 
+export const DAMAGE_KIND = {
+  VIATURA: 'Viatura',
+  TELEMOVEL: 'Telemóvel',
+  IMPRESSORA: 'Impressora',
+  TABLET: 'Tablet',
+  PORTATIL: 'Portátil / computador',
+  MAQUINA: 'Máquina / empilhador',
+  OUTRO: 'Outro equipamento',
+};
+export const DAMAGE_FAULT = { A_APURAR: 'A apurar', CULPA: 'Com culpa', SEM_CULPA: 'Sem culpa' };
+/** Danos e acidentes com bens da empresa, por colaborador (indicador para a avaliação) */
+export function Damages() {
+  return (
+    <CrudPage
+      entity="damages"
+      title="💥 Danos e acidentes com bens da empresa"
+      sub="Acidentes com viaturas e danos em telemóveis, impressoras, tablets e outros equipamentos — ficam na ficha do colaborador como indicador para a avaliação"
+      filters={['employee', 'year', { k: 'kind', label: 'Bem', options: DAMAGE_KIND }, { k: 'fault', label: 'Culpa', options: DAMAGE_FAULT }]}
+      newLabel="➕ Registar dano / acidente"
+      summary={(rows) => (
+        <KpiGrid>
+          <Kpi label="Ocorrências" value={rows.length} fmt={fmtInt} />
+          <Kpi label="Com culpa" value={rows.filter((r) => r.fault === 'CULPA').length} fmt={fmtInt} />
+          <Kpi label="Custo" value={rows.reduce((t, r) => t + nn(r.cost), 0)} />
+          <Kpi label="Custo líquido (sem seguro)" value={rows.reduce((t, r) => t + nn(r.cost) - nn(r.insurance), 0)} />
+        </KpiGrid>
+      )}
+      fields={[
+        { k: 'employeeId', label: 'Colaborador', type: 'emp', req: true },
+        { k: 'date', label: 'Data', type: 'date', req: true, def: today() },
+        { k: 'kind', label: 'Bem', type: 'select', options: DAMAGE_KIND, req: true },
+        { k: 'vehicleId', label: 'Viatura da frota', type: 'ref', ref: '/vehicles', refLabel: (v: Row) => `${v.plate} ${v.name ?? ''}` },
+        { k: 'assetId', label: 'Equipamento registado', type: 'ref', ref: 'assets', refLabel: (a: Row) => `${a.description}${a.serial ? ` · ${a.serial}` : ''}` },
+        { k: 'description', label: 'O que aconteceu', req: true, span: true },
+        { k: 'cost', label: 'Custo da reparação / prejuízo', type: 'number' },
+        { k: 'insurance', label: 'Pago pelo seguro', type: 'number' },
+        { k: 'fault', label: 'Culpa do colaborador', type: 'select', options: DAMAGE_FAULT, req: true },
+        { k: 'status', label: 'Estado', type: 'select', options: { ABERTO: 'Aberto', RESOLVIDO: 'Resolvido' }, req: true },
+        { k: 'notes', label: 'Notas', type: 'textarea' },
+      ]}
+      columns={[
+        { h: 'Data', r: (r) => dd(r.date) },
+        { h: 'Colaborador', r: (r) => <EmpLink id={r.employeeId} name={r.employeeName} /> },
+        { h: 'Bem', r: (r) => `${DAMAGE_KIND[r.kind as keyof typeof DAMAGE_KIND] ?? r.kind}${r.vehiclePlate ? ` ${r.vehiclePlate}` : r.assetName ? ` · ${r.assetName}` : ''}` },
+        { h: 'O que aconteceu', r: (r) => r.description },
+        { h: 'Custo', r: (r) => money(r.cost), num: true },
+        { h: 'Seguro', r: (r) => money(r.insurance), num: true },
+        { h: 'Culpa', r: (r) => DAMAGE_FAULT[r.fault as keyof typeof DAMAGE_FAULT] ?? r.fault },
+        { h: 'Estado', r: (r) => <St s={r.status} /> },
+      ]}
+    />
+  );
+}
+
 export function Equipment() {
   return (
     <CrudPage

@@ -486,7 +486,7 @@ export function LossesReport() {
       <div className="card flush">
         <h3 style={{ padding: '12px 16px 0' }}>Por motivo</h3>
         <DataTable rows={data?.byReason} exportTitle="Quebras_por_motivo" empty="—" columns={groupCols('Motivo')} />
-        <h3 className="mt-s">Por responsável{Number(data?.chargedTotal) > 0 ? ` · imputado aos responsáveis: ${eur(data.chargedTotal)}` : ''}</h3>
+        <h3 className="mt-s">Por responsável</h3>
         <DataTable rows={data?.byResponsible} exportTitle="Quebras_por_responsavel" empty="—" columns={groupCols('Responsável')} />
       </div>
       <div className="card flush">
@@ -501,7 +501,7 @@ export function LossesReport() {
               { h: 'Artigo', r: (i: any) => `${i.code} · ${i.description}` },
               { h: 'Armazém', r: (i: any) => i.warehouse },
               { h: 'Motivo', r: (i: any) => i.reason },
-              { h: 'Responsável', r: (i: any) => (i.responsible ? `${i.responsible}${i.charged ? ' (imputado)' : ''}` : '—') },
+              { h: 'Responsável', r: (i: any) => i.responsible || '—' },
               { h: 'Categoria', r: (i: any) => i.category },
               { h: 'Qtd.', num: true, r: (i: any) => `${qty(i.quantity)} ${i.unit}` },
               { h: 'Custo', num: true, r: (i: any) => eur(i.unitCost) },

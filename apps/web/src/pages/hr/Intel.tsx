@@ -120,6 +120,19 @@ export function Productivity() {
             ]}
           />
         </ChartCard>
+        {p.breakages?.length > 0 && (
+          <ChartCard title="Quebras e faltas de stock por responsável (12 meses)">
+            <BarList
+              items={p.breakages.map((s: Row) => ({ id: s.id, label: s.name, value: s.v, sub: `${s.n} ocorrência(s)${s.department ? ` · ${s.department}` : ''}` }))}
+              showDelta={false}
+            />
+          </ChartCard>
+        )}
+        {p.damages?.length > 0 && (
+          <ChartCard title="Danos e acidentes com bens da empresa por colaborador (12 meses, sem seguro)">
+            <BarList items={p.damages.map((s: Row) => ({ id: s.id, label: s.name, value: s.v, sub: `${s.n} ocorrência(s) · ${s.culpa} com culpa` }))} showDelta={false} />
+          </ChartCard>
+        )}
         {p.salespeople.length > 0 && (
           <ChartCard title="Vendas por vendedor (12 meses)">
             <BarList items={p.salespeople.map((s: Row) => ({ id: s.name, label: s.name, value: s.v, sub: s.department }))} showDelta={false} />

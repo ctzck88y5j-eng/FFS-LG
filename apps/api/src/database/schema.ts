@@ -4256,6 +4256,31 @@ export const hrSafety = pgTable(
   (t) => [index('hr_safety_idx').on(t.companyId, t.date)],
 );
 
+/**
+ * Danos e acidentes com bens da empresa (viaturas, telemóveis, impressoras, tablets…) por colaborador.
+ * Indicador para a avaliação. fault: A_APURAR, CULPA, SEM_CULPA · status: ABERTO, RESOLVIDO
+ */
+export const hrDamages = pgTable(
+  'hr_damages',
+  {
+    id: id(),
+    companyId: companyRef(),
+    employeeId: empRef(),
+    date: day('date').notNull(),
+    kind: varchar('kind', { length: 15 }).notNull(),
+    assetId: uuid('asset_id').references(() => hrAssets.id, { onDelete: 'set null' }),
+    vehicleId: uuid('vehicle_id').references(() => vehicles.id, { onDelete: 'set null' }),
+    description: vc('description', 200),
+    cost: money('cost'),
+    insurance: money('insurance'),
+    fault: varchar('fault', { length: 10 }).notNull().default('A_APURAR'),
+    status: varchar('status', { length: 10 }).notNull().default('ABERTO'),
+    notes: txt('notes'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('hr_damages_idx').on(t.companyId, t.employeeId, t.date)],
+);
+
 /** Despesas dos colaboradores. status: SUBMETIDA, APROVADA, REJEITADA, PAGA */
 export const hrExpenses = pgTable(
   'hr_expenses',

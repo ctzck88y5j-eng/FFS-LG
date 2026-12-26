@@ -339,7 +339,6 @@ export class StockCountsService {
         reference: stockMovements.reference,
         notes: stockMovements.notes,
         responsible: stockMovements.responsibleName,
-        charged: stockMovements.chargeResponsible,
         code: products.code,
         description: products.description,
         unit: products.unit,
@@ -360,11 +359,7 @@ export class StockCountsService {
       const q = dec(r.quantity);
       const value = q.abs().mul(dec(r.unitCost));
       const isGain = q.gt(0);
-      const cat = isGain
-        ? GAIN_CATEGORY
-        : r.charged
-          ? { category: 'Imputado ao responsável', account: '278' }
-          : (LOSS_CATEGORY[r.reason] ?? { category: 'Outras perdas', account: '6848' });
+      const cat = isGain ? GAIN_CATEGORY : (LOSS_CATEGORY[r.reason] ?? { category: 'Outras perdas', account: '6848' });
       return { ...r, kind: isGain ? 'Sobra' : 'Perda', category: cat.category, account: cat.account, value: s2(value) };
     });
     const group = (key: (i: (typeof items)[number]) => string) => {
@@ -390,11 +385,7 @@ export class StockCountsService {
       items,
       byCategory: group((i) => i.category),
       byReason: group((i) => i.reason || '(sem motivo)'),
-      byResponsible: group((i) => (i.kind === 'Perda' ? `${i.responsible || '(sem responsável)'}${i.charged ? ' · imputado' : ''}` : 'Sobras')),
-      chargedTotal: items
-        .filter((i) => i.charged)
-        .reduce((a, i) => a + Number(i.value), 0)
-        .toFixed(2),
+      byResponsible: group((i) => (i.kind === 'Perda' ? i.responsible || '(sem responsável)' : 'Sobras')),
       lossTotal: total('Perda'),
       gainTotal: total('Sobra'),
     };

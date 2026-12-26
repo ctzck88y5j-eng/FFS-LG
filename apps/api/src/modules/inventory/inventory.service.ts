@@ -183,7 +183,8 @@ export class InventoryService {
       notes: m.notes ?? '',
       responsibleId: q.lt(0) ? (m.responsibleId ?? null) : null,
       responsibleName: q.lt(0) ? responsibleName : '',
-      chargeResponsible: q.lt(0) && !!m.responsibleId && !!m.chargeResponsible,
+      // a quebra vai sempre a perdas em inventários; o responsável fica registado (ficha do colaborador / avaliação)
+      chargeResponsible: false,
       userId: m.userId ?? null,
     });
   }

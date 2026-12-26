@@ -490,7 +490,7 @@ export function Stock() {
               { h: 'Qtd.', num: true, r: (m: any) => qty(m.quantity) },
               { h: 'Custo', num: true, r: (m: any) => eur(m.unitCost) },
               { h: 'Motivo', r: (m: any) => m.reason || <span className="muted">—</span> },
-              { h: 'Responsável', r: (m: any) => (m.responsibleName ? `${m.responsibleName}${m.chargeResponsible ? ' (imputado)' : ''}` : <span className="muted">—</span>) },
+              { h: 'Responsável', r: (m: any) => (m.responsibleName ? m.responsibleName : <span className="muted">—</span>) },
               { h: 'Referência', r: (m: any) => m.reference },
               { h: 'Notas', r: (m: any) => m.notes },
             ]}

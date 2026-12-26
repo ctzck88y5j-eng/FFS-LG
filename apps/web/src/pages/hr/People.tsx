@@ -25,6 +25,7 @@ import {
   useHr,
   useHrRefresh,
 } from './common';
+import { DAMAGE_FAULT, DAMAGE_KIND } from './Care';
 
 const SALARY_REASONS: Record<string, string> = {
   PROMOCAO: 'Promoção',
@@ -257,6 +258,20 @@ export function Employee360() {
               sub={x.balance ? `direito ${x.balance.entitled} · gozados ${x.balance.taken}` : undefined}
             />
             <Kpi label="Formação no ano (h)" value={x.trainingHours} fmt={(v) => n1(v)} />
+            <Kpi
+              label="Quebras no ano"
+              value={x.breakageYear?.value ?? 0}
+              invert
+              sub={`${x.breakageYear?.count ?? 0} ocorrência(s) · ano anterior ${money(x.breakageYear?.prevValue ?? 0)}`}
+              tone={x.breakageYear?.count ? 'warn' : undefined}
+            />
+            <Kpi
+              label="Danos e acidentes no ano"
+              value={x.damageYear?.net ?? 0}
+              invert
+              sub={`${x.damageYear?.count ?? 0} ocorrência(s) · ${x.damageYear?.atFault ?? 0} com culpa · sem seguro`}
+              tone={x.damageYear?.atFault ? 'warn' : undefined}
+            />
           </KpiGrid>
           <Tabs
             tabs={[
@@ -265,7 +280,10 @@ export function Employee360() {
               ['tempo', 'Tempos e ausências'],
               ['desenvolvimento', 'Desenvolvimento'],
               ['documentos', 'Documentos e equipamentos'],
-              ['quebras', `Quebras${x?.chargedTotal ? ` (${money(x.chargedTotal)})` : ''}`],
+              [
+                'quebras',
+                `Quebras e danos${(x?.breakageYear?.count ?? 0) + (x?.damageYear?.count ?? 0) ? ` (${(x?.breakageYear?.count ?? 0) + (x?.damageYear?.count ?? 0)})` : ''}`,
+              ],
               ['recibos', 'Recibos'],
             ]}
             value={tab}
@@ -452,6 +470,10 @@ export function Employee360() {
                 />
               </Section>
               <Section title="Avaliações">
+                <p className="muted small">
+                  Indicadores do ano: quebras de stock {money(x.breakageYear?.value ?? 0)} ({x.breakageYear?.count ?? 0}) · danos e acidentes {x.damageYear?.count ?? 0} (
+                  {x.damageYear?.atFault ?? 0} com culpa, {money(x.damageYear?.net ?? 0)}) · formação {n1(x.trainingHours)} h
+                </p>
                 <DataTable
                   rows={x.reviews}
                   noExport
@@ -544,27 +566,53 @@ export function Employee360() {
             </>
           )}
           {tab === 'quebras' && (
-            <Section title="Quebras e faltas de stock de que é responsável">
-              <p className="muted small">
-                As quebras imputadas ao colaborador ficam a dever à empresa (conta 278 — outros devedores). Total imputado: <strong>{money(x.chargedTotal ?? 0)}</strong>. As
-                restantes são perda da empresa (conta 684).
-              </p>
-              <DataTable
-                rows={x.breakages ?? []}
-                exportTitle={`Quebras ${e?.name ?? ''}`}
-                empty="Sem quebras registadas com este responsável."
-                columns={[
-                  { h: 'Data', r: (b: Row) => dd(b.date) },
-                  { h: 'Artigo', r: (b: Row) => `${b.code} ${b.description}` },
-                  { h: 'Armazém', r: (b: Row) => b.warehouse },
-                  { h: 'Motivo', r: (b: Row) => b.reason },
-                  { h: 'Notas', r: (b: Row) => b.notes || b.reference },
-                  { h: 'Qtd.', r: (b: Row) => b.quantity, num: true },
-                  { h: 'Valor', r: (b: Row) => money(b.value), num: true },
-                  { h: 'Imputado', r: (b: Row) => (b.chargeResponsible ? <strong>Sim</strong> : 'Não') },
-                ]}
-              />
-            </Section>
+            <>
+              <Section title="Danos e acidentes com bens da empresa">
+                <p className="muted small">
+                  Viaturas, telemóveis, impressoras, tablets e outros equipamentos. Este ano: {x.damageYear?.count ?? 0} ocorrência(s), {x.damageYear?.atFault ?? 0} com culpa,
+                  custo {money(x.damageYear?.cost ?? 0)} ({money(x.damageYear?.net ?? 0)} sem o que o seguro pagou). Registar em Recursos humanos › Despesas e equipamentos › Danos
+                  e acidentes.
+                </p>
+                <DataTable
+                  rows={x.damages ?? []}
+                  exportTitle={`Danos ${e?.name ?? ''}`}
+                  empty="Sem danos ou acidentes registados."
+                  columns={[
+                    { h: 'Data', r: (d: Row) => dd(d.date) },
+                    {
+                      h: 'Bem',
+                      r: (d: Row) =>
+                        `${DAMAGE_KIND[d.kind as keyof typeof DAMAGE_KIND] ?? d.kind}${d.vehiclePlate ? ` ${d.vehiclePlate}` : d.assetName ? ` · ${d.assetName}` : ''}`,
+                    },
+                    { h: 'O que aconteceu', r: (d: Row) => d.description },
+                    { h: 'Custo', r: (d: Row) => money(d.cost), num: true },
+                    { h: 'Seguro', r: (d: Row) => money(d.insurance), num: true },
+                    { h: 'Culpa', r: (d: Row) => DAMAGE_FAULT[d.fault as keyof typeof DAMAGE_FAULT] ?? d.fault },
+                    { h: 'Estado', r: (d: Row) => <St s={d.status} /> },
+                  ]}
+                />
+              </Section>
+              <Section title="Quebras e faltas de stock de que é responsável">
+                <p className="muted small">
+                  Indicador para a avaliação do colaborador. Este ano: <strong>{money(x.breakageYear?.value ?? 0)}</strong> em {x.breakageYear?.count ?? 0} ocorrência(s) (ano
+                  anterior: {money(x.breakageYear?.prevValue ?? 0)}). Na contabilidade estes valores são quebras de stock (perdas em inventários, conta 684).
+                </p>
+                <DataTable
+                  rows={x.breakages ?? []}
+                  exportTitle={`Quebras ${e?.name ?? ''}`}
+                  empty="Sem quebras registadas com este responsável."
+                  columns={[
+                    { h: 'Data', r: (b: Row) => dd(b.date) },
+                    { h: 'Artigo', r: (b: Row) => `${b.code} ${b.description}` },
+                    { h: 'Armazém', r: (b: Row) => b.warehouse },
+                    { h: 'Motivo', r: (b: Row) => b.reason },
+                    { h: 'Notas', r: (b: Row) => b.notes || b.reference },
+                    { h: 'Qtd.', r: (b: Row) => b.quantity, num: true },
+                    { h: 'Valor', r: (b: Row) => money(b.value), num: true },
+                  ]}
+                />
+              </Section>
+            </>
           )}
           {tab === 'recibos' && (
             <Section title="Recibos de vencimento">

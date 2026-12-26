@@ -101,10 +101,14 @@ export class PeopleWorkflowService {
       q(sql`select id, name, job_title from employees where manager_id = ${id} and active and termination_date is null order by name`),
       this.balances(companyId, year, id),
     ]);
-    // quebras / faltas de stock de que é responsável (as imputadas ficam a dever à empresa, conta 278)
+    // quebras / faltas de stock de que é responsável: indicador para a avaliação (na contabilidade são perdas em inventários, 684)
+    const damages = await q(
+      sql`select d.*, a.description asset_name, v.plate vehicle_plate from hr_damages d left join hr_assets a on a.id = d.asset_id left join vehicles v on v.id = d.vehicle_id
+          where d.company_id = ${companyId} and d.employee_id = ${id} order by d.date desc limit 200`,
+    );
     const breakages = await q(
       sql`select m.id, m.date, m.reason, m.notes, m.reference, -m.quantity::float quantity, m.unit_cost::float unit_cost, round(-m.quantity * m.unit_cost, 2)::float value,
-            m.charge_responsible, p.code, p.description, w.code warehouse
+            p.code, p.description, w.code warehouse
           from stock_movements m join products p on p.id = m.product_id join warehouses w on w.id = m.warehouse_id
           where m.company_id = ${companyId} and m.responsible_id = ${id} and m.quantity < 0 order by m.date desc, m.created_at desc limit 200`,
     );
@@ -132,7 +136,26 @@ export class PeopleWorkflowService {
       trainingHours: hours,
       balance: balance[0] ?? null,
       breakages,
-      chargedTotal: r2(breakages.filter((b) => b.chargeResponsible).reduce((t, b) => t + num(b.value), 0)),
+      damages,
+      damageYear: (() => {
+        const y = damages.filter((d) => String(iso(d.date)).startsWith(String(year)));
+        return {
+          count: y.length,
+          atFault: y.filter((d) => d.fault === 'CULPA').length,
+          cost: r2(y.reduce((t, d) => t + num(d.cost), 0)),
+          net: r2(y.reduce((t, d) => t + num(d.cost) - num(d.insurance), 0)),
+        };
+      })(),
+      breakageYear: (() => {
+        const y = breakages.filter((b) => String(iso(b.date)).startsWith(String(year)));
+        const prev = breakages.filter((b) => String(iso(b.date)).startsWith(String(year - 1)));
+        return {
+          value: r2(y.reduce((t, b) => t + num(b.value), 0)),
+          count: y.length,
+          prevValue: r2(prev.reduce((t, b) => t + num(b.value), 0)),
+          prevCount: prev.length,
+        };
+      })(),
       contracts,
       documents,
       absences,

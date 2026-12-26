@@ -52,6 +52,7 @@ const Safety = lazyNamed(mCare, 'Safety');
 const Expenses = lazyNamed(mCare, 'Expenses');
 const Vehicles = lazyNamed(mCare, 'Vehicles');
 const Equipment = lazyNamed(mCare, 'Equipment');
+const Damages = lazyNamed(mCare, 'Damages');
 const TravelAllowances = lazyNamed(mCare, 'TravelAllowances');
 const mIntel = () => import('./Intel');
 const Costs = lazyNamed(mIntel, 'Costs');
@@ -182,6 +183,7 @@ export const HR: Group[] = [
       { path: 'despesas/despesas', label: '🧾 Despesas', element: <Expenses />, role: M },
       { path: 'despesas/viaturas', label: '🚗 Viaturas', element: <Vehicles />, role: M },
       { path: 'despesas/equipamentos', label: '💻 Equipamentos', element: <Equipment />, role: M },
+      { path: 'despesas/danos', label: '💥 Danos e acidentes', element: <Damages />, role: M },
       { path: 'despesas/ajudas-custo', label: '✈️ Ajudas de custo', element: <TravelAllowances />, role: M },
     ],
   },
