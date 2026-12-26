@@ -9,7 +9,9 @@ export function Login() {
   const { run, busy } = useAction();
   const f = useForm({ email: '', password: '', name: '', companyName: '', companyTaxId: '' });
   useEffect(() => {
-    get('/auth/setup').then((r) => setSetup(r.needsSetup)).catch(() => {});
+    get('/auth/setup')
+      .then((r) => setSetup(r.needsSetup))
+      .catch(() => {});
   }, []);
 
   return (
@@ -22,12 +24,12 @@ export function Login() {
         }}
       >
         <div className="login-brand">
-          <img src="/logo.svg" alt="" />
+          <img src="/logo.svg?v=3" alt="" />
           <div>
             <div className="login-name">
               To <span className="brand-accent">Mate</span>
             </div>
-            <div className="muted small">Tudo junto num só programa</div>
+            <div className="muted small">All in One</div>
           </div>
         </div>
         <h2>{setup ? 'Configuração inicial' : 'Entrar'}</h2>

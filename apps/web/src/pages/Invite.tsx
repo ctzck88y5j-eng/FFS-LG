@@ -36,7 +36,7 @@ export function InviteAccept({ token }: { token: string }) {
         }}
       >
         <div className="login-brand">
-          <img src="/logo.svg" alt="" />
+          <img src="/logo.svg?v=3" alt="" />
           <div>
             <div className="login-name">
               To <span className="brand-accent">Mate</span>

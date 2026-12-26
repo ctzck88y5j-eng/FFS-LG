@@ -67,7 +67,7 @@ function PrintView({ modules, company }: { modules: ManualModule[]; company?: st
   return createPortal(
     <div className="manual-print">
       <div className="manual-cover">
-        <div className="manual-cover-logo">🍅</div>
+        <img className="manual-cover-logo" src="/logo-1024.png?v=3" alt="To Mate" />
         <h1>To Mate</h1>
         <p className="manual-cover-sub">Manual de instruções{all ? '' : ` · ${modules.map((m) => m.title).join(', ')}`}</p>
         {company && <p>{company}</p>}

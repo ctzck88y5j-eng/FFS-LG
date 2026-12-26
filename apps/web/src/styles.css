@@ -3195,7 +3195,8 @@ pre.xml {
     color: var(--dark);
   }
   .manual-cover-logo {
-    font-size: 60pt;
+    width: 45mm;
+    height: 45mm;
   }
   .manual-cover-sub {
     font-size: 16pt;

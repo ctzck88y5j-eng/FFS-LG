@@ -220,7 +220,7 @@ export function Layout() {
             <button type="button" className="menu-toggle" aria-label="Menu" aria-expanded={mob} onClick={() => setMob((v) => !v)}>
               {mob ? '✕' : '☰'}
             </button>
-            <img className="brand-logo" src="/logo.svg" alt="" />
+            <img className="brand-logo" src="/logo.svg?v=3" alt="" />
             <span className="brand-name">
               To <span className="brand-accent">Mate</span>
             </span>
