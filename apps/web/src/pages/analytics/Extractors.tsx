@@ -225,6 +225,16 @@ function GenerateModal({ ex, emailOn, onClose, onDone }: { ex: any; emailOn: boo
   const iso = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const [to, setTo] = useState(iso(today));
   const [from, setFrom] = useState(iso(new Date(today.getTime() - (ex.periodDays - 1) * 86400000)));
+  const days = (n: number) => iso(new Date(today.getTime() - (n - 1) * 86400000));
+  const y = today.getFullYear();
+  const m = today.getMonth();
+  const presets: Array<[string, string, string]> = [
+    ['Últimos 7 dias', days(7), iso(today)],
+    ['Últimos 15 dias', days(15), iso(today)],
+    ['Últimos 30 dias', days(30), iso(today)],
+    ['Este mês', iso(new Date(y, m, 1)), iso(today)],
+    ['Mês anterior', iso(new Date(y, m - 1, 1)), iso(new Date(y, m, 0))],
+  ];
   const go = (send: boolean) =>
     run(
       async () => {
@@ -252,6 +262,13 @@ function GenerateModal({ ex, emailOn, onClose, onDone }: { ex: any; emailOn: boo
         </>
       }
     >
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+        {presets.map(([l, f, t]) => (
+          <button key={l} type="button" className={`btn small${from === f && to === t ? ' primary' : ''}`} onClick={() => (setFrom(f), setTo(t))}>
+            {l}
+          </button>
+        ))}
+      </div>
       <div className="form-grid">
         <Field label="De">
           <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
