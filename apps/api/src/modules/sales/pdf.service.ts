@@ -417,15 +417,6 @@ export class PdfService {
         doc.text(l, 40, ly, { width: 245, height: 10, ellipsis: true, lineBreak: false });
         ly += 10;
       }
-      // código QR ao centro, com o ATCUD imediatamente acima (Portaria 195/2020)
-      if (qrTop) {
-        doc
-          .font('Helvetica-Bold')
-          .fontSize(6.5)
-          .fillColor(INK)
-          .text(`ATCUD: ${d.atcud || '—'}`, 290, 36, { width: 95, align: 'center', lineBreak: false });
-        doc.image(qrTop, 300, 45, { width: 80 });
-      }
       // título e número à direita
       doc.font('Helvetica-Bold').fontSize(20);
       let ts = 20;
@@ -442,15 +433,14 @@ export class PdfService {
         .fillColor(copy.includes('2.ª via') ? T.dark : GREY)
         .text(`${copy} · ${company.currency || 'EUR'}`, 390, ry, { width: 165, align: 'right' });
       ry = doc.y;
-      if (!qrTop) {
-        doc
-          .font('Helvetica')
-          .fontSize(7.5)
-          .fillColor(GREY)
-          .text(`ATCUD: ${d.atcud || '—'}`, 390, ry + 1, { width: 165, align: 'right' });
-        ry = doc.y;
-      }
-      let y = Math.max(ly, ry, qrTop ? 130 : 0) + 10;
+      // ATCUD em todas as páginas; o código QR vai para o fundo, junto aos totais
+      doc
+        .font('Helvetica')
+        .fontSize(7.5)
+        .fillColor(GREY)
+        .text(`ATCUD: ${d.atcud || '—'}`, 390, ry + 1, { width: 165, align: 'right' });
+      ry = doc.y;
+      let y = Math.max(ly, ry) + 10;
       doc.moveTo(40, y).lineTo(555, y).lineWidth(1).strokeColor(T.dark).stroke();
       y += 12;
 
@@ -601,7 +591,7 @@ export class PdfService {
         info?.category === 'working' || isMov ? 'Este documento não serve de fatura.' : '',
       ].filter(Boolean) as string[];
       const showPay = receivable && !!bank;
-      const payH = showPay || notes.length ? 62 : 0;
+      const payH = qrTop ? 98 : showPay || notes.length ? 62 : 0; // com código QR o bloco cresce para os 30 × 30 mm
       const payTop = legalTop - 10 - payH;
       const taxGroups = new Map<string, { pct: string; base: Decimal; ex: string | null }>();
       for (const l of d.lines) {
@@ -810,10 +800,24 @@ export class PdfService {
             .font('Helvetica-Bold')
             .fontSize(9)
             .fillColor(INK)
-            .text([d.documentType === 'FR' ? 'Pago' : 'Transferência bancária', bank.name].filter(Boolean).join('  ·  '), 40, payTop + 11, { width: 270, lineBreak: false });
+            .text([d.documentType === 'FR' ? 'Pago' : 'Transferência bancária', bank.name].filter(Boolean).join('  ·  '), 40, payTop + 11, {
+              width: 175,
+              height: 12,
+              ellipsis: true,
+              lineBreak: false,
+            });
           doc.font('Helvetica').fontSize(8).fillColor('#3c4449');
           const pl = [`IBAN: ${bank.iban}`, bank.swift ? `BIC/SWIFT: ${bank.swift}` : '', `Referência: ${d.fullNumber}`].filter(Boolean);
-          pl.forEach((l, i) => doc.text(l, 40, payTop + 24 + i * 10, { width: 270, lineBreak: false }));
+          pl.forEach((l, i) => doc.text(l, 40, payTop + 24 + i * 10, { width: 175, height: 10, ellipsis: true, lineBreak: false }));
+        }
+        // código QR (30 × 30 mm) à direita da informação bancária, com o ATCUD imediatamente acima (Portaria 195/2020)
+        if (qrTop) {
+          doc
+            .font('Helvetica-Bold')
+            .fontSize(6.5)
+            .fillColor(INK)
+            .text(`ATCUD: ${d.atcud || '—'}`, 215, payTop, { width: 105, align: 'center', lineBreak: false });
+          doc.image(qrTop, 225, payTop + 10, { width: 85 });
         }
         if (notes.length) {
           doc.font('Helvetica-Bold').fontSize(7.5).fillColor(T.dark).text('OBSERVAÇÕES', 330, payTop);
