@@ -28,6 +28,8 @@ const mStockCounts = () => import('./pages/StockCounts');
 const StockCountView = lazyNamed(mStockCounts, 'StockCountView');
 const mRebates = () => import('./pages/analytics/Rebates');
 const Rebates = lazyNamed(mRebates, 'Rebates');
+const mExtractors = () => import('./pages/analytics/Extractors');
+const Extractors = lazyNamed(mExtractors, 'Extractors');
 const mModuleAnalytics = () => import('./pages/analytics/ModuleAnalytics');
 const CrmAnalytics = lazyNamed(mModuleAnalytics, 'CrmAnalytics');
 const ExecutiveAnalytics = lazyNamed(mModuleAnalytics, 'ExecutiveAnalytics');
@@ -112,7 +114,9 @@ export function App() {
         <Route path="vendas/novo" element={<DocumentForm key={location.search} />} />
         <Route path="vendas/recibos" element={<Receipts />} />
         <Route path="compras/analise" element={<PurchasesAnalytics />} />
-        <Route path="analise/reposicoes" element={<Rebates />} />
+        <Route path="analise/parceiros/reposicoes" element={<Rebates />} />
+        <Route path="analise/parceiros/extratores" element={<Extractors />} />
+        <Route path="analise/reposicoes" element={<Navigate to="/analise/parceiros/reposicoes" replace />} />
         <Route path="analise/painel" element={<ExecutiveAnalytics />} />
         <Route path="analise/stocks" element={<StockAnalytics />} />
         <Route path="analise/crm" element={<CrmAnalytics />} />

@@ -33,7 +33,13 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
       { to: '/analise/crm', label: '🤝 Análise comercial (CRM)' },
       { to: '/analise/logistica', label: '🚚 Análise de logística' },
       { to: '/analise/rh', label: '👥 Análise de recursos humanos' },
-      { to: '/analise/reposicoes', label: '🎁 Reposições de parceiros' },
+      {
+        label: '🤝 Parceiros',
+        children: [
+          { to: '/analise/parceiros/reposicoes', label: '🎁 Reposições' },
+          { to: '/analise/parceiros/extratores', label: '📤 Extratores' },
+        ],
+      },
       { to: '/relatorios?tab=vendas', label: '🏛️ Relatórios AT' },
     ],
   },
@@ -56,6 +62,8 @@ const MENU_KEYS: Record<string, string> = {
   '/financeiro/fiscal/certificacao': 'certificacao certificado at saft xsd chave publica modelo 24 assinatura',
   '/financeiro/fiscal/series/finalizacao': 'finalizar series fecho ano',
   '/logistica/marcas': 'marcas sub-marca brand artigos',
+  '/analise/parceiros/extratores': 'extrator ficheiro envio automatico parceiro exportar',
+  '/analise/parceiros/reposicoes': 'reposicao rebate oferta parceiro mapa',
   '/logistica/tms/frota': 'viaturas matricula camiao carrinha frota',
 };
 /** Separadores da Configuração (também aparecem na pesquisa) */
