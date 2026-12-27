@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
  * Cada janela anuncia-se no localStorage a cada 2 s; as que deixam de se anunciar saem da lista.
  * O número fica guardado na janela (sessionStorage) para não mudar ao recarregar.
  */
-type Entry = { n: number; started: number; ts: number };
+type Entry = { n: number; started: number; ts: number; page?: string };
 const KEY = 'erp.janelas';
 const ME = Math.random().toString(36).slice(2) + Date.now().toString(36);
 const STARTED = Date.now();
@@ -26,7 +26,7 @@ function live(all: Record<string, Entry>) {
 
 let myNo = 0;
 
-function beat(): { n: number; count: number } {
+function beat(): { n: number; count: number; list: { n: number; page: string }[] } {
   const all = live(read());
   const others = Object.entries(all).filter(([id]) => id !== ME);
   // o número é de quem o tem há mais tempo
@@ -39,13 +39,19 @@ function beat(): { n: number; count: number } {
     myNo = n;
   }
   sessionStorage.setItem('erp.janela', String(myNo));
-  all[ME] = { n: myNo, started: STARTED, ts: Date.now() };
+  // nome da janela: permite que as outras a tragam para a frente com window.open('', nome)
+  if (window.name !== `erp-w${myNo}`) window.name = `erp-w${myNo}`;
+  const page = (document.querySelector('.page-head h1')?.textContent ?? '').trim().slice(0, 60);
+  all[ME] = { n: myNo, started: STARTED, ts: Date.now(), page };
   try {
     localStorage.setItem(KEY, JSON.stringify(all));
   } catch {
     /* sem armazenamento: fica sem numeração */
   }
-  return { n: myNo, count: Object.keys(all).length };
+  const list = Object.values(all)
+    .map((e) => ({ n: e.n, page: e.page ?? '' }))
+    .sort((a, b) => a.n - b.n);
+  return { n: myNo, count: list.length, list };
 }
 
 function leave() {
@@ -65,17 +71,47 @@ export function useWindowNo() {
     const tick = () =>
       setSt((p) => {
         const s = beat();
-        return s.n === p.n && s.count === p.count ? p : s;
+        return JSON.stringify(s) === JSON.stringify(p) ? p : s;
       });
     const iv = window.setInterval(tick, 2000);
     const onStorage = (e: StorageEvent) => e.key === KEY && tick();
+    const onMsg = (e: MessageEvent) => e.data?.focus === myNo && window.focus();
+    focusChannel?.addEventListener('message', onMsg);
     window.addEventListener('storage', onStorage);
     window.addEventListener('pagehide', leave);
     return () => {
       window.clearInterval(iv);
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('pagehide', leave);
+      focusChannel?.removeEventListener('message', onMsg);
     };
   }, []);
   return st;
+}
+
+const focusChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('erp-janelas') : null;
+
+/** Salta para a janela n (W1, W2, ...). */
+export function goToWindow(n: number) {
+  if (n === myNo) return;
+  const name = `erp-w${n}`;
+  let w: Window | null = null;
+  try {
+    w = window.open('', name);
+  } catch {
+    w = null;
+  }
+  let blank = false;
+  try {
+    blank = !!w && w.location.href === 'about:blank';
+  } catch {
+    blank = false;
+  }
+  if (w && !blank) {
+    w.focus();
+    return;
+  }
+  // a janela não é alcançável por nome (foi aberta à parte): fecha a vazia e pede-lhe que venha para a frente
+  if (w && blank) w.close();
+  focusChannel?.postMessage({ focus: n });
 }

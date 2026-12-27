@@ -96,18 +96,32 @@ h3 {
 .brand-accent {
   color: #ff6b4a;
 }
-/* número da janela quando há várias abertas (W1, W2, ...) */
+/* janelas abertas (W1, W2, ...): clicar salta para essa janela */
+.win-tabs {
+  display: inline-flex;
+  gap: 5px;
+}
 .win-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: #a4cc5e;
-  color: #1c2a06;
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(164, 204, 94, 0.7);
+  background: transparent;
+  color: #dbeab8;
   font-size: 13px;
   font-weight: 800;
-  letter-spacing: 0.3px;
-  line-height: 1.4;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.win-badge:hover {
+  background: rgba(164, 204, 94, 0.2);
+}
+.win-badge.current {
+  background: #a4cc5e;
+  border-color: #a4cc5e;
+  color: #1c2a06;
+  cursor: default;
 }
 .login-brand {
   display: flex;

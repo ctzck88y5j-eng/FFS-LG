@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { type ModuleKey, useAuth } from '../lib/auth';
-import { useWindowNo } from '../lib/windows';
+import { goToWindow, useWindowNo } from '../lib/windows';
 import { EXEC_MENU } from '../pages/executive';
 import { FINANCE_MENU } from '../pages/finance';
 import { HR_MENU } from '../pages/hr';
@@ -231,8 +231,19 @@ export function Layout() {
               To <span className="brand-accent">Mate</span>
             </span>
             {win.count > 1 && (
-              <span className="win-badge" title={`Janela ${win.n} de ${win.count} janelas abertas`}>
-                W{win.n}
+              <span className="win-tabs" role="group" aria-label="Janelas abertas">
+                {win.list.map((w) => (
+                  <button
+                    key={w.n}
+                    type="button"
+                    className={`win-badge${w.n === win.n ? ' current' : ''}`}
+                    aria-current={w.n === win.n ? 'true' : undefined}
+                    title={w.n === win.n ? `Está na janela ${w.n}${w.page ? ` · ${w.page}` : ''}` : `Ir para a janela ${w.n}${w.page ? ` · ${w.page}` : ''}`}
+                    onClick={() => goToWindow(w.n)}
+                  >
+                    W{w.n}
+                  </button>
+                ))}
               </span>
             )}
           </div>
