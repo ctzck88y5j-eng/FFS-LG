@@ -4490,3 +4490,51 @@ export const unitTypes = pgTable(
   },
   (t) => [uniqueIndex('unit_types_company_code_idx').on(t.companyId, t.code)],
 );
+
+// ────────────────────────────── extratores para parceiros ──────────────────────────────
+
+export const extractors = pgTable('extractors', {
+  id: id(),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  partnerId: uuid('partner_id').references(() => partners.id, { onDelete: 'set null' }),
+  name: varchar('name', { length: 120 }).notNull(),
+  format: varchar('format', { length: 30 }).notNull().default('vendas_sogrape'),
+  /** daily | weekly | monthly */
+  frequency: varchar('frequency', { length: 10 }).notNull().default('weekly'),
+  /** 0 = domingo … 6 = sábado (semanal) ou dia do mês (mensal) */
+  weekday: integer('weekday').notNull().default(0),
+  hour: integer('hour').notNull().default(22),
+  periodDays: integer('period_days').notNull().default(7),
+  recipients: text('recipients').notNull().default(''),
+  active: boolean('active').notNull().default(true),
+  lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const extractorRuns = pgTable(
+  'extractor_runs',
+  {
+    id: id(),
+    extractorId: uuid('extractor_id')
+      .notNull()
+      .references(() => extractors.id, { onDelete: 'cascade' }),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    periodFrom: date('period_from').notNull(),
+    periodTo: date('period_to').notNull(),
+    fileName: varchar('file_name', { length: 120 }).notNull(),
+    rows: integer('rows').notNull().default(0),
+    content: text('content').notNull().default(''),
+    /** gerado | enviado | erro */
+    status: varchar('status', { length: 20 }).notNull().default('gerado'),
+    message: text('message').notNull().default(''),
+    sentTo: text('sent_to').notNull().default(''),
+    automatic: boolean('automatic').notNull().default(false),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('extractor_runs_extractor_idx').on(t.extractorId, t.createdAt)],
+);

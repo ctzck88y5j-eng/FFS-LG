@@ -1,7 +1,10 @@
-import { Controller, Get, Module, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Module, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { InventoryModule } from '../inventory/inventory.module';
 import { ModulesAnalyticsService } from './modules';
-import { Company, type CompanyContext } from '../../common/auth.decorators';
+import { Company, type CompanyContext, CurrentUser, Roles } from '../../common/auth.decorators';
+import type { AuthUser } from '../../common/auth.decorators';
+import { ExtractorDto, ExtractorsService } from './extractors';
 import { RebatesService, type RebateFilter } from './rebates';
 import { PurchasesAnalyticsService, type PurchaseFilter } from './purchases';
 import { SalesAnalyticsService, type SalesFilter } from './sales';
@@ -70,5 +73,46 @@ export class AnalyticsController {
   }
 }
 
-@Module({ imports: [InventoryModule], controllers: [AnalyticsController], providers: [SalesAnalyticsService, PurchasesAnalyticsService, RebatesService, ModulesAnalyticsService] })
+/** Extratores: ficheiros enviados automaticamente aos parceiros */
+@Controller('extractors')
+export class ExtractorsController {
+  constructor(private readonly ex: ExtractorsService) {}
+
+  @Get() list(@Company() c: CompanyContext) {
+    return this.ex.list(c.companyId);
+  }
+  @Roles('MANAGER') @Post() create(@Company() c: CompanyContext, @Body() dto: ExtractorDto) {
+    return this.ex.create(c.companyId, dto);
+  }
+  @Roles('MANAGER') @Put(':id') update(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ExtractorDto) {
+    return this.ex.update(c.companyId, id, dto);
+  }
+  @Roles('MANAGER') @Delete(':id') remove(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.ex.remove(c.companyId, id);
+  }
+  @Get(':id/runs') runs(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.ex.runs(c.companyId, id);
+  }
+  /** Gera já: com send=true envia aos destinatários; sem send só gera (fica no histórico para descarregar) */
+  @Roles('MANAGER') @Post(':id/run') run(
+    @Company() c: CompanyContext,
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() b: { from?: string; to?: string; send?: boolean },
+  ) {
+    return this.ex.run(c.companyId, id, { from: b?.from, to: b?.to, send: !!b?.send, userId: u.id });
+  }
+  @Get('runs/:runId/file') async file(@Company() c: CompanyContext, @Param('runId', ParseUUIDPipe) runId: string, @Res() res: Response) {
+    const f = await this.ex.runFile(c.companyId, runId);
+    res.setHeader('Content-Type', 'text/csv; charset=windows-1252');
+    res.setHeader('Content-Disposition', `attachment; filename="${f.fileName}"`);
+    res.send(f.buffer);
+  }
+}
+
+@Module({
+  imports: [InventoryModule],
+  controllers: [AnalyticsController, ExtractorsController],
+  providers: [SalesAnalyticsService, PurchasesAnalyticsService, RebatesService, ModulesAnalyticsService, ExtractorsService],
+})
 export class AnalyticsModule {}
