@@ -612,10 +612,16 @@ export class PdfService {
       const showPay = receivable && !!bank;
       const payH = showPay || notes.length ? 62 : 0;
       let payTop = legalTop - 10 - payH;
-      const taxGroups = new Map<string, { pct: string; base: Decimal; ex: string | null }>();
+      const taxGroups = new Map<string, { pct: string; base: Decimal; ex: string | null; code: string | null; region: string }>();
       for (const l of d.lines) {
         const k = `${l.taxCode}|${l.taxRegion}|${l.taxPercentage}|${l.exemptionCode ?? ''}`;
-        const g = taxGroups.get(k) ?? { pct: l.taxPercentage, base: new Decimal(0), ex: l.exemptionCode ? `${l.exemptionCode} — ${l.exemptionReason}` : null };
+        const g = taxGroups.get(k) ?? {
+          pct: l.taxPercentage,
+          base: new Decimal(0),
+          ex: l.exemptionCode ? `${l.exemptionCode} — ${l.exemptionReason}` : null,
+          code: l.exemptionCode ?? null,
+          region: l.taxRegion,
+        };
         g.base = g.base.plus(l.netAmount);
         taxGroups.set(k, g);
       }
@@ -653,8 +659,14 @@ export class PdfService {
       // páginas seguintes: título e número por cima da tabela
       const contHead = () => {
         doc.font('Helvetica-Bold').fontSize(9).fillColor(T.dark).text(`${title} ${d.fullNumber}`, 40, 40, { width: 300, lineBreak: false });
-        doc.font('Helvetica').fontSize(8).fillColor(GREY).text(`${d.customerName} · continuação`, 255, 41, { width: 300, align: 'right', lineBreak: false });
-        return 58;
+        doc.font('Helvetica').fontSize(8).fillColor(GREY).text(`${d.customerName} · continuação`, 255, 36, { width: 300, align: 'right', lineBreak: false });
+        // ATCUD em todas as páginas do documento (Portaria 195/2020)
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(7.5)
+          .fillColor(INK)
+          .text(`ATCUD: ${d.atcud || '—'}`, 255, 47, { width: 300, align: 'right', lineBreak: false });
+        return 60;
       };
       y = drawHead(y);
       let packs = new Decimal(0);
@@ -776,7 +788,8 @@ export class PdfService {
         baseT = baseT.plus(g.base);
         taxT = taxT.plus(tax);
         doc
-          .text(`${num(g.pct)}%`, 40, ty)
+          // linhas com a mesma taxa distinguem-se pelo motivo de isenção ou pelo espaço fiscal (Açores/Madeira)
+          .text([`${num(g.pct)}%`, g.code, g.region && g.region !== 'PT' ? g.region : ''].filter(Boolean).join(' '), 40, ty, { width: 60, lineBreak: false })
           .text(eur(g.base).replace(' €', ''), 100, ty, { width: 100, align: 'right' })
           .text(eur(tax).replace(' €', ''), 205, ty, { width: 75, align: 'right' });
         ty += 11;

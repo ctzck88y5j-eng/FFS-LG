@@ -26,11 +26,13 @@ function live(all: Record<string, Entry>) {
 
 let myNo = 0;
 
-function beat(): { n: number; count: number; list: { n: number; page: string }[] } {
+/** write=false: só lê a lista (resposta a um aviso de outra janela, para não ficarem a responder umas às outras) */
+function beat(write = true): { n: number; count: number; list: { n: number; page: string }[] } {
   const all = live(read());
   const others = Object.entries(all).filter(([id]) => id !== ME);
   // o número é de quem o tem há mais tempo
   const taken = (n: number) => others.some(([id, e]) => e.n === n && (e.started < STARTED || (e.started === STARTED && id < ME)));
+  const before = myNo;
   if (!myNo) myNo = Number(sessionStorage.getItem('erp.janela')) || 0;
   // uma janela aberta a partir de outra herda o sessionStorage: se o número já está em uso por uma janela mais antiga, escolhe outro
   if (!myNo || taken(myNo)) {
@@ -43,10 +45,12 @@ function beat(): { n: number; count: number; list: { n: number; page: string }[]
   if (window.name !== `erp-w${myNo}`) window.name = `erp-w${myNo}`;
   const page = (document.querySelector('.page-head h1')?.textContent ?? '').trim().slice(0, 60);
   all[ME] = { n: myNo, started: STARTED, ts: Date.now(), page };
-  try {
-    localStorage.setItem(KEY, JSON.stringify(all));
-  } catch {
-    /* sem armazenamento: fica sem numeração */
+  if (write || myNo !== before) {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(all));
+    } catch {
+      /* sem armazenamento: fica sem numeração */
+    }
   }
   const list = Object.values(all)
     .map((e) => ({ n: e.n, page: e.page ?? '' }))
@@ -68,13 +72,13 @@ function leave() {
 export function useWindowNo() {
   const [st, setSt] = useState(() => beat());
   useEffect(() => {
-    const tick = () =>
+    const tick = (write = true) =>
       setSt((p) => {
-        const s = beat();
+        const s = beat(write);
         return JSON.stringify(s) === JSON.stringify(p) ? p : s;
       });
-    const iv = window.setInterval(tick, 2000);
-    const onStorage = (e: StorageEvent) => e.key === KEY && tick();
+    const iv = window.setInterval(() => tick(), 2000);
+    const onStorage = (e: StorageEvent) => e.key === KEY && tick(false);
     const onMsg = (e: MessageEvent) => e.data?.focus === myNo && window.focus();
     focusChannel?.addEventListener('message', onMsg);
     window.addEventListener('storage', onStorage);

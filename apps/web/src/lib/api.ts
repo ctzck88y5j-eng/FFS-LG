@@ -45,13 +45,26 @@ function headers(json = true): Record<string, string> {
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const res = await fetch(BASE + path, { method: opts.method ?? 'GET', headers: headers(), body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: any = null;
+  let parsed = true;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = false; // resposta que não é JSON (ex.: página de erro 502 do servidor durante uma atualização)
+  }
+  if (res.ok && !parsed) throw new ApiError('Resposta inválida do servidor. Tente outra vez dentro de momentos.', res.status);
   if (!res.ok) {
     if (res.status === 401) {
       session.token = null;
       window.dispatchEvent(new Event('erp:logout'));
     }
-    const msg = Array.isArray(data?.message) ? data.message.join('; ') : (data?.message ?? res.statusText);
+    const msg = !parsed
+      ? res.status >= 500
+        ? 'O servidor está indisponível de momento (a atualizar ou a reiniciar). Tente outra vez dentro de um minuto.'
+        : res.statusText || `Erro ${res.status}`
+      : Array.isArray(data?.message)
+        ? data.message.join('; ')
+        : (data?.message ?? res.statusText);
     throw new ApiError(msg, res.status);
   }
   if (opts.method && opts.method !== 'GET') announceChange();
