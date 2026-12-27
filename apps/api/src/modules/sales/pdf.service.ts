@@ -607,7 +607,7 @@ export class PdfService {
       if (payH && !notes.length) {
         // sem observações, as instruções de pagamento sobem para debaixo do resumo de IVA, ao lado dos totais:
         // o espaço ganho vai para mais linhas de artigos
-        const stack = Math.max(taxH + 10 + payH, totH);
+        const stack = Math.max(taxH + 22 + payH, totH);
         totTop = legalTop - 10 - stack;
         payTop = totTop + stack - payH;
       }
