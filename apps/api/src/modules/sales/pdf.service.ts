@@ -590,9 +590,16 @@ export class PdfService {
       doc.fontSize(7);
       const legalH = legal.reduce((a, p) => a + doc.font(p.bold ? 'Helvetica-Bold' : 'Helvetica').heightOfString(p.text, { width: 515 }) + 3, 0);
       const legalTop = 782 - legalH;
-      // conta bancária principal da tesouraria ou, na falta, o IBAN da ficha da empresa; o BIC/SWIFT da ficha completa o que faltar
+      // conta bancária principal da tesouraria ou, na falta, o IBAN da ficha da empresa
       const cs = (company as { swift?: string }).swift ?? '';
-      const bank = extra.bank && extra.bank.iban ? { ...extra.bank, swift: extra.bank.swift || cs } : company.iban ? { name: '', iban: company.iban, swift: cs } : null;
+      // o BIC da ficha só acompanha o IBAN da ficha: noutro banco ficaria o BIC errado ao lado do IBAN
+      const sameIban = (x: string, y: string) => x.replace(/\s+/g, '').toUpperCase() === y.replace(/\s+/g, '').toUpperCase();
+      const bank =
+        extra.bank && extra.bank.iban
+          ? { ...extra.bank, swift: extra.bank.swift || (company.iban && sameIban(extra.bank.iban, company.iban) ? cs : '') }
+          : company.iban
+            ? { name: '', iban: company.iban, swift: cs }
+            : null;
       // a menção da guia só aparece quando o documento tem guia de transporte (campo da faixa preenchido)
       const guides = !isMov ? (x.guideNumbers ?? []) : [];
       const notes = [
