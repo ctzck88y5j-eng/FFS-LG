@@ -1,0 +1,1 @@
+ALTER TABLE "companies" ADD COLUMN IF NOT EXISTS "swift" varchar(11) DEFAULT '' NOT NULL;

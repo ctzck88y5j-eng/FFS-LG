@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, ForbiddenException, Get, Injectable, Module, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
 import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { and, eq, sql } from 'drizzle-orm';
 import { AuditService } from '../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser, NoCompany, Roles } from '../common/auth.decorators';
@@ -25,6 +26,10 @@ class CompanyDto {
   @IsOptional() @IsString() phone?: string;
   @IsOptional() @IsString() website?: string;
   @IsOptional() @IsString() iban?: string;
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\s+/g, '').toUpperCase() : value))
+  @Matches(/^([A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?)?$/, { message: 'BIC/SWIFT inválido: 8 ou 11 carateres, por exemplo BBPIPTPL' })
+  swift?: string;
   @IsOptional() @IsString() shareCapital?: string;
   @IsOptional() @IsString() commercialRegistry?: string;
 }

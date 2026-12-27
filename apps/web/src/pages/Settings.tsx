@@ -315,6 +315,7 @@ function CompanyForm({ data, onSave, busy, readOnly }: { data: any; onSave: (v: 
     ['phone', 'Telefone'],
     ['website', 'Website'],
     ['iban', 'IBAN (impresso nas faturas)'],
+    ['swift', 'BIC/SWIFT do banco (ex.: BBPIPTPL)'],
     ['shareCapital', 'Capital social'],
     ['commercialRegistry', 'Conservatória / matrícula'],
   ];

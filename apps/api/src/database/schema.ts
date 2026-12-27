@@ -60,6 +60,8 @@ export const companies = pgTable('companies', {
   phone: varchar('phone', { length: 50 }).notNull().default(''),
   website: varchar('website', { length: 200 }).notNull().default(''),
   iban: varchar('iban', { length: 50 }).notNull().default(''),
+  /** BIC/SWIFT do banco da empresa (impresso nas faturas por cima do IBAN) */
+  swift: varchar('swift', { length: 11 }).notNull().default(''),
   shareCapital: varchar('share_capital', { length: 50 }).notNull().default(''),
   commercialRegistry: varchar('commercial_registry', { length: 200 }).notNull().default(''),
   currency: varchar('currency', { length: 3 }).notNull().default('EUR'),

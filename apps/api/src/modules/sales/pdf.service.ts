@@ -187,9 +187,10 @@ export class PdfService {
     status: string,
     opts: { qr?: Buffer | null; iban?: boolean } = {},
   ): number {
-    const extra = [[c.shareCapital && `Capital social: ${c.shareCapital}`, c.commercialRegistry].filter(Boolean).join(' · '), opts.iban && c.iban ? `IBAN: ${c.iban}` : ''].filter(
-      Boolean,
-    );
+    const extra = [
+      [c.shareCapital && `Capital social: ${c.shareCapital}`, c.commercialRegistry].filter(Boolean).join(' · '),
+      opts.iban && c.iban ? [(c as { swift?: string }).swift ? `BIC/SWIFT: ${(c as { swift?: string }).swift}` : '', `IBAN: ${c.iban}`].filter(Boolean).join(' · ') : '',
+    ].filter(Boolean);
     const qr = opts.qr ?? null;
     this.t = themeFor(printSettingsOf(c));
     const T = this.t;
@@ -589,7 +590,9 @@ export class PdfService {
       doc.fontSize(7);
       const legalH = legal.reduce((a, p) => a + doc.font(p.bold ? 'Helvetica-Bold' : 'Helvetica').heightOfString(p.text, { width: 515 }) + 3, 0);
       const legalTop = 782 - legalH;
-      const bank = extra.bank && extra.bank.iban ? extra.bank : company.iban ? { name: '', iban: company.iban, swift: '' } : null;
+      // conta bancária principal da tesouraria ou, na falta, o IBAN da ficha da empresa; o BIC/SWIFT da ficha completa o que faltar
+      const cs = (company as { swift?: string }).swift ?? '';
+      const bank = extra.bank && extra.bank.iban ? { ...extra.bank, swift: extra.bank.swift || cs } : company.iban ? { name: '', iban: company.iban, swift: cs } : null;
       // a menção da guia só aparece quando o documento tem guia de transporte (campo da faixa preenchido)
       const guides = !isMov ? (x.guideNumbers ?? []) : [];
       const notes = [
@@ -823,7 +826,7 @@ export class PdfService {
               lineBreak: false,
             });
           doc.font('Helvetica').fontSize(8).fillColor('#3c4449');
-          const pl = [`IBAN: ${bank.iban}`, bank.swift ? `BIC/SWIFT: ${bank.swift}` : '', `Referência: ${d.fullNumber}`].filter(Boolean);
+          const pl = [bank.swift ? `BIC/SWIFT: ${bank.swift}` : '', `IBAN: ${bank.iban}`, `Referência: ${d.fullNumber}`].filter(Boolean);
           pl.forEach((l, i) => doc.text(l, 40, payTop + 24 + i * 10, { width: 270, height: 10, ellipsis: true, lineBreak: false }));
         }
         if (notes.length) {
