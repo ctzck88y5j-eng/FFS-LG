@@ -592,7 +592,7 @@ export class PdfService {
       ].filter(Boolean) as string[];
       const showPay = receivable && !!bank;
       const payH = qrTop ? 98 : showPay || notes.length ? 62 : 0; // com código QR o bloco cresce para os 30 × 30 mm
-      const payTop = legalTop - 10 - payH;
+      let payTop = legalTop - 10 - payH;
       const taxGroups = new Map<string, { pct: string; base: Decimal; ex: string | null }>();
       for (const l of d.lines) {
         const k = `${l.taxCode}|${l.taxRegion}|${l.taxPercentage}|${l.exemptionCode ?? ''}`;
@@ -603,7 +603,14 @@ export class PdfService {
       const exemptions = [...new Set([...taxGroups.values()].map((g) => g.ex).filter(Boolean))] as string[];
       const taxH = 26 + (taxGroups.size + 1) * 13 + (exemptions.length ? 22 : 0);
       const totH = Math.max(taxH, 104);
-      const totTop = payTop - 8 - totH;
+      let totTop = payTop - 8 - totH;
+      if (payH && !notes.length) {
+        // sem observações, as instruções de pagamento sobem para debaixo do resumo de IVA, ao lado dos totais:
+        // o espaço ganho vai para mais linhas de artigos
+        const stack = Math.max(taxH + 10 + payH, totH);
+        totTop = legalTop - 10 - stack;
+        payTop = totTop + stack - payH;
+      }
       const sumTop = totTop - 18;
       const tableEnd = sumTop - 4;
 
