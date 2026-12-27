@@ -389,8 +389,11 @@ export class PdfService {
       const logo = logoBuffer(company);
       if (logo) {
         try {
-          doc.image(logo, 40, 38, { fit: [200, 42] });
-          ly = 86;
+          // logótipos mais quadrados ganham altura (até 64 pt) para o texto deles se ler; os compridos ficam até 200 pt de largura
+          const img = (doc as unknown as { openImage: (b: Buffer) => { width: number; height: number } }).openImage(logo);
+          const h = Math.min(64, Math.max(42, 200 / (img.width / img.height)));
+          doc.image(logo, 40, 34, { fit: [200, h] });
+          ly = 34 + h + 6;
         } catch {
           /* imagem inválida: segue sem logótipo */
         }
