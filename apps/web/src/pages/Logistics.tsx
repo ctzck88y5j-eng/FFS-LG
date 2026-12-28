@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { DocTrace } from '../components/DocTrace';
 import { get, openFile, post, put, qs } from '../lib/api';
 import { fmtKg, LoadMeter } from '../components/Load';
 import { OrderPreview } from '../components/OrderPreview';
@@ -597,6 +598,7 @@ export function PickingView() {
           />
         </div>
       )}
+      {id && <DocTrace kind="picking" id={id} />}
     </>
   );
 }

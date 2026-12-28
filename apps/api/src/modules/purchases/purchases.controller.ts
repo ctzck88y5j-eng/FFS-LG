@@ -123,6 +123,10 @@ export class PurchasesController {
   ) {
     return this.svc.statement(c.companyId, supplierId, from || undefined, to || undefined);
   }
+  /** Faturas e receções do fornecedor de onde se pode devolver (com o preço de compra do artigo, se indicado) */
+  @Get('returnable/:supplierId') returnable(@Company() c: CompanyContext, @Param('supplierId', ParseUUIDPipe) supplierId: string, @Query('productId') productId?: string) {
+    return this.svc.returnable(c.companyId, supplierId, productId || undefined);
+  }
   @Get('open/:supplierId') open(@Company() c: CompanyContext, @Param('supplierId', ParseUUIDPipe) supplierId: string) {
     return this.svc.openDocuments(c.companyId, supplierId);
   }

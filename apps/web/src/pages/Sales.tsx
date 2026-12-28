@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { get, onDataChanged, openFile, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { EffectsView, type Simulation } from '../components/Effects';
+import { DocTrace } from '../components/DocTrace';
 import { siteAddress, useSites } from '../components/CustomerSites';
 import { fmtKg, LoadMeter } from '../components/Load';
 import { emptyPay, PaymentFields, payMissing, payPayload, type PayState } from '../components/Payment';
@@ -1238,21 +1239,7 @@ export function DocumentView() {
         />
       </div>
 
-      {(d.related.length > 0 || d.payments.length > 0) && (
-        <div className="card mt">
-          <h3>Documentos relacionados</h3>
-          {d.related.map((r: any) => (
-            <div key={r.id}>
-              <Link to={`/vendas/documentos/${r.id}`}>{r.fullNumber}</Link> · {dmy(r.date)} · {eur(r.grossTotal)} <Badge value={r.status} label={STATUS[r.status]} />
-            </div>
-          ))}
-          {d.payments.map((p: any) => (
-            <div key={p.id}>
-              {p.fullNumber} · {dmy(p.date)} · {eur(p.amount)} <Badge value={p.status} label={STATUS[p.status]} />
-            </div>
-          ))}
-        </div>
-      )}
+      <DocTrace kind="doc" id={d.id} />
       {d.notes && <div className="card mt">{d.notes}</div>}
       {!d.imported && (
         <div className="muted small mt">

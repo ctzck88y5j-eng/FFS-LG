@@ -226,6 +226,21 @@ export class PurchasesService {
   }
 
   /** Dados para criar um documento a partir de outro (encomenda → receção/fatura, receção → fatura, fatura → NC). */
+  /** Documentos do fornecedor com mercadoria que se pode devolver: faturas (e receções ainda por faturar), mais recentes primeiro */
+  async returnable(companyId: string, supplierId: string, productId?: string) {
+    if (productId && !/^[0-9a-f-]{36}$/i.test(productId)) throw bad('Artigo inválido');
+    const r = await this.db.execute(sql`
+      select d.id, d.full_number "fullNumber", coalesce(nullif(d.subtype, ''), d.document_type) "documentType", d.supplier_reference "supplierReference",
+        d.date::text date, d.gross_total "grossTotal", d.status,
+        l.id "lineId", l.unit_cost "unitCost", l.discount_pct "discountPct", l.tax_percentage "taxPercentage", l.quantity, l.unit
+      from purchase_documents d
+      ${productId ? sql`join lateral (select * from purchase_lines x where x.document_id = d.id and x.product_id = ${productId} order by x.line_number limit 1) l on true` : sql`left join lateral (select null::uuid id, null::numeric unit_cost, null::numeric discount_pct, null::numeric tax_percentage, null::numeric quantity, null::text unit) l on true`}
+      where d.company_id = ${companyId} and d.supplier_id = ${supplierId} and d.status <> 'A'
+        and (d.document_type = 'VFT' or (d.document_type = 'VGR' and d.status = 'N'))
+      order by d.date desc, d.full_number desc limit 60`);
+    return r.rows;
+  }
+
   async template(companyId: string, id: string, target: PurchaseType) {
     if (!PURCHASE_TYPES[target]) throw bad('Tipo de documento inválido');
     const d = await this.get(companyId, id);

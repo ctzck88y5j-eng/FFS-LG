@@ -6,6 +6,7 @@ import { get, openFile, post, put, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { prepareAttachment, scanInvoiceFile } from '../lib/invoiceScan';
 import { EffectsView, type Simulation } from '../components/Effects';
+import { DocTrace } from '../components/DocTrace';
 import { NifField } from '../components/NifField';
 import { DOC_NAMES, dmy, eur, n2, PAYMENT, pcode, purchaseStatus, qty, today } from '../lib/format';
 import {
@@ -273,6 +274,11 @@ export function PurchaseList({ fixedType, title, sub, newLabel }: { fixedType?: 
   return (
     <>
       <PageHead title={title ?? 'Compras'} sub={sub ?? 'Encomendas, receções, faturas e notas de crédito de fornecedores'}>
+        {fixedType === 'VDF' && (
+          <Link className="btn primary" to="/compras/novo?type=VDF">
+            + Devolução
+          </Link>
+        )}
         {fixedType ? (
           fixedType !== 'VDF' &&
           fixedType !== 'VNC' &&
@@ -300,7 +306,7 @@ export function PurchaseList({ fixedType, title, sub, newLabel }: { fixedType?: 
               ? 'Crie a partir da fatura (botão «Nota de débito»)'
               : fixedType === 'VNC'
                 ? 'Crie a partir da fatura ou da devolução'
-                : 'Crie a partir da receção ou da fatura (botão «Devolver»)'}
+                : 'Ou a partir da receção / fatura (botão «Devolver»)'}
           </span>
         )}
       </PageHead>
@@ -393,6 +399,8 @@ type PLine = {
   taxAmount?: string;
   reason?: string;
   note?: string;
+  /** Devolução: fatura de onde vem o preço de compra */
+  buyRef?: string;
 };
 const REASONS = ['Partida', 'Em falta', 'A mais', 'Recusada', 'Outro'];
 /** Há diferença entre a guia e o que foi recebido? */
@@ -488,7 +496,7 @@ export function PurchaseForm() {
     const tpl = await get(`/purchases/${from}/template/${type}`);
     const src = await get(`/purchases/${from}`);
     setSupplier(await get(`/suppliers/${tpl.supplierId}`));
-    setOrigin({ id: src.id, fullNumber: src.fullNumber });
+    setOrigin({ id: src.id, fullNumber: src.fullNumber + (src.supplierReference ? ` · fatura do fornecedor ${src.supplierReference}` : '') });
     if (tpl.warehouseId) setWarehouseId(tpl.warehouseId);
     setLines(
       tpl.lines.map((l: any) => ({
@@ -530,6 +538,22 @@ export function PurchaseForm() {
           return { ...l, originLineId: m?.originLineId ?? null };
         }),
       );
+    });
+  const { data: returnable = [] } = useQuery({
+    queryKey: ['returnable', supplier?.id],
+    queryFn: () => get<any[]>(`/purchases/returnable/${supplier!.id}`),
+    enabled: !!supplier && type === 'VDF' && !params.get('from'),
+  });
+  const pickReturnInvoice = (id: string) =>
+    run(async () => {
+      if (!id) {
+        setOrigin(null);
+        setLines((ls) => ls.map((l) => ({ ...l, originLineId: null })));
+        return;
+      }
+      if (lines.some((l) => l.productId) && !window.confirm('Substituir as linhas pelas da fatura escolhida?')) return;
+      await loadOrigin(id);
+      setLines((ls) => [...ls.map((l) => ({ ...l, buyRef: 'preço da fatura' })), emptyPLine()]);
     });
   const { data: supplierOrders = [] } = useQuery({
     queryKey: ['supplier-orders', supplier?.id],
@@ -640,6 +664,21 @@ export function PurchaseForm() {
             },
       );
       setLines((ls) => (ls[ls.length - 1].productId ? [...ls, emptyPLine()] : ls));
+      // devolução sem fatura escolhida: preço de compra da última fatura deste fornecedor com o artigo
+      if (type === 'VDF' && supplier && !origin && !scanned)
+        get<any[]>(`/purchases/returnable/${supplier.id}?productId=${p.id}`)
+          .then((rs) => {
+            const r = rs.find((x) => x.documentType !== 'VGR') ?? rs[0];
+            if (!r) return setLine(key, { buyRef: 'sem compras deste artigo a este fornecedor' });
+            const cost = (Number(r.unitCost) / factorOf(full, r.unit || p.unit)) * factorOf(full, unit);
+            setLine(key, {
+              unitCost: String(+cost.toFixed(4)),
+              discountPct: String(Number(r.discountPct)),
+              taxPercentage: String(Number(r.taxPercentage)),
+              buyRef: `${r.fullNumber}${r.supplierReference ? ` · fatura ${r.supplierReference}` : ''} · ${dmy(r.date)}`,
+            });
+          })
+          .catch(() => {});
     });
   };
   const calc = lines
@@ -884,7 +923,20 @@ export function PurchaseForm() {
               ))}
             </select>
           </Field>
-          {(isInvoice || isVGR) && supplier && !params.get('from') ? (
+          {type === 'VDF' && supplier && !params.get('from') ? (
+            <Field label="Fatura do fornecedor com a mercadoria" className="span-2">
+              <select value={origin?.id ?? ''} onChange={(e) => pickReturnInvoice(e.target.value)}>
+                <option value="">— Escolher artigo a artigo (preço da última compra) —</option>
+                {returnable.map((o: any) => (
+                  <option key={o.id} value={o.id}>
+                    {o.supplierReference ? `${o.documentType === 'VGR' ? 'Guia' : 'Fatura'} ${o.supplierReference} · ` : ''}
+                    {o.fullNumber} · {dmy(o.date)} · {eur(o.grossTotal)}
+                    {o.documentType === 'VGR' ? ' · receção por faturar' : ''}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (isInvoice || isVGR) && supplier && !params.get('from') ? (
             <Field label="N/ encomenda ao fornecedor (opcional)" className="span-2">
               <select value={origin?.id ?? ''} onChange={(e) => linkOrder(e.target.value)}>
                 <option value="">— Sem encomenda —</option>
@@ -959,6 +1011,11 @@ export function PurchaseForm() {
                     </td>
                     <td>
                       <input value={l.description} onChange={(e) => setLine(l.key, { description: e.target.value })} />
+                      {l.buyRef && (
+                        <div className="muted small" style={{ marginTop: 2 }}>
+                          🧾 {l.buyRef}
+                        </div>
+                      )}
                     </td>
                     {isVGR && (
                       <td>
@@ -1264,22 +1321,7 @@ export function PurchaseView() {
           ))}
         </div>
       )}
-      {(d.related.length > 0 || d.payments.length > 0) && (
-        <div className="card mt">
-          <h3>Documentos relacionados</h3>
-          {d.related.map((r: any) => (
-            <div key={r.id}>
-              <Link to={`/compras/documentos/${r.id}`}>{r.fullNumber}</Link> · {DOC_NAMES[pcode(r)]} · {dmy(r.date)} · {eur(r.grossTotal)}{' '}
-              <Badge value={r.status} label={purchaseStatus(r)} />
-            </div>
-          ))}
-          {d.payments.map((p: any) => (
-            <div key={p.id}>
-              {p.fullNumber} · {dmy(p.date)} · {eur(p.amount)} <Badge value={p.status} label={purchaseStatus(p)} />
-            </div>
-          ))}
-        </div>
-      )}
+      <DocTrace kind="pdoc" id={d.id} />
       {d.notes && <div className="card mt">{d.notes}</div>}
       {cancel && (
         <Modal
