@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { OrderPreview } from '../../components/OrderPreview';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { fmtInt, fmtQty, Kpi, KpiGrid, Meter } from '../../components/charts';
@@ -23,48 +24,69 @@ function useOperators() {
   return useWms<any[]>('/wms/resources/operators').data ?? [];
 }
 
-// ───────────── Encomendas para preparar + criação de ondas ─────────────
+// ───────────── Encomendas para preparar (único sítio onde se cria o picking) ─────────────
+
+const STOCK_COLORS: Record<string, string> = { COMPLETA: 'green', PARCIAL: 'orange', 'SEM STOCK': 'red' };
 
 export function OrdersToPick() {
   const nav = useNavigate();
+  const qc = useQueryClient();
   const { data } = useWms('/wms/outbound/orders');
   const ops = useOperators();
   const zones = useWms<any[]>('/wms/zones').data ?? [];
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [strategy, setStrategy] = useState('LOTE');
+  const [mode, setMode] = useState<'TOTAL' | 'ORDER'>('TOTAL');
   const [operatorId, setOperatorId] = useState('');
   const [zoneId, setZoneId] = useState('');
   const [onlyReady, setOnlyReady] = useState(false);
+  const [preview, setPreview] = useState<any | null>(null);
   const { run, busy } = useAction();
   const refresh = useWmsRefresh();
   // as que voltaram do picking com faltas também ficam aqui (a laranja enquanto não houver stock)
   const free = (data?.orders ?? []).filter((o: any) => (!o.picking || o.backorder) && (!onlyReady || o.stock === 'COMPLETA'));
-  const ids = free.filter((o: any) => sel[o.id] && o.backorder !== 'NO_STOCK').map((o: any) => o.id);
+  const canPick = (o: any) => o.backorder !== 'NO_STOCK' && Number(o.ordered) > 0;
+  const ids = free.filter((o: any) => sel[o.id] && canPick(o)).map((o: any) => o.id);
+  const refreshAll = () => (refresh(), qc.invalidateQueries());
   const create = () =>
     run(
       async () => {
-        const r = await post<any>('/wms/outbound/waves', { strategy, documentIds: ids, operatorId: operatorId || null, zoneId: strategy === 'ZONA' ? zoneId || null : null });
+        const r = await post<any>('/wms/outbound/waves', { strategy, mode, documentIds: ids, operatorId: operatorId || null, zoneId: strategy === 'ZONA' ? zoneId || null : null });
         setSel({});
-        refresh();
+        refreshAll();
+        if (r.created.length === 1 && !r.errors.length) nav(`/logistica/picking/${r.created[0].id}`);
         return r;
       },
-      (r: any) => `${r.created.length} lista(s) de picking criada(s)${r.waveCode ? ` · onda ${r.waveCode}` : ''}${r.errors.length ? ` · ${r.errors.length} com erro` : ''}`,
+      (r: any) =>
+        `${r.created.length} folha(s) de picking criada(s)${r.waveCode ? ` · onda ${r.waveCode}` : ''}${r.errors.length ? ` · ${r.errors.length} com erro: ${r.errors.join('; ')}` : ''}`,
     );
+  const reserve = () =>
+    run(async () => {
+      await post('/picking/reserve', {});
+      refreshAll();
+    }, 'Reservas atualizadas com o stock disponível');
   return (
     <>
-      <PageHead title="🧾 Encomendas para preparar" sub="Encomendas de clientes em aberto, agrupadas por zona de entrega. Escolha a estratégia e crie as listas de picking.">
-        <button className="btn" onClick={() => nav('/logistica/picking-wms')}>
-          Listas de picking →
+      {preview && <OrderPreview id={preview.id} missing={preview.missing} onClose={() => setPreview(null)} />}
+      <PageHead
+        title="🧾 Encomendas para preparar"
+        sub="Escolha as encomendas, a estratégia e o operador e crie as folhas de picking. O stock fica reservado ao gravar a encomenda."
+      >
+        <button className="btn" disabled={busy} onClick={reserve} title="Reserva o stock que entretanto entrou para as encomendas incompletas (as mais antigas primeiro)">
+          Atribuir stock em falta
+        </button>
+        <button className="btn" onClick={() => nav('/logistica/picking')}>
+          Folhas de picking →
         </button>
       </PageHead>
-      {data && (
+      {data && data.zones.length > 0 && (
         <div className="row" style={{ gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
           {data.zones.map((z: any) => (
             <button
               key={z.zone}
               className="btn small"
-              onClick={() => setSel(Object.fromEntries(free.filter((o: any) => o.zone === z.zone && o.backorder !== 'NO_STOCK').map((o: any) => [o.id, true])))}
-              title="Selecionar as encomendas desta zona"
+              onClick={() => setSel(Object.fromEntries(free.filter((o: any) => o.zone === z.zone && canPick(o)).map((o: any) => [o.id, true])))}
+              title="Escolher as encomendas desta zona"
             >
               📍 {z.zone} · {z.orders} ({z.ready} completas) · {q2(z.weightKg)} kg
             </button>
@@ -81,6 +103,18 @@ export function OrdersToPick() {
             ))}
           </select>
         </Field>
+        {strategy !== 'INDIVIDUAL' && (
+          <Field label="Separação">
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value as 'TOTAL' | 'ORDER')}
+              title="Quantidade total: separa-se por artigo e distribui-se no fim. Encomenda a encomenda: separa-se e confere-se cada encomenda de seguida."
+            >
+              <option value="TOTAL">Quantidade total (por artigo)</option>
+              <option value="ORDER">Encomenda a encomenda</option>
+            </select>
+          </Field>
+        )}
         {strategy === 'ZONA' && (
           <Field label="Zona do armazém">
             <select value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
@@ -110,6 +144,12 @@ export function OrdersToPick() {
         <label className="field check">
           <input type="checkbox" checked={onlyReady} onChange={(e) => setOnlyReady(e.target.checked)} /> Só completas
         </label>
+        <button className="btn small" onClick={() => setSel(Object.fromEntries(free.filter(canPick).map((o: any) => [o.id, true])))}>
+          Escolher todas
+        </button>
+        <button className="btn small" onClick={() => setSel({})}>
+          Limpar
+        </button>
         <button className="btn primary" disabled={busy || !ids.length} onClick={create}>
           Criar picking ({ids.length})
         </button>
@@ -118,15 +158,18 @@ export function OrdersToPick() {
         rows={data ? free : undefined}
         empty="Não há encomendas por preparar."
         rowClass={(o: any) => (o.backorder === 'NO_STOCK' ? 'row-backorder' : '')}
+        onRow={(o: any) => (canPick(o) ? setSel({ ...sel, [o.id]: !sel[o.id] }) : setPreview(o))}
         columns={[
           {
             h: '',
+            w: 36,
             r: (o: any) => (
               <input
                 type="checkbox"
-                disabled={o.backorder === 'NO_STOCK'}
+                disabled={!canPick(o)}
                 title={o.backorder === 'NO_STOCK' ? 'Sem stock para o que falta' : undefined}
-                checked={!!sel[o.id] && o.backorder !== 'NO_STOCK'}
+                checked={!!sel[o.id] && canPick(o)}
+                onClick={(e) => e.stopPropagation()}
                 onChange={(e) => setSel({ ...sel, [o.id]: e.target.checked })}
               />
             ),
@@ -137,16 +180,58 @@ export function OrdersToPick() {
               <>
                 <strong>{o.fullNumber}</strong>
                 <BackorderTag o={o} />
+                {!o.backorder && o.partial && <div className="small backorder-txt">parcialmente satisfeita</div>}
               </>
+            ),
+          },
+          {
+            h: 'Ver',
+            w: 44,
+            r: (o: any) => (
+              <button
+                className="btn small icon"
+                title="Ver a nota de encomenda"
+                aria-label={`Ver a nota de encomenda ${o.fullNumber}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPreview(o);
+                }}
+              >
+                📄
+              </button>
             ),
           },
           { h: 'Data', r: (o: any) => d2(o.date) },
           { h: 'Cliente', r: (o: any) => o.customerName },
           { h: 'Zona', r: (o: any) => o.zone },
-          { h: 'Linhas', r: (o: any) => (o.missing ? <MissingLines missing={o.missing} /> : o.lines), num: true },
+          {
+            h: 'Entrega ótima',
+            r: (o: any) =>
+              o.delivery ? (
+                <span title={`Visita: ${o.visitDay}${o.closingDay ? ` · fecha: ${o.closingDay}` : ''}`}>
+                  <strong>{o.delivery.weekday}</strong> <span className="muted small">{d2(o.delivery.date)}</span>
+                  {o.deliveryWindows && <div className="muted small">🕘 {o.deliveryWindows}</div>}
+                </span>
+              ) : (
+                <span className="muted small" title="Defina o dia de visita na ficha do cliente ou do estabelecimento">
+                  sem dia de visita
+                </span>
+              ),
+          },
+          { h: 'Artigos', r: (o: any) => (o.missing ? <MissingLines missing={o.missing} /> : o.lines), num: true },
           { h: 'Peso', r: (o: any) => (o.missing ? '' : `${q2(o.weightKg)} kg`), num: true },
           { h: 'Valor', r: (o: any) => (o.missing ? '' : eur(o.grossTotal)), num: true },
-          { h: 'Stock', r: (o: any) => (o.backorder === 'NO_STOCK' ? 'Sem stock' : o.backorder === 'PARTIAL' ? 'Com stock' : o.stock) },
+          {
+            h: 'Stock',
+            r: (o: any) =>
+              o.backorder === 'NO_STOCK' ? (
+                <span className="badge orange">à espera de stock</span>
+              ) : o.backorder === 'PARTIAL' ? (
+                <span className="badge blue">parcialmente preparada</span>
+              ) : (
+                <span className={`badge ${STOCK_COLORS[o.stock] ?? ''}`}>{String(o.stock).toLowerCase()}</span>
+              ),
+          },
         ]}
       />
       {data && data.orders.some((o: any) => o.picking && !o.backorder) && (
@@ -158,7 +243,7 @@ export function OrdersToPick() {
             columns={[
               { h: 'Encomenda', r: (o: any) => o.fullNumber },
               { h: 'Cliente', r: (o: any) => o.customerName },
-              { h: 'Lista', r: (o: any) => `n.º ${o.picking.number}` },
+              { h: 'Folha', r: (o: any) => `n.º ${o.picking.number}` },
               { h: 'Estado', r: (o: any) => (o.picking.status === 'OPEN' ? 'Em preparação' : o.ready ? 'Separada, por faturar' : 'Separada') },
             ]}
           />
@@ -181,9 +266,9 @@ export function WmsPicking() {
   const refresh = useWmsRefresh();
   return (
     <>
-      <PageHead title="🛒 Picking" sub="Listas com estratégia, operador, percurso otimizado, progresso, conferência e embalamento">
+      <PageHead title="🛒 Folhas de picking" sub="Folhas criadas nas Encomendas para preparar: operador, percurso, progresso, conferência, embalamento e faturação">
         <button className="btn primary" onClick={() => nav('/logistica/encomendas')}>
-          + Nova lista / onda
+          + Nova folha (escolher encomendas)
         </button>
       </PageHead>
       <Tabs
@@ -197,17 +282,29 @@ export function WmsPicking() {
       />
       <DataTable
         rows={data}
-        empty="Sem listas de picking."
+        empty="Sem folhas de picking."
+        onRow={(l: any) => nav(`/logistica/picking/${l.id}`)}
         columns={[
           { h: 'N.º', r: (l: any) => <strong>{l.number}</strong> },
           { h: 'Fase', r: (l: any) => <Stage s={l.stage} /> },
-          { h: 'Estratégia', r: (l: any) => `${(l.strategy || l.mode || '').toLowerCase()}${l.waveCode ? ` · ${l.waveCode}` : ''}${l.zone ? ` · ${l.zone}` : ''}` },
+          {
+            h: 'Estratégia',
+            r: (l: any) => (
+              <>
+                {(STRATEGIES[l.strategy] ?? '').split(' (')[0] || (l.mode === 'ORDER' ? 'Encomenda a encomenda' : 'Quantidade total')}
+                {l.waveCode ? ` · ${l.waveCode}` : ''}
+                {l.zone ? ` · ${l.zone}` : ''}
+                {l.strategy && l.strategy !== 'INDIVIDUAL' && <div className="muted small">{l.mode === 'ORDER' ? 'encomenda a encomenda' : 'quantidade total'}</div>}
+              </>
+            ),
+          },
           {
             h: 'Operador',
             r: (l: any) =>
               l.status === 'OPEN' ? (
                 <select
                   value={l.operatorId ?? ''}
+                  onClick={(e) => e.stopPropagation()}
                   onChange={(e) =>
                     run(async () => {
                       await put(`/wms/outbound/picking/${l.id}`, { operatorId: e.target.value || null });
@@ -233,7 +330,7 @@ export function WmsPicking() {
           {
             h: '',
             r: (l: any) => (
-              <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+              <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                 <button className="btn small" onClick={() => setPath(l.id)}>
                   🧭 Percurso
                 </button>
@@ -259,6 +356,11 @@ export function WmsPicking() {
                 {l.status === 'DONE' && !l.checkedAt && (
                   <button className="btn small" onClick={() => setCheck(l)}>
                     ✅ Conferir
+                  </button>
+                )}
+                {l.status === 'DONE' && (
+                  <button className="btn small" onClick={() => nav(`/logistica/picking/${l.id}`)}>
+                    🧾 Faturar / guias
                   </button>
                 )}
                 {l.status === 'DONE' && !l.packedAt && (

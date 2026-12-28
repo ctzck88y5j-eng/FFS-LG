@@ -41,8 +41,9 @@ const PurchasesAnalytics = lazyNamed(mPurchasesAnalytics, 'PurchasesAnalytics');
 const mLogistics = () => import('./pages/Logistics');
 const Deliveries = lazyNamed(mLogistics, 'Deliveries');
 const Guides = lazyNamed(mLogistics, 'Guides');
-const Picking = lazyNamed(mLogistics, 'Picking');
 const PickingView = lazyNamed(mLogistics, 'PickingView');
+const mOutbound = () => import('./pages/logistics/Outbound');
+const WmsPicking = lazyNamed(mOutbound, 'WmsPicking');
 const mDeliveryRoutes = () => import('./pages/DeliveryRoutes');
 const DeliveryRoutes = lazyNamed(mDeliveryRoutes, 'DeliveryRoutes');
 const DeliveryRouteView = lazyNamed(mDeliveryRoutes, 'DeliveryRouteView');
@@ -130,7 +131,8 @@ export function App() {
         <Route path="compras/documentos/:id" element={<PurchaseView />} />
         <Route path="compras/novo" element={<PurchaseForm key={location.search} />} />
         <Route path="compras/fornecedores/:id" element={<SupplierView />} />
-        <Route path="logistica/picking" element={<Picking />} />
+        <Route path="logistica/picking" element={<WmsPicking />} />
+        <Route path="logistica/picking-wms" element={<Navigate to="/logistica/picking" replace />} />
         <Route path="logistica/picking/:id" element={<PickingView />} />
         <Route path="logistica/mapas" element={<DeliveryRoutes />} />
         <Route path="logistica/mapas/:id" element={<DeliveryRouteView />} />

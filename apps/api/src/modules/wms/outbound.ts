@@ -17,6 +17,8 @@ class WaveDto {
   @IsOptional() @IsUUID() operatorId?: string | null;
   @IsOptional() @IsUUID() zoneId?: string | null;
   @IsOptional() @IsString() @MaxLength(30) waveCode?: string;
+  /** Separação nas listas com várias encomendas: TOTAL (por artigo, distribui no fim) ou ORDER (encomenda a encomenda) */
+  @IsOptional() @IsIn(['TOTAL', 'ORDER']) mode?: 'TOTAL' | 'ORDER';
 }
 class PickingUpdateDto {
   @IsOptional() @IsUUID() operatorId?: string | null;
@@ -161,7 +163,11 @@ export class WmsOutboundService {
     const errors: string[] = [];
     for (const g of groups) {
       try {
-        const list = await this.picking.create(ctx, user, { mode: g.length === 1 ? 'ORDER' : 'TOTAL', documentIds: g, notes: dto.strategy === 'ROTA' ? 'Picking por rota' : '' });
+        const list = await this.picking.create(ctx, user, {
+          mode: g.length === 1 ? 'ORDER' : (dto.mode ?? 'TOTAL'),
+          documentIds: g,
+          notes: dto.strategy === 'ROTA' ? 'Picking por rota' : '',
+        });
         await this.core.db
           .update(pickingLists)
           .set({ strategy: dto.strategy, waveCode, zoneId: dto.zoneId ?? null, operatorId: dto.operatorId ?? null })

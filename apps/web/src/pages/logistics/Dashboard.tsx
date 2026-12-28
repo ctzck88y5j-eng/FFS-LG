@@ -33,7 +33,7 @@ export function ControlTower() {
           value={t.picking.waiting + t.picking.running}
           fmt={fmtInt}
           sub={`${t.picking.running} em curso · ${t.picking.to_pack} por embalar`}
-          onClick={() => nav('/logistica/picking-wms')}
+          onClick={() => nav('/logistica/picking')}
         />
         <Kpi
           label="Expedições hoje"

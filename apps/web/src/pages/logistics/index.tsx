@@ -51,7 +51,6 @@ const CountReconciliation = lazyNamed(mSt, 'CountReconciliation');
 const CountAudit = lazyNamed(mSt, 'CountAudit');
 const mOut = () => import('./Outbound');
 const OrdersToPick = lazyNamed(mOut, 'OrdersToPick');
-const WmsPicking = lazyNamed(mOut, 'WmsPicking');
 const PackingQueue = lazyNamed(mOut, 'PackingQueue');
 const PackingStation = lazyNamed(mOut, 'PackingStation');
 const OutboundPending = lazyNamed(mOut, 'OutboundPending');
@@ -229,7 +228,6 @@ export const LOGISTICS: Group[] = [
     label: '🛒 Picking',
     items: [
       { path: 'encomendas', label: '📝 Encomendas para preparar', element: <OrdersToPick /> },
-      { path: 'picking-wms', label: '🌊 Lotes, zonas e ondas', element: <WmsPicking /> },
       { path: 'picking', label: '🛒 Folhas de picking', to: '/logistica/picking' },
     ],
   },
