@@ -76,6 +76,8 @@ export interface PurchaseInput {
   originId?: string | null;
   /** VNC: retira a mercadoria do stock (devolução). Por omissão: sim. */
   returnStock?: boolean;
+  /** Devolução a fornecedor de mercadoria decidida na logística inversa (devolução de cliente / danificada) */
+  wmsReturnId?: string;
   /** VFR: pagamento no ato */
   paymentMethod?: string;
   accountId?: string | null;
@@ -226,6 +228,15 @@ export class PurchasesService {
   }
 
   /** Dados para criar um documento a partir de outro (encomenda → receção/fatura, receção → fatura, fatura → NC). */
+  async returnHint(companyId: string, productId: string) {
+    const r = await this.db.execute(sql`
+      select coalesce(p.supplier_id, (select d.supplier_id from purchase_lines l join purchase_documents d on d.id = l.document_id
+          where l.product_id = p.id and d.company_id = ${companyId} and d.status <> 'A' and d.document_type in ('VFT', 'VGR') order by d.date desc limit 1)) "supplierId",
+        coalesce(t.percentage, 0) "taxPercentage"
+      from products p left join tax_rates t on t.id = p.tax_rate_id where p.company_id = ${companyId} and p.id = ${productId}`);
+    return r.rows[0] ?? { supplierId: null, taxPercentage: 0 };
+  }
+
   /** Documentos do fornecedor com mercadoria que se pode devolver: faturas (e receções ainda por faturar), mais recentes primeiro */
   async returnable(companyId: string, supplierId: string, productId?: string) {
     if (productId && !/^[0-9a-f-]{36}$/i.test(productId)) throw bad('Artigo inválido');
@@ -468,6 +479,12 @@ export class PurchasesService {
           differenceNote: l.note,
         })),
       );
+      if (input.wmsReturnId) {
+        if (input.documentType !== 'VDF') throw bad('Só a devolução a fornecedor se liga a uma devolução da logística');
+        const linked = await tx.execute(sql`update wms_returns set purchase_document_id = ${doc.id}
+          where company_id = ${ctx.companyId} and id = ${input.wmsReturnId} and status <> 'ANULADA' and purchase_document_id is null returning id`);
+        if (!linked.rows.length) throw bad('Essa devolução já tem devolução ao fornecedor');
+      }
 
       // Guia de transporte / fatura digitalizada
       if (input.file?.data) {

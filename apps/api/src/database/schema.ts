@@ -3238,12 +3238,28 @@ export const wmsReturns = pgTable(
     customerId: uuid('customer_id'),
     supplierId: uuid('supplier_id'),
     documentId: uuid('document_id'),
+    /** Nota de crédito ao cliente emitida por esta devolução */
+    creditDocumentId: uuid('credit_document_id'),
+    /** Devolução ao fornecedor (VDF) criada a partir desta devolução */
+    purchaseDocumentId: uuid('purchase_document_id'),
     date: date('date').notNull(),
     /** ABERTA, INSPECAO, FECHADA, ANULADA */
     status: varchar('status', { length: 10 }).notNull().default('ABERTA'),
     reason: varchar('reason', { length: 120 }).notNull().default(''),
     lines: jsonb('lines')
-      .$type<Array<{ productId: string; lotId?: string | null; quantity: string; condition: string; decision: string; done?: boolean; value?: number; binId?: string | null }>>()
+      .$type<
+        Array<{
+          productId: string;
+          lotId?: string | null;
+          quantity: string;
+          condition: string;
+          decision: string;
+          done?: boolean;
+          value?: number;
+          binId?: string | null;
+          originLineId?: string | null;
+        }>
+      >()
       .notNull()
       .default([]),
     notes: text('notes').notNull().default(''),

@@ -29,6 +29,8 @@ class ReturnLineDto {
   @IsIn(CONDITIONS as unknown as string[]) condition: string;
   @IsOptional() @IsIn(DECISIONS as unknown as string[]) decision?: string;
   @IsOptional() @IsUUID() binId?: string | null;
+  /** Devolução de cliente: linha da fatura de onde vem o artigo */
+  @IsOptional() @IsUUID() originLineId?: string | null;
 }
 class ReturnDto {
   @IsIn(['CLIENTE', 'FORNECEDOR', 'DANO']) kind: string;
@@ -62,18 +64,21 @@ export class WmsReturnsService {
   async list(companyId: string, kind?: string) {
     return this.core.rows(sql`
       select r.id, r.number, r.kind, r.status, r.date, r.reason, r.notes, r.created_at "createdAt", r.closed_at "closedAt", w.code warehouse,
-        c.name customer, s.name supplier, d.full_number document, jsonb_array_length(r.lines) lines,
+        c.name customer, s.name supplier, d.full_number document, r.document_id "documentId", nc.full_number "creditNumber", r.credit_document_id "creditDocumentId",
+        pd.full_number "purchaseNumber", r.purchase_document_id "purchaseDocumentId",
+        exists (select 1 from jsonb_array_elements(r.lines) x where x->>'decision' = 'DEVOLVER_FORNECEDOR') "toSupplier", jsonb_array_length(r.lines) lines,
         (select coalesce(sum((x->>'quantity')::numeric), 0)::float from jsonb_array_elements(r.lines) x) quantity,
         (select coalesce(sum((x->>'value')::numeric), 0)::float from jsonb_array_elements(r.lines) x) value
       from wms_returns r join warehouses w on w.id = r.warehouse_id left join customers c on c.id = r.customer_id left join suppliers s on s.id = r.supplier_id
-      left join documents d on d.id = r.document_id
+      left join documents d on d.id = r.document_id left join documents nc on nc.id = r.credit_document_id left join purchase_documents pd on pd.id = r.purchase_document_id
       where r.company_id = ${companyId} ${kind ? sql`and r.kind = ${kind}` : sql``} order by r.number desc limit 300`);
   }
 
   async get(companyId: string, id: string) {
-    const [r] = await this.core.rows(sql`select r.*, w.code warehouse, c.name customer, s.name supplier, d.full_number document
+    const [r] = await this.core.rows(sql`select r.*, w.code warehouse, c.name customer, s.name supplier, d.full_number document,
+        nc.full_number credit_number, pd.full_number purchase_number
       from wms_returns r join warehouses w on w.id = r.warehouse_id left join customers c on c.id = r.customer_id left join suppliers s on s.id = r.supplier_id
-      left join documents d on d.id = r.document_id where r.company_id = ${companyId} and r.id = ${id}`);
+      left join documents d on d.id = r.document_id left join documents nc on nc.id = r.credit_document_id left join purchase_documents pd on pd.id = r.purchase_document_id where r.company_id = ${companyId} and r.id = ${id}`);
     if (!r) throw notFound('Devolução');
     const lines: Row[] = r.lines ?? [];
     const ids = [...new Set(lines.map((l) => l.productId))];
@@ -107,6 +112,12 @@ export class WmsReturnsService {
       customer: r.customer,
       supplier: r.supplier,
       document: r.document,
+      documentId: r.document_id,
+      customerId: r.customer_id,
+      creditDocumentId: r.credit_document_id,
+      creditNumber: r.credit_number,
+      purchaseDocumentId: r.purchase_document_id,
+      purchaseNumber: r.purchase_number,
       reason: r.reason,
       notes: r.notes,
       lines: lines.map((l, i) => ({
@@ -125,8 +136,29 @@ export class WmsReturnsService {
   }
 
   async create(ctx: CompanyContext, user: AuthUser, dto: ReturnDto) {
-    if (dto.kind === 'CLIENTE' && !dto.customerId && !dto.documentId) throw bad('Indique o cliente ou o documento');
-    if (dto.kind === 'FORNECEDOR' && !dto.supplierId) throw bad('Indique o fornecedor');
+    // devolução a fornecedor: é sempre o documento de devolução (VDF) que tira do stock e fica por creditar
+    if (dto.kind === 'FORNECEDOR') throw bad('As devoluções a fornecedores registam-se com o documento de devolução (botão «+ Devolução»)');
+    if (dto.kind === 'CLIENTE') {
+      if (!dto.documentId) throw bad('Escolha a fatura do cliente de onde vem a mercadoria');
+      const [inv] = await this.core.rows(sql`select customer_id, document_type t, status from documents where company_id = ${ctx.companyId} and id = ${dto.documentId}`);
+      if (!inv || !['FT', 'FS', 'FR'].includes(inv.t) || inv.status === 'A') throw bad('A devolução tem de partir de uma fatura válida do cliente');
+      dto.customerId = inv.customer_id;
+      // não se devolve mais do que foi faturado (menos o que já foi creditado ou devolvido)
+      const left = await this.core.rows(sql`
+        select l.product_id, sum(l.quantity * l.unit_factor)::float q from document_lines l where l.document_id = ${dto.documentId} group by 1`);
+      const used = await this.core.rows(sql`
+        select x->>'productId' product_id, sum((x->>'quantity')::numeric)::float q from wms_returns r, jsonb_array_elements(r.lines) x
+        where r.company_id = ${ctx.companyId} and r.document_id = ${dto.documentId} and r.status <> 'ANULADA' group by 1`);
+      const credited = await this.core.rows(sql`
+        select l.product_id, sum(l.quantity * l.unit_factor)::float q from documents d join document_lines l on l.document_id = d.id
+        where d.company_id = ${ctx.companyId} and d.origin_document_id = ${dto.documentId} and d.document_type = 'NC' and d.status <> 'A'
+          and not exists (select 1 from wms_returns r where r.credit_document_id = d.id) group by 1`);
+      const lm = new Map(left.map((x) => [x.product_id, num(x.q)]));
+      for (const u of [...used, ...credited]) lm.set(u.product_id, (lm.get(u.product_id) ?? 0) - num(u.q));
+      const want = new Map<string, number>();
+      for (const l of dto.lines) want.set(l.productId, (want.get(l.productId) ?? 0) + num(l.quantity));
+      for (const [pid, q] of want) if (q > (lm.get(pid) ?? 0) + 1e-9) throw bad('Há artigos com quantidade superior à que falta devolver desta fatura');
+    }
     for (const l of dto.lines) if (dec(l.quantity).lte(0)) throw bad('As quantidades têm de ser positivas');
     if (dto.kind === 'DANO' && dto.lines.some((l) => !l.binId)) throw bad('Indique a posição de cada artigo danificado');
     await this.core.sync(ctx.companyId);
@@ -148,6 +180,7 @@ export class WmsReturnsService {
         condition: l.condition,
         decision: l.decision || (dto.kind === 'FORNECEDOR' ? 'DEVOLVER_FORNECEDOR' : l.condition === 'BOM' ? 'REINTEGRAR' : ''),
         binId: l.binId ?? null,
+        originLineId: l.originLineId ?? null,
         value: r2(num(l.quantity) * (cm.get(l.productId) ?? 0)),
         done: false,
       }));
@@ -155,7 +188,8 @@ export class WmsReturnsService {
       if (dto.kind === 'CLIENTE') {
         const dev = await this.core.specialBin(tx, ctx.companyId, dto.warehouseId, 'DEV');
         for (const l of lines) {
-          if (dto.postStock !== false) {
+          // a mercadoria entra no stock só aqui; a nota de crédito desta devolução já não mexe no stock
+          if (dto.postStock !== false || dto.documentId) {
             await this.inventory.applyMovement(tx, {
               companyId: ctx.companyId,
               productId: l.productId,
@@ -271,13 +305,21 @@ export class WmsReturnsService {
               );
             l.binId = target.binId;
           }
-        } else if (l.decision === 'QUARENTENA') {
+        } else if (l.decision === 'QUARENTENA' || l.decision === 'DEVOLVER_FORNECEDOR') {
+          // a devolver ao fornecedor: fica isolada na quarentena até sair com o documento de devolução (VDF)
           for (const s of sources)
             if (s.binId !== qua.id)
               await this.core.move(
                 ctx.companyId,
                 user,
-                { ...s, productId: l.productId, toBinId: qua.id, fromBinId: s.binId, kind: 'QUARENTENA', reference: `Quarentena (${ref})` },
+                {
+                  ...s,
+                  productId: l.productId,
+                  toBinId: qua.id,
+                  fromBinId: s.binId,
+                  kind: 'QUARENTENA',
+                  reference: `${l.decision === 'QUARENTENA' ? 'Quarentena' : 'A devolver ao fornecedor'} (${ref})`,
+                },
                 tx,
               );
           l.binId = qua.id;

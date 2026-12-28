@@ -60,6 +60,7 @@ const DockPlan = lazyNamed(mOut, 'DockPlan');
 const mRet = () => import('./Returns');
 const ReturnsList = lazyNamed(mRet, 'ReturnsList');
 const DamagedStock = lazyNamed(mRet, 'DamagedStock');
+const PurchaseList = lazyNamed(() => import('../Purchases'), 'PurchaseList');
 const LossesBreakage = lazyNamed(mRet, 'LossesBreakage');
 const WriteOffs = lazyNamed(mRet, 'WriteOffs');
 const mRes = () => import('./Resources');
@@ -248,7 +249,18 @@ export const LOGISTICS: Group[] = [
     label: '↩️ Logística inversa',
     items: [
       { path: 'devolucoes-clientes', label: '↩️ Devoluções de clientes', element: <ReturnsList key="c" kind="CLIENTE" /> },
-      { path: 'devolucoes-fornecedores', label: '↪️ Devoluções a fornecedores', element: <ReturnsList key="f" kind="FORNECEDOR" /> },
+      {
+        path: 'devolucoes-fornecedores',
+        label: '↪️ Devoluções a fornecedores',
+        element: (
+          <PurchaseList
+            fixedType="VDF"
+            key="VDF"
+            title="↪️ Devoluções a fornecedores"
+            sub="O mesmo documento de Compras: a mercadoria sai do stock (primeiro a que está na quarentena) e fica por creditar até chegar a nota de crédito do fornecedor."
+          />
+        ),
+      },
       { path: 'danificados', label: '💥 Danificados e reintegração', element: <DamagedStock /> },
       { path: 'quebras', label: '📉 Quebras e perdas', element: <LossesBreakage /> },
       { path: 'abates', label: '🗑️ Abates', element: <WriteOffs /> },

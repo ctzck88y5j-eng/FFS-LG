@@ -50,6 +50,7 @@ class PurchaseDto {
   @IsOptional() @IsUUID() warehouseId?: string | null;
   @IsOptional() @IsUUID() originId?: string | null;
   @IsOptional() @IsBoolean() returnStock?: boolean;
+  @IsOptional() @IsUUID() wmsReturnId?: string;
   @IsOptional() @IsIn(Object.keys(PAYMENT_METHODS)) paymentMethod?: string;
   @IsOptional() @IsUUID() accountId?: string | null;
   @IsOptional() @IsString() notes?: string;
@@ -122,6 +123,10 @@ export class PurchasesController {
     @Query('to') to?: string,
   ) {
     return this.svc.statement(c.companyId, supplierId, from || undefined, to || undefined);
+  }
+  /** Para devolver um artigo: fornecedor habitual (ou o da última compra) e taxa de IVA */
+  @Get('return-hint/:productId') returnHint(@Company() c: CompanyContext, @Param('productId', ParseUUIDPipe) productId: string) {
+    return this.svc.returnHint(c.companyId, productId);
   }
   /** Faturas e receções do fornecedor de onde se pode devolver (com o preço de compra do artigo, se indicado) */
   @Get('returnable/:supplierId') returnable(@Company() c: CompanyContext, @Param('supplierId', ParseUUIDPipe) supplierId: string, @Query('productId') productId?: string) {

@@ -401,6 +401,8 @@ type PLine = {
   note?: string;
   /** Devolução: fatura de onde vem o preço de compra */
   buyRef?: string;
+  /** Devolução vinda da logística: falta ir buscar o preço ao fornecedor escolhido */
+  needPrice?: boolean;
 };
 const REASONS = ['Partida', 'Em falta', 'A mais', 'Recusada', 'Outro'];
 /** Há diferença entre a guia e o que foi recebido? */
@@ -456,6 +458,7 @@ export function PurchaseForm() {
   const [accountId, setAccountId] = useState('');
   const [notes, setNotes] = useState('');
   const [origin, setOrigin] = useState<{ id: string; fullNumber: string } | null>(null);
+  const [wmsReturn, setWmsReturn] = useState<{ id: string; number: number } | null>(null);
   const [lines, setLines] = useState<PLine[]>([emptyPLine()]);
   const [scan, setScan] = useState<ReadResult | null>(null);
   const [scanning, setScanning] = useState('');
@@ -566,7 +569,57 @@ export function PurchaseForm() {
     if (sid) get(`/suppliers/${sid}`).then(setSupplier);
     const from = params.get('from');
     if (from) loadOrigin(from).catch(() => {});
+    // devolução ao fornecedor decidida na inspeção de uma devolução (logística inversa)
+    const dev = params.get('devolucao');
+    if (dev && type === 'VDF')
+      run(async () => {
+        const r = await get<any>(`/wms/returns/${dev}`);
+        const ls = r.lines.filter((l: any) => l.decision === 'DEVOLVER_FORNECEDOR');
+        const prods = await Promise.all(ls.map((l: any) => get<any>(`/products/${l.productId}`)));
+        const hints = await Promise.all(ls.map((l: any) => get<any>(`/purchases/return-hint/${l.productId}`).catch(() => ({}))));
+        setWmsReturn({ id: r.id, number: r.number });
+        if (r.warehouseId) setWarehouseId(r.warehouseId);
+        setNotes(`Devolução n.º ${r.number}${r.reason ? ` · ${r.reason}` : ''}`);
+        const sup = hints.find((h) => h.supplierId)?.supplierId;
+        if (sup) setSupplier(await get(`/suppliers/${sup}`));
+        setLines([
+          ...ls.map((l: any, i: number) => ({
+            ...emptyPLine(),
+            product: prods[i] as ProductRef,
+            productId: l.productId,
+            description: prods[i].description,
+            unit: prods[i].unit,
+            quantity: String(Number(l.quantity)),
+            unitCost: String(Number(prods[i].lastCost ?? 0)),
+            taxPercentage: String(Number(hints[i].taxPercentage ?? 0)),
+            needPrice: true,
+          })),
+        ]);
+      });
   }, []); // eslint-disable-line
+  // preço de compra da última fatura do fornecedor para as linhas vindas da devolução
+  useEffect(() => {
+    if (type !== 'VDF' || !supplier || origin) return;
+    const todo = lines.filter((l) => l.needPrice && l.productId);
+    if (!todo.length) return;
+    todo.forEach((l) =>
+      get<any[]>(`/purchases/returnable/${supplier.id}?productId=${l.productId}`)
+        .then((rs) => {
+          const r = rs.find((x) => x.documentType !== 'VGR') ?? rs[0];
+          const full = l.product as any;
+          if (!r) return setLine(l.key, { needPrice: false, buyRef: 'sem compras deste artigo a este fornecedor' });
+          const cost = (Number(r.unitCost) / factorOf(full, r.unit || full?.unit)) * factorOf(full, l.unit || full?.unit);
+          setLine(l.key, {
+            needPrice: false,
+            unitCost: String(+cost.toFixed(4)),
+            discountPct: String(Number(r.discountPct)),
+            taxPercentage: String(Number(r.taxPercentage)),
+            buyRef: `${r.fullNumber}${r.supplierReference ? ` · fatura ${r.supplierReference}` : ''} · ${dmy(r.date)}`,
+          });
+        })
+        .catch(() => setLine(l.key, { needPrice: false })),
+    );
+  }, [supplier?.id, lines.length]); // eslint-disable-line
 
   const readInvoice = (file: File) =>
     run(async () => {
@@ -703,6 +756,7 @@ export function PurchaseForm() {
       expectedDate: type === 'ECF' && dueDate ? dueDate : undefined,
       warehouseId: warehouseId || undefined,
       originId: origin?.id,
+      wmsReturnId: wmsReturn?.id,
       returnStock: type === 'VNC' ? returnStock : undefined,
       paymentMethod: type === 'VFR' ? payMethod : undefined,
       accountId: type === 'VFR' && accountId ? accountId : undefined,

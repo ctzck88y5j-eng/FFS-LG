@@ -196,7 +196,9 @@ export function DocumentForm() {
   const [notes, setNotes] = useState('');
   const [customerOrderRef, setCustomerOrderRef] = useState('');
   const [dueDate, setDueDate] = useState('');
-  const [returnToStock, setReturnToStock] = useState(true);
+  const [returnToStock, setReturnToStock] = useState(false);
+  /** Nota de crédito de uma devolução registada (logística inversa): só o devolvido, sem mexer no stock */
+  const [wmsReturn, setWmsReturn] = useState<{ id: string; number: number } | null>(null);
   // NC a partir de uma guia de devolução do cliente (o stock já entrou com a guia)
   const [sourceGuide, setSourceGuide] = useState<{ id: string; fullNumber: string } | null>(null);
   const [origin, setOrigin] = useState<{ id: string; fullNumber: string } | null>(null);
@@ -279,6 +281,28 @@ export function DocumentForm() {
         setReason(tpl.reason ?? '');
       }
       if (type === 'GD') setGdFrom(tpl.supplierId ? 'S' : 'C');
+      const devId = params.get('devolucao');
+      if (devId && type === 'NC') {
+        const dev = await get<any>(`/wms/returns/${devId}`);
+        // quantidades devolvidas (unidade base) por linha da fatura → unidade da linha da nota de crédito
+        const back = new Map<string, number>();
+        for (const l of dev.lines) {
+          const k = l.originLineId || l.productId;
+          back.set(k, (back.get(k) ?? 0) + Number(l.quantity));
+        }
+        const ls = linesFromTemplate(tpl, src)
+          .map((l, i) => {
+            const t = tpl.lines[i];
+            const q = back.get(l.originLineId ?? '') ?? (dev.lines.some((x: any) => x.originLineId) ? 0 : (back.get(l.productId) ?? 0));
+            return { ...l, quantity: String(+(q / Number(t.unitFactor || 1)).toFixed(4)) };
+          })
+          .filter((l) => Number(l.quantity) > 0);
+        setWmsReturn({ id: dev.id, number: dev.number });
+        setReturnToStock(false);
+        setReason(`Devolução de mercadoria (devolução n.º ${dev.number}${dev.reason ? ` · ${dev.reason}` : ''})`);
+        setLines(ls);
+        return;
+      }
       setLines(linesFromTemplate(tpl, src));
     })().catch(() => {});
   }, []); // eslint-disable-line
@@ -450,7 +474,8 @@ export function DocumentForm() {
       notes: notes || undefined,
       customerOrderRef: customerOrderRef.trim() || undefined,
       dueDate: ['FT', 'ND'].includes(type) && dueDate ? dueDate : undefined,
-      returnToStock: type === 'NC' ? returnToStock && !sourceGuide : undefined,
+      returnToStock: type === 'NC' ? returnToStock && !sourceGuide && !wmsReturn : undefined,
+      wmsReturnId: wmsReturn?.id,
       sourceGuideId: type === 'NC' ? sourceGuide?.id : undefined,
       lines: calc.map((l) => ({
         productId: l.productId,
@@ -741,10 +766,22 @@ export function DocumentForm() {
               Nota de crédito da guia de devolução <strong>{sourceGuide.fullNumber}</strong>: a mercadoria já entrou em stock com a guia, por isso não volta a entrar.
             </p>
           )}
-          {type === 'NC' && !sourceGuide && (
-            <label className="field check">
-              <input type="checkbox" checked={returnToStock} onChange={(e) => setReturnToStock(e.target.checked)} /> Devolver as quantidades ao stock
-            </label>
+          {type === 'NC' && wmsReturn && (
+            <p className="muted small span-2">
+              Nota de crédito da devolução n.º <strong>{wmsReturn.number}</strong>: só os artigos devolvidos. A mercadoria já entrou no stock quando a devolução foi registada, por
+              isso não volta a entrar.
+            </p>
+          )}
+          {type === 'NC' && !sourceGuide && !wmsReturn && (
+            <div className="span-2">
+              <label className="field check">
+                <input type="checkbox" checked={returnToStock} onChange={(e) => setReturnToStock(e.target.checked)} /> Devolver as quantidades ao stock (sem inspeção)
+              </label>
+              <div className="muted small">
+                Se o cliente devolveu mercadoria, registe primeiro a <Link to="/vendas/devolucoes">devolução de cliente</Link>: entra na zona de devoluções para inspeção e a nota
+                de crédito cria-se a partir dela.
+              </div>
+            </div>
           )}
         </div>
       </div>

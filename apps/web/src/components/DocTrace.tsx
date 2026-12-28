@@ -5,7 +5,7 @@ import { get, openFile } from '../lib/api';
 import { dmy, DOC_NAMES, eur, STATUS } from '../lib/format';
 import { useAction } from './ui';
 
-export type TraceKind = 'doc' | 'pdoc' | 'receipt' | 'spay' | 'picking' | 'treasury' | 'journal' | 'asset';
+export type TraceKind = 'doc' | 'pdoc' | 'receipt' | 'spay' | 'picking' | 'treasury' | 'journal' | 'asset' | 'ret';
 
 type Acc = { journal: string; ref: string; account: string; name: string; debit: number; credit: number };
 type TNode = {
@@ -29,8 +29,20 @@ const NAMES: Record<string, string> = {
   TES: 'Movimento de tesouraria',
   LAN: 'Lançamento contabilístico',
   IMO: 'Imobilizado',
+  DEV: 'Devolução (entrada e inspeção)',
 };
-const STATE: Record<string, string> = { ...STATUS, OPEN: 'Em preparação', DONE: 'Concluído', CANCELLED: 'Cancelado', RECONCILIADO: 'Reconciliado', ABATIDO: 'Abatido' };
+const STATE: Record<string, string> = {
+  ...STATUS,
+  OPEN: 'Em preparação',
+  DONE: 'Concluído',
+  CANCELLED: 'Cancelado',
+  RECONCILIADO: 'Reconciliado',
+  ABATIDO: 'Abatido',
+  ABERTA: 'Aberta',
+  INSPECAO: 'Em inspeção',
+  FECHADA: 'Fechada',
+  ANULADA: 'Anulada',
+};
 const JOURNALS: Record<string, string> = { VND: 'Vendas', CMP: 'Compras', CXB: 'Caixa e bancos', OPD: 'Operações diversas', SAL: 'Salários', ABE: 'Abertura' };
 
 /** Caminho da ficha de cada nó (ou null quando só há PDF / lista) */
@@ -50,6 +62,8 @@ function href(n: TNode): string | null {
       return '/financeiro/contabilidade/lancamentos';
     case 'asset':
       return '/financeiro/ativos/imobilizado';
+    case 'ret':
+      return '/logistica/devolucoes-clientes';
     default:
       return null;
   }
@@ -80,7 +94,9 @@ function NodeRow({ n, current }: { n: TNode; current?: boolean }) {
             label
           )}
           <span className="muted small"> {NAMES[n.type] ?? ''}</span>
-          {n.status && n.status !== 'N' && <span className={`badge ${n.status === 'A' || n.status === 'CANCELLED' ? 'red' : ''}`}>{STATE[n.status] ?? n.status}</span>}
+          {n.status && n.status !== 'N' && (
+            <span className={`badge ${n.status === 'A' || n.status === 'CANCELLED' || n.status === 'ANULADA' ? 'red' : ''}`}>{STATE[n.status] ?? n.status}</span>
+          )}
         </div>
         <div className="trace-meta small">
           {n.date && <span>{dmy(n.date)}</span>}

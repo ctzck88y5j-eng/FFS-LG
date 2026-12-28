@@ -114,6 +114,8 @@ export interface IssueDocumentInput {
   toWarehouseId?: string | null;
   /** Uso interno (correções): não movimenta stock (ex.: fatura de substituição de uma fatura feita a partir de guia) */
   noStock?: boolean;
+  /** Nota de crédito de uma devolução registada (logística inversa): a mercadoria já entrou, não mexe no stock */
+  wmsReturnId?: string;
   lines: IssueLineInput[];
 }
 
@@ -288,6 +290,10 @@ export class DocumentsService {
     const rules = !!rights && ['FT', 'FS', 'FR', 'ND', 'OR', 'NE'].includes(input.documentType);
     if (!info) throw bad('Tipo de documento inválido');
     if (!input.lines?.length) throw bad('O documento tem de ter pelo menos uma linha');
+    if (input.wmsReturnId) {
+      if (input.documentType !== 'NC') throw bad('Uma devolução de cliente só dá origem a uma nota de crédito');
+      input = { ...input, returnToStock: false };
+    }
 
     return withTx(this.db, outer, async (tx) => {
       const [company] = await tx.select().from(companies).where(eq(companies.id, ctx.companyId));
@@ -762,6 +768,12 @@ export class DocumentsService {
           createdBy: user.id,
         })
         .returning();
+      if (input.wmsReturnId) {
+        const linked = await tx.execute(sql`update wms_returns set credit_document_id = ${doc.id}
+          where company_id = ${ctx.companyId} and id = ${input.wmsReturnId} and kind = 'CLIENTE' and status <> 'ANULADA'
+            and credit_document_id is null and document_id = ${input.originDocumentId ?? null} returning id`);
+        if (!linked.rows.length) throw bad('A devolução não é desta fatura ou já tem nota de crédito');
+      }
 
       await tx.insert(documentLines).values(
         prepared.map((l, i) => ({
@@ -1039,6 +1051,7 @@ export class DocumentsService {
             productId: l.productId,
             productCode: l.productCode,
             unit: l.unit,
+            unitFactor: String(l.unitFactor ?? 1),
             description: l.description,
             quantity: isCredit
               ? dec(l.quantity)

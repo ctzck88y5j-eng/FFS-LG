@@ -217,7 +217,16 @@ export class WmsCore {
    * Escolhe de onde sai uma quantidade, pela regra de rotação.
    * Primeiro posições vendáveis (sem bloqueio, fora da quarentena, lote liberado); depois o resto (o stock saiu mesmo).
    */
-  async allocate(tx: Tx, companyId: string, productId: string, warehouseId: string, quantity: Decimal.Value, rotation?: string, exclude: string[] = []): Promise<Pick[]> {
+  async allocate(
+    tx: Tx,
+    companyId: string,
+    productId: string,
+    warehouseId: string,
+    quantity: Decimal.Value,
+    rotation?: string,
+    exclude: string[] = [],
+    heldFirst = false,
+  ): Promise<Pick[]> {
     const s = await this.settings(companyId, tx);
     const [{ rot }] = await this.rows<{ rot: string }>(sql`select coalesce(nullif(rotation, ''), ${s.rules.rotation}) rot from products where id = ${productId}`, tx);
     const rule = rotation || rot;
@@ -233,7 +242,7 @@ export class WmsCore {
             (z.type = 'PICKING') picking, (z.type = 'RECECAO') rec
           from wms_bin_stock bs join wms_bins b on b.id = bs.bin_id left join wms_zones z on z.id = b.zone_id left join wms_lots l on l.id = bs.lot_id
           where bs.company_id = ${companyId} and bs.product_id = ${productId} and bs.warehouse_id = ${warehouseId} and bs.quantity > 0
-          order by held, ${order}, picking desc, rec`,
+          order by held ${sql.raw(heldFirst ? 'desc' : 'asc')}, ${order}, picking desc, rec`,
       tx,
     );
     let left = dec(quantity);
@@ -342,7 +351,8 @@ export class WmsCore {
             stockMovementId: m.id,
           });
         } else if (m.q < 0) {
-          const picks = await this.allocate(tx, companyId, m.product_id, m.warehouse_id, -m.q);
+          // devolução a fornecedor: sai primeiro o que está isolado (quarentena / devoluções)
+          const picks = await this.allocate(tx, companyId, m.product_id, m.warehouse_id, -m.q, undefined, [], m.type === 'PRET');
           await this.consume(tx, picks);
           for (const p of picks)
             await this.logMove(tx, {

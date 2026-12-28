@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Navigate, Route, useLocation } from 'react-router-dom';
 import { PageHead } from '../../components/ui';
 import { lazyNamed } from '../../lib/lazy';
+const ReturnsList = lazyNamed(() => import('../logistics/Returns'), 'ReturnsList');
 
 const mSalesAnalytics = () => import('../analytics/SalesAnalytics');
 const SalesAnalytics = lazyNamed(mSalesAnalytics, 'SalesAnalytics');
@@ -156,7 +157,7 @@ export const SALES: Group[] = [
   {
     label: '↩️ Devoluções e reclamações',
     items: [
-      { path: 'devolucoes', label: '↩️ Devoluções de clientes', element: <SalesIssues kind="RET" key="ret" /> },
+      { path: 'devolucoes', label: '↩️ Devoluções de clientes', element: <ReturnsList kind="CLIENTE" key="ret" /> },
       { path: 'devolucoes/reclamacoes', label: '📣 Reclamações', element: <SalesIssues kind="CLAIM" key="claim" /> },
       { path: 'devolucoes/nao-conformidades', label: '⚠️ Não conformidades', element: <SalesIssues kind="NC" key="nc" /> },
       { path: 'devolucoes/creditos', label: '💳 Créditos pendentes', element: <SalesCredits /> },

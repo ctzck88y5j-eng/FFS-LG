@@ -8,8 +8,8 @@ import { LedgerService } from './ledger';
  * Seguimento 360° dos documentos: de onde vem cada documento (origem) e o que nasceu dele (seguintes),
  * em vendas, compras, recebimentos, pagamentos, picking, tesouraria, imobilizado e contabilidade.
  */
-export type TraceKind = 'doc' | 'pdoc' | 'receipt' | 'spay' | 'picking' | 'treasury' | 'journal' | 'asset';
-const KINDS: TraceKind[] = ['doc', 'pdoc', 'receipt', 'spay', 'picking', 'treasury', 'journal', 'asset'];
+export type TraceKind = 'doc' | 'pdoc' | 'receipt' | 'spay' | 'picking' | 'treasury' | 'journal' | 'asset' | 'ret';
+const KINDS: TraceKind[] = ['doc', 'pdoc', 'receipt', 'spay', 'picking', 'treasury', 'journal', 'asset', 'ret'];
 
 export interface TraceNode {
   kind: TraceKind;
@@ -50,6 +50,9 @@ export class TraceService {
         from treasury_movements m join treasury_accounts a on a.id = m.account_id where m.company_id = ${c} and m.id = ${r.id}`,
       journal: sql`select 'LAN' t, journal || ' ' || number n, date::text dt, description p, (select sum(debit)::float from journal_lines where entry_id = je.id) tot, '' st from journal_entries je where company_id = ${c} and id = ${r.id}`,
       asset: sql`select 'IMO' t, code || ' · ' || description n, acquisition_date::text dt, supplier_name p, value::float tot, case when disposal_date is not null then 'ABATIDO' else '' end st from fixed_assets where company_id = ${c} and id = ${r.id}`,
+      ret: sql`select 'DEV' t, 'Devolução n.º ' || r.number n, r.date::text dt, coalesce(cu.name, su.name, '') p,
+          (select coalesce(sum((x->>'value')::numeric), 0)::float from jsonb_array_elements(r.lines) x) tot, r.status st
+        from wms_returns r left join customers cu on cu.id = r.customer_id left join suppliers su on su.id = r.supplier_id where r.company_id = ${c} and r.id = ${r.id}`,
     };
     const [x] = await this.rows(q[r.kind]);
     if (!x) return null;
@@ -67,12 +70,16 @@ export class TraceService {
           union select source_guide_id from documents where id = ${r.id} and company_id = ${c}
           union select o.document_id from document_lines l join document_lines o on o.id = l.origin_line_id where l.document_id = ${r.id}`),
       );
+      add('ret', await this.rows(sql`select id from wms_returns where company_id = ${c} and credit_document_id = ${r.id}`));
+    } else if (r.kind === 'ret') {
+      add('doc', await this.rows(sql`select document_id id from wms_returns where company_id = ${c} and id = ${r.id}`));
     } else if (r.kind === 'pdoc') {
       add(
         'pdoc',
         await this.rows(sql`select origin_id id from purchase_documents where id = ${r.id} and company_id = ${c}
           union select o.document_id from purchase_lines l join purchase_lines o on o.id = l.origin_line_id where l.document_id = ${r.id}`),
       );
+      add('ret', await this.rows(sql`select id from wms_returns where company_id = ${c} and purchase_document_id = ${r.id}`));
     } else if (r.kind === 'receipt') {
       add('doc', await this.rows(sql`select distinct document_id id from receipt_lines where receipt_id = ${r.id}`));
     } else if (r.kind === 'spay') {
@@ -103,6 +110,7 @@ export class TraceService {
       );
       add('receipt', await this.rows(sql`select distinct receipt_id id from receipt_lines where document_id = ${r.id}`));
       add('picking', await this.rows(sql`select picking_id id from picking_list_orders where document_id = ${r.id}`));
+      add('ret', await this.rows(sql`select id from wms_returns where company_id = ${c} and document_id = ${r.id}`));
       add('treasury', await this.rows(sql`select id from treasury_movements where company_id = ${c} and origin_type = 'SALE' and origin_id = ${r.id}`));
     } else if (r.kind === 'pdoc') {
       add(
@@ -112,6 +120,9 @@ export class TraceService {
       );
       add('spay', await this.rows(sql`select distinct payment_id id from supplier_payment_lines where document_id = ${r.id}`));
       add('asset', await this.rows(sql`select id from fixed_assets where company_id = ${c} and purchase_document_id = ${r.id}`));
+    } else if (r.kind === 'ret') {
+      add('doc', await this.rows(sql`select credit_document_id id from wms_returns where company_id = ${c} and id = ${r.id}`));
+      add('pdoc', await this.rows(sql`select purchase_document_id id from wms_returns where company_id = ${c} and id = ${r.id}`));
     } else if (r.kind === 'receipt') {
       add('treasury', await this.rows(sql`select id from treasury_movements where company_id = ${c} and origin_type = 'RECEIPT' and origin_id = ${r.id}`));
     } else if (r.kind === 'spay') {

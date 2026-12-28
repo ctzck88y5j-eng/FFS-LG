@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { BarList, ColumnChart, fmtQty, Kpi, KpiGrid } from '../../components/charts';
-import { CustomerPicker, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, SupplierPicker, useAction } from '../../components/ui';
-import { post, put } from '../../lib/api';
+import { CustomerPicker, DataTable, Field, Loading, Modal, PageHead, ProductPicker, type ProductRef, useAction } from '../../components/ui';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
+import { DocTrace } from '../../components/DocTrace';
+import { get, post, put, qs } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { eur, monthName } from '../../lib/format';
+import { dmy, eur, monthName } from '../../lib/format';
 import { usePeriod } from '../finance/common';
 import { d2, hm, q2, St, useWarehouses, useWms, useWmsRefresh } from './common';
 
@@ -55,7 +58,19 @@ export function ReturnsList({ kind }: { kind: 'CLIENTE' | 'FORNECEDOR' | 'DANO' 
           { h: 'Data', r: (r: any) => d2(r.date) },
           { h: 'Estado', r: (r: any) => <St s={r.status} /> },
           { h: kind === 'FORNECEDOR' ? 'Fornecedor' : 'Cliente', r: (r: any) => r.customer ?? r.supplier ?? '' },
-          { h: 'Documento', r: (r: any) => r.document ?? '' },
+          { h: kind === 'CLIENTE' ? 'Fatura' : 'Documento', r: (r: any) => r.document ?? '' },
+          ...(kind === 'CLIENTE'
+            ? [
+                {
+                  h: 'Nota de crédito',
+                  r: (r: any) => r.creditNumber ?? (r.status !== 'ANULADA' && r.documentId ? <span className="badge orange">por emitir</span> : ''),
+                },
+              ]
+            : []),
+          {
+            h: 'Ao fornecedor',
+            r: (r: any) => r.purchaseNumber ?? (r.toSupplier && r.status === 'FECHADA' ? <span className="badge orange">por criar</span> : ''),
+          },
           { h: 'Motivo', r: (r: any) => r.reason ?? '' },
           { h: 'Armazém', r: (r: any) => r.warehouse },
           { h: 'Linhas', r: (r: any) => r.lines, num: true },
@@ -71,16 +86,61 @@ export function ReturnsList({ kind }: { kind: 'CLIENTE' | 'FORNECEDOR' | 'DANO' 
 
 function NewReturn({ kind, onClose, onCreated }: { kind: string; onClose: () => void; onCreated: (id: string) => void }) {
   const whs = useWarehouses();
-  const [f, setF] = useState<any>({ warehouseId: '', customer: null, supplier: null, reason: '', notes: '', postStock: true });
-  const [lines, setLines] = useState<Array<{ product: ProductRef | null; quantity: string; condition: string; decision: string }>>([
-    { product: null, quantity: '', condition: kind === 'DANO' ? 'DANIFICADO' : 'BOM', decision: '' },
-  ]);
+  const [f, setF] = useState<any>({ warehouseId: '', customer: null, invoiceId: '', reason: '', notes: '' });
+  type L = {
+    product: ProductRef | null;
+    productId?: string;
+    code?: string;
+    description?: string;
+    unit?: string;
+    max?: number;
+    originLineId?: string | null;
+    quantity: string;
+    condition: string;
+    decision: string;
+  };
+  const blank = (): L => ({ product: null, quantity: '', condition: kind === 'DANO' ? 'DANIFICADO' : 'BOM', decision: '' });
+  const [lines, setLines] = useState<L[]>(kind === 'CLIENTE' ? [] : [blank()]);
   useEffect(() => {
     if (!f.warehouseId && whs[0]) setF((x: any) => ({ ...x, warehouseId: whs[0].id }));
   }, [whs, f.warehouseId]);
   const { run, busy } = useAction();
   const refresh = useWmsRefresh();
-  const ok = lines.filter((l) => l.product && Number(l.quantity.replace(',', '.')) > 0);
+  // devolução de cliente: parte sempre de uma fatura do cliente (só os artigos e quantidades que faltam devolver)
+  const { data: invoices = [] } = useQuery({
+    queryKey: ['return-invoices', f.customer?.id],
+    queryFn: () => get<any[]>('/documents' + qs({ customerId: f.customer!.id, type: 'FT,FS,FR', status: 'N' })),
+    enabled: kind === 'CLIENTE' && !!f.customer,
+  });
+  const pickInvoice = (id: string) =>
+    run(async () => {
+      setF((x: any) => ({ ...x, invoiceId: id }));
+      if (!id) return setLines([]);
+      const tpl = await get<any>(`/documents/${id}/template/NC`);
+      // só artigos com stock (os serviços não se devolvem fisicamente)
+      const ids = [...new Set<string>(tpl.lines.map((l: any) => l.productId).filter(Boolean))];
+      const prods = await Promise.all(ids.map((pid) => get<any>(`/products/${pid}`).catch(() => null)));
+      const stocked = new Set(prods.filter((x) => x?.trackStock).map((x) => x.id));
+      const ls: L[] = tpl.lines
+        .filter((l: any) => stocked.has(l.productId) && Number(l.quantity) > 0)
+        .map((l: any) => ({
+          product: null,
+          productId: l.productId,
+          code: l.productCode ?? '',
+          description: l.description,
+          unit: l.unit ?? '',
+          max: Number(l.quantity) * Number(l.unitFactor ?? 1),
+          originLineId: l.originLineId,
+          quantity: '',
+          condition: 'BOM',
+          decision: '',
+        }));
+      if (!ls.length) throw new Error('Os artigos desta fatura já foram todos devolvidos ou creditados');
+      setLines(ls);
+    });
+  const qn = (v: string) => Number(String(v).replace(',', '.'));
+  const ok = lines.filter((l) => (l.product || l.productId) && qn(l.quantity) > 0);
+  const over = lines.some((l) => l.max != null && qn(l.quantity) > l.max + 1e-9);
   const upd = (i: number, k: string, v: unknown) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
   return (
     <Modal
@@ -90,23 +150,28 @@ function NewReturn({ kind, onClose, onCreated }: { kind: string; onClose: () => 
       footer={
         <button
           className="btn primary"
-          disabled={busy || !ok.length || (kind === 'FORNECEDOR' && !f.supplier)}
+          disabled={busy || !ok.length || over || (kind === 'CLIENTE' && !f.invoiceId)}
           onClick={() =>
             run(async () => {
               const r = await post<any>('/wms/returns', {
                 kind,
                 warehouseId: f.warehouseId,
                 customerId: f.customer?.id ?? null,
-                supplierId: f.supplier?.id ?? null,
+                documentId: f.invoiceId || null,
                 reason: f.reason,
                 notes: f.notes,
-                postStock: kind === 'CLIENTE' ? f.postStock : undefined,
-                lines: ok.map((l) => ({ productId: l.product!.id, quantity: l.quantity.replace(',', '.'), condition: l.condition, decision: l.decision || undefined })),
+                lines: ok.map((l) => ({
+                  productId: l.product?.id ?? l.productId,
+                  quantity: String(qn(l.quantity)),
+                  condition: l.condition,
+                  decision: l.decision || undefined,
+                  originLineId: l.originLineId || undefined,
+                })),
               });
               refresh();
               onClose();
               onCreated(r.id);
-            }, 'Registado')
+            }, 'Registado: a mercadoria entrou na zona de devoluções')
           }
         >
           Registar
@@ -124,14 +189,27 @@ function NewReturn({ kind, onClose, onCreated }: { kind: string; onClose: () => 
           </select>
         </Field>
         {kind === 'CLIENTE' && (
-          <Field label="Cliente">
-            <CustomerPicker value={f.customer} onChange={(c) => setF({ ...f, customer: c })} />
-          </Field>
-        )}
-        {kind === 'FORNECEDOR' && (
-          <Field label="Fornecedor">
-            <SupplierPicker value={f.supplier} onChange={(s) => setF({ ...f, supplier: s })} />
-          </Field>
+          <>
+            <Field label="Cliente">
+              <CustomerPicker
+                value={f.customer}
+                onChange={(c) => {
+                  setF({ ...f, customer: c, invoiceId: '' });
+                  setLines([]);
+                }}
+              />
+            </Field>
+            <Field label="Fatura do cliente com a mercadoria" className="span-2">
+              <select value={f.invoiceId} onChange={(e) => pickInvoice(e.target.value)} disabled={!f.customer}>
+                <option value="">{f.customer ? 'Escolha a fatura' : 'Escolha primeiro o cliente'}</option>
+                {invoices.map((d: any) => (
+                  <option key={d.id} value={d.id}>
+                    {d.fullNumber} · {dmy(d.date)} · {eur(d.grossTotal)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </>
         )}
         <Field label="Motivo">
           <input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />
@@ -139,47 +217,83 @@ function NewReturn({ kind, onClose, onCreated }: { kind: string; onClose: () => 
         <Field label="Notas">
           <input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
         </Field>
-        {kind === 'CLIENTE' && (
-          <label className="field check span-2">
-            <input type="checkbox" checked={f.postStock} onChange={(e) => setF({ ...f, postStock: e.target.checked })} /> Dar entrada no stock (desmarque se a nota de crédito já
-            deu entrada)
-          </label>
-        )}
       </div>
+      {kind === 'CLIENTE' && (
+        <p className="muted small">
+          A mercadoria entra no stock agora, na zona de devoluções, para inspeção. A nota de crédito cria-se depois a partir desta devolução e já não mexe no stock.
+        </p>
+      )}
       <h4>Artigos</h4>
-      {lines.map((l, i) => (
-        <div key={i} className="form-grid" style={{ alignItems: 'end', marginBottom: 6 }}>
-          <Field label="Artigo" className="span-2">
-            <ProductPicker value={l.product} onChange={(p) => upd(i, 'product', p)} />
-          </Field>
-          <Field label="Qtd.">
-            <input inputMode="decimal" value={l.quantity} onChange={(e) => upd(i, 'quantity', e.target.value)} />
-          </Field>
-          <Field label="Estado">
-            <select value={l.condition} onChange={(e) => upd(i, 'condition', e.target.value)}>
-              {Object.entries(CONDITIONS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
+      {kind === 'CLIENTE' && !lines.length && <p className="muted">Escolha o cliente e a fatura: aparecem os artigos que se podem devolver.</p>}
+      {lines.length > 0 && (
+        <div className="table-wrap">
+          <table className="lines">
+            <thead>
+              <tr>
+                <th>Artigo</th>
+                <th className="num" style={{ width: 130 }}>
+                  Qtd.
+                </th>
+                <th style={{ width: 190 }}>Estado</th>
+                <th style={{ width: 210 }}>Decisão</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((l, i) => (
+                <tr key={i}>
+                  <td>
+                    {l.productId && !l.product ? (
+                      <span>
+                        <strong>{l.code}</strong> {l.description}
+                      </span>
+                    ) : (
+                      <ProductPicker value={l.product} onChange={(p) => upd(i, 'product', p)} />
+                    )}
+                  </td>
+                  <td>
+                    <input
+                      className="right"
+                      inputMode="decimal"
+                      value={l.quantity}
+                      placeholder="0"
+                      onChange={(e) => upd(i, 'quantity', e.target.value)}
+                      style={l.max != null && qn(l.quantity) > l.max + 1e-9 ? { borderColor: 'var(--red)' } : undefined}
+                    />
+                    {l.max != null && (
+                      <div className="muted small">
+                        máx. {fmtQty(l.max)} {l.unit ?? ''}
+                      </div>
+                    )}
+                  </td>
+                  <td>
+                    <select value={l.condition} onChange={(e) => upd(i, 'condition', e.target.value)}>
+                      {Object.entries(CONDITIONS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <select value={l.decision} onChange={(e) => upd(i, 'decision', e.target.value)}>
+                      {Object.entries(DECISIONS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                </tr>
               ))}
-            </select>
-          </Field>
-          <Field label="Decisão">
-            <select value={l.decision} onChange={(e) => upd(i, 'decision', e.target.value)}>
-              {Object.entries(DECISIONS)
-                .filter(([k]) => kind !== 'FORNECEDOR' || k === '' || k === 'DEVOLVER_FORNECEDOR')
-                .map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-            </select>
-          </Field>
+            </tbody>
+          </table>
         </div>
-      ))}
-      <button className="btn small" onClick={() => setLines([...lines, { product: null, quantity: '', condition: kind === 'DANO' ? 'DANIFICADO' : 'BOM', decision: '' }])}>
-        + artigo
-      </button>
+      )}
+      {kind !== 'CLIENTE' && (
+        <button className="btn small" onClick={() => setLines([...lines, blank()])}>
+          + artigo
+        </button>
+      )}
     </Modal>
   );
 }
@@ -284,13 +398,11 @@ function ReturnView({ id, onClose }: { id: string; onClose: () => void }) {
             r: (l: any) =>
               open ? (
                 <select value={l.decision} onChange={(e) => setLines(lines.map((x) => (x === l ? { ...x, decision: e.target.value } : x)))}>
-                  {Object.entries(DECISIONS)
-                    .filter(([k]) => r.kind !== 'FORNECEDOR' || k === '' || k === 'DEVOLVER_FORNECEDOR')
-                    .map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
+                  {Object.entries(DECISIONS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
                 </select>
               ) : (
                 (DECISIONS[l.decision] ?? l.decision)
@@ -298,7 +410,43 @@ function ReturnView({ id, onClose }: { id: string; onClose: () => void }) {
           },
         ]}
       />
+      <ReturnFollowUp r={r} />
+      <DocTrace kind="ret" id={r.id} />
     </Modal>
+  );
+}
+
+/** Seguimento da devolução: nota de crédito ao cliente e devolução ao fornecedor (um só caminho, em qualquer menu) */
+function ReturnFollowUp({ r }: { r: any }) {
+  const nav = useNavigate();
+  const toSupplier = r.lines.some((l: any) => l.decision === 'DEVOLVER_FORNECEDOR');
+  if (r.status === 'ANULADA') return null;
+  return (
+    <div className="row mt" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      {r.kind === 'CLIENTE' &&
+        r.documentId &&
+        (r.creditDocumentId ? (
+          <span>
+            Nota de crédito: <Link to={`/vendas/documentos/${r.creditDocumentId}`}>{r.creditNumber}</Link>
+          </span>
+        ) : (
+          <button className="btn primary" onClick={() => nav(`/vendas/novo?type=NC&from=${r.documentId}&devolucao=${r.id}`)}>
+            🧾 Criar nota de crédito ao cliente
+          </button>
+        ))}
+      {toSupplier &&
+        (r.purchaseDocumentId ? (
+          <span>
+            Devolução ao fornecedor: <Link to={`/compras/documentos/${r.purchaseDocumentId}`}>{r.purchaseNumber}</Link>
+          </span>
+        ) : r.status === 'FECHADA' ? (
+          <button className="btn" onClick={() => nav(`/compras/novo?type=VDF&devolucao=${r.id}`)}>
+            ↪️ Criar devolução ao fornecedor
+          </button>
+        ) : (
+          <span className="muted small">Depois de processar, os artigos a devolver ao fornecedor ficam na quarentena até criar a devolução ao fornecedor.</span>
+        ))}
+    </div>
   );
 }
 
