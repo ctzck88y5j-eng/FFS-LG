@@ -193,12 +193,23 @@ export class PickingService {
       const k = `${r.customerId}|${r.siteId}`;
       if (!info.has(k)) info.set(k, await customerDelivery(this.db, r.customerId, r.siteId));
     }
+    // encomendas que voltaram do picking com faltas: só o que ficou por satisfazer, com o stock livre de cada artigo
+    const backIds = rows
+      .filter((r) => {
+        const list = inLists.get(r.id);
+        return (r.waiting || r.hadShortage || (!!list && list.status === 'DONE' && r.picked == null)) && r.picked == null && (!list || list.status === 'DONE');
+      })
+      .map((r) => r.id);
+    const missing = await this.missingLines(backIds);
     return rows.map((r) => {
       const di = info.get(`${r.customerId}|${r.siteId}`);
       const list = inLists.get(r.id);
       const ordered = dec(r.ordered);
       const reserved = dec(r.reserved);
       const incomplete = !!list && list.status === 'DONE' && r.picked == null;
+      const miss = missing.get(r.id);
+      /** voltou às encomendas para preparar: NO_STOCK (a laranja, sem stock) ou PARTIAL (já há stock: parcialmente preparada) */
+      const backorder = miss ? (miss.some((m) => m.available > 0) ? 'PARTIAL' : 'NO_STOCK') : null;
       return {
         ...r,
         /** dia ótimo de entrega: dia seguinte ao da visita (dia + 2 se o cliente fecha nesse dia) */
@@ -215,8 +226,55 @@ export class PickingService {
         incomplete,
         /** separada e à espera da fatura */
         ready: r.picked != null && dec(r.picked).gt(0),
+        backorder,
+        /** artigos e quantidades ainda não satisfeitos (só nas encomendas que voltaram do picking) */
+        missing: miss ?? null,
       };
     });
+  }
+
+  /** Linhas por satisfazer de cada encomenda (na unidade da linha), com o stock disponível para elas. */
+  private async missingLines(documentIds: string[]) {
+    const map = new Map<string, Array<{ lineId: string; code: string; description: string; unit: string; quantity: number; available: number }>>();
+    if (!documentIds.length) return map;
+    const ids = sql.join(
+      documentIds.map((i) => sql`${i}`),
+      sql`, `,
+    );
+    const res = await this.db.execute(sql`
+      with done as (
+        select l.origin_line_id id, sum(l.quantity * l.unit_factor) q from document_lines l join documents c on c.id = l.document_id
+        where c.origin_document_id in (${ids}) and c.status <> 'A' and c.document_type in ('FT','FS','FR','GT','GR') and l.origin_line_id is not null group by 1),
+      res as (select product_id, warehouse_id, sum(quantity) q from stock_reservations group by 1, 2)
+      select l.document_id, l.id, l.product_code, l.description, l.unit, greatest(l.unit_factor, 0.0001) f,
+        l.quantity * l.unit_factor - l.cancelled_quantity - coalesce(x.q, 0) pending,
+        coalesce(r.quantity, 0) reserved, coalesce(p.track_stock, false) track,
+        greatest(coalesce(sl.quantity, 0) - coalesce(rs.q, 0), 0) free
+      from document_lines l join documents d on d.id = l.document_id
+      left join done x on x.id = l.id
+      left join products p on p.id = l.product_id
+      left join stock_reservations r on r.line_id = l.id
+      left join warehouses w on w.company_id = d.company_id and w.is_default
+      left join stock_levels sl on sl.product_id = l.product_id and sl.warehouse_id = coalesce(r.warehouse_id, d.warehouse_id, w.id)
+      left join res rs on rs.product_id = l.product_id and rs.warehouse_id = coalesce(r.warehouse_id, d.warehouse_id, w.id)
+      where l.document_id in (${ids}) and l.quantity * l.unit_factor - l.cancelled_quantity - coalesce(x.q, 0) > 0
+      order by l.line_number`);
+    for (const r of (res as any).rows ?? res) {
+      const f = Number(r.f);
+      const pending = Number(r.pending);
+      const avail = r.track ? Math.min(pending, Number(r.reserved) + Number(r.free)) : pending;
+      const a = map.get(r.document_id) ?? [];
+      a.push({
+        lineId: r.id,
+        code: r.product_code,
+        description: r.description,
+        unit: r.unit,
+        quantity: Math.round((pending / f) * 1000) / 1000,
+        available: Math.round((avail / f) * 1000) / 1000,
+      });
+      map.set(r.document_id, a);
+    }
+    return map;
   }
 
   /** Listas em preparação ou concluídas que contêm cada encomenda. */

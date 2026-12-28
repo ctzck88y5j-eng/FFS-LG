@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { get, openFile, post, put, qs } from '../lib/api';
 import { fmtKg, LoadMeter } from '../components/Load';
 import { OrderPreview } from '../components/OrderPreview';
+import { BackorderTag, MissingLines } from '../components/Backorder';
 import { DELIVERY, DOC_NAMES, dmy, dmyhm, eur, MOVEMENT_TYPES, qty, STATUS } from '../lib/format';
 import { Badge, DataTable, Field, Loading, Modal, PageHead, PrintPage, useAction } from '../components/ui';
 
@@ -167,7 +168,7 @@ export function Picking() {
   const [preview, setPreview] = useState<string | null>(null);
   const { data: orders } = useQuery({ queryKey: ['picking-orders'], queryFn: () => get<any[]>('/picking/orders') });
   const { data: lists } = useQuery({ queryKey: ['picking-lists'], queryFn: () => get<any[]>('/picking') });
-  const canPick = (o: any) => (!o.picking || o.picking.status !== 'OPEN') && !o.ready && Number(o.ordered) > 0;
+  const canPick = (o: any) => (!o.picking || o.picking.status !== 'OPEN') && !o.ready && Number(o.ordered) > 0 && o.backorder !== 'NO_STOCK';
   const free = (orders ?? []).filter(canPick);
   const toggle = (id: string) => setSel((s) => (s.has(id) ? (s.delete(id), new Set(s)) : new Set(s.add(id))));
   const create = () =>
@@ -183,7 +184,7 @@ export function Picking() {
     }, 'Reservas atualizadas com o stock disponível');
   return (
     <>
-      {preview && <OrderPreview id={preview} onClose={() => setPreview(null)} />}
+      {preview && <OrderPreview id={preview} missing={(orders ?? []).find((o) => o.id === preview)?.missing} onClose={() => setPreview(null)} />}
       <PageHead title="Picking" sub="O stock das notas de encomenda fica reservado ao gravar. Escolha as encomendas a separar e o modo de picking.">
         <button className="btn" disabled={busy} onClick={reserve} title="Reserva o stock que entretanto entrou para as encomendas incompletas (as mais antigas primeiro)">
           Atribuir stock em falta
@@ -224,7 +225,8 @@ export function Picking() {
         <DataTable
           rows={orders}
           empty="Não há notas de encomenda em aberto."
-          onRow={(o: any) => (canPick(o) ? toggle(o.id) : nav(o.picking ? `/logistica/picking/${o.picking.id}` : `/vendas/documentos/${o.id}`))}
+          rowClass={(o: any) => (o.backorder === 'NO_STOCK' ? 'row-backorder' : '')}
+          onRow={(o: any) => (canPick(o) ? toggle(o.id) : o.backorder ? setPreview(o.id) : nav(o.picking ? `/logistica/picking/${o.picking.id}` : `/vendas/documentos/${o.id}`))}
           columns={[
             {
               h: '',
@@ -236,16 +238,17 @@ export function Picking() {
               r: (o: any) => (
                 <>
                   <strong>{o.fullNumber}</strong>
-                  {o.partial && (
-                    <span className="pick-partial" title="Parcialmente satisfeita: voltou ao picking por falta de stock" aria-label="Parcialmente satisfeita">
-                      {' '}
-                      ⚠
-                    </span>
-                  )}
-                  {o.partial && (
-                    <div className="small" style={{ color: 'var(--orange, #c77700)' }}>
-                      parcialmente satisfeita
-                    </div>
+                  {o.backorder ? (
+                    <>
+                      <BackorderTag o={o} />
+                      <MissingLines missing={o.missing} />
+                    </>
+                  ) : (
+                    o.partial && (
+                      <div className="small" style={{ color: 'var(--orange, #c77700)' }}>
+                        parcialmente satisfeita
+                      </div>
+                    )
                   )}
                 </>
               ),
@@ -294,6 +297,10 @@ export function Picking() {
                   <Badge label={`Pronta a faturar · picking n.º ${o.picking?.number ?? ''}`} color="green" />
                 ) : o.picking?.status === 'OPEN' ? (
                   <Badge label={`Em picking · n.º ${o.picking.number}`} color="orange" />
+                ) : o.backorder === 'NO_STOCK' ? (
+                  <Badge label="À espera de stock" color="orange" />
+                ) : o.backorder === 'PARTIAL' ? (
+                  <Badge label="Parcialmente preparada" color="blue" />
                 ) : o.waiting || o.incomplete ? (
                   <>
                     <Badge label="Em espera" color="orange" />

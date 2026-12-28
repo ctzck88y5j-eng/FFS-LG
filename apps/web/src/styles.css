@@ -3694,3 +3694,27 @@ tr.row-due td {
 .text-warn {
   color: var(--amber, #b7791f);
 }
+
+/* Encomendas que voltaram do picking com faltas */
+.dt tr.row-backorder td {
+  background: #fff4e5;
+  color: #a35200;
+}
+.dt tr.row-backorder td strong,
+.dt tr.row-backorder td b {
+  color: #a35200;
+}
+.backorder-txt {
+  color: #c77700;
+  font-weight: 600;
+}
+.partial-txt {
+  color: #2f6fb0;
+  font-weight: 600;
+}
+.missing-lines {
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: nowrap;
+}

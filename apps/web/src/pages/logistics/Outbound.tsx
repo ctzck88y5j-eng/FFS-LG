@@ -7,6 +7,7 @@ import { del, get, post, put } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { eur, toDate, today } from '../../lib/format';
 import { Bar, d2, hm, PctBar, q2, St, useWarehouses, useWms, useWmsRefresh } from './common';
+import { BackorderTag, MissingLines } from '../../components/Backorder';
 
 const STRATEGIES: Record<string, string> = {
   INDIVIDUAL: 'Individual (uma lista por encomenda)',
@@ -36,8 +37,9 @@ export function OrdersToPick() {
   const [onlyReady, setOnlyReady] = useState(false);
   const { run, busy } = useAction();
   const refresh = useWmsRefresh();
-  const free = (data?.orders ?? []).filter((o: any) => !o.picking && (!onlyReady || o.stock === 'COMPLETA'));
-  const ids = free.filter((o: any) => sel[o.id]).map((o: any) => o.id);
+  // as que voltaram do picking com faltas também ficam aqui (a laranja enquanto não houver stock)
+  const free = (data?.orders ?? []).filter((o: any) => (!o.picking || o.backorder) && (!onlyReady || o.stock === 'COMPLETA'));
+  const ids = free.filter((o: any) => sel[o.id] && o.backorder !== 'NO_STOCK').map((o: any) => o.id);
   const create = () =>
     run(
       async () => {
@@ -61,7 +63,7 @@ export function OrdersToPick() {
             <button
               key={z.zone}
               className="btn small"
-              onClick={() => setSel(Object.fromEntries(free.filter((o: any) => o.zone === z.zone).map((o: any) => [o.id, true])))}
+              onClick={() => setSel(Object.fromEntries(free.filter((o: any) => o.zone === z.zone && o.backorder !== 'NO_STOCK').map((o: any) => [o.id, true])))}
               title="Selecionar as encomendas desta zona"
             >
               📍 {z.zone} · {z.orders} ({z.ready} completas) · {q2(z.weightKg)} kg
@@ -115,26 +117,43 @@ export function OrdersToPick() {
       <DataTable
         rows={data ? free : undefined}
         empty="Não há encomendas por preparar."
+        rowClass={(o: any) => (o.backorder === 'NO_STOCK' ? 'row-backorder' : '')}
         columns={[
           {
             h: '',
-            r: (o: any) => <input type="checkbox" checked={!!sel[o.id]} onChange={(e) => setSel({ ...sel, [o.id]: e.target.checked })} />,
+            r: (o: any) => (
+              <input
+                type="checkbox"
+                disabled={o.backorder === 'NO_STOCK'}
+                title={o.backorder === 'NO_STOCK' ? 'Sem stock para o que falta' : undefined}
+                checked={!!sel[o.id] && o.backorder !== 'NO_STOCK'}
+                onChange={(e) => setSel({ ...sel, [o.id]: e.target.checked })}
+              />
+            ),
           },
-          { h: 'Encomenda', r: (o: any) => <strong>{o.fullNumber}</strong> },
+          {
+            h: 'Encomenda',
+            r: (o: any) => (
+              <>
+                <strong>{o.fullNumber}</strong>
+                <BackorderTag o={o} />
+              </>
+            ),
+          },
           { h: 'Data', r: (o: any) => d2(o.date) },
           { h: 'Cliente', r: (o: any) => o.customerName },
           { h: 'Zona', r: (o: any) => o.zone },
-          { h: 'Linhas', r: (o: any) => o.lines, num: true },
-          { h: 'Peso', r: (o: any) => `${q2(o.weightKg)} kg`, num: true },
-          { h: 'Valor', r: (o: any) => eur(o.grossTotal), num: true },
-          { h: 'Stock', r: (o: any) => o.stock },
+          { h: 'Linhas', r: (o: any) => (o.missing ? <MissingLines missing={o.missing} /> : o.lines), num: true },
+          { h: 'Peso', r: (o: any) => (o.missing ? '' : `${q2(o.weightKg)} kg`), num: true },
+          { h: 'Valor', r: (o: any) => (o.missing ? '' : eur(o.grossTotal)), num: true },
+          { h: 'Stock', r: (o: any) => (o.backorder === 'NO_STOCK' ? 'Sem stock' : o.backorder === 'PARTIAL' ? 'Com stock' : o.stock) },
         ]}
       />
-      {data && data.orders.some((o: any) => o.picking) && (
+      {data && data.orders.some((o: any) => o.picking && !o.backorder) && (
         <>
           <h3>Já em picking</h3>
           <DataTable
-            rows={data.orders.filter((o: any) => o.picking)}
+            rows={data.orders.filter((o: any) => o.picking && !o.backorder)}
             onRow={(o: any) => nav(`/logistica/picking/${o.picking.id}`)}
             columns={[
               { h: 'Encomenda', r: (o: any) => o.fullNumber },
