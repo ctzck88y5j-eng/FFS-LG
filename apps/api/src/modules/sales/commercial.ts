@@ -1724,20 +1724,21 @@ export class CommercialService {
       dim(sql`coalesce(t.name, 'Sem território')`),
       dim(sql`coalesce(c.country, 'PT')`),
     ]);
-    // Concelho e distrito pelo código postal do cliente (só clientes em Portugal)
-    const geo = await this.rows(sql`select coalesce(c.postal_code, '') cp, coalesce(c.country, 'PT') country,
+    // Concelho e distrito pelo código postal do estabelecimento do documento; sem estabelecimento, o da sede do cliente
+    const geo = await this.rows(sql`select coalesce(nullif(s.postal_code, ''), c.postal_code, '') cp,
+        coalesce(case when nullif(s.postal_code, '') is not null then nullif(s.country, '') end, c.country, 'PT') country,
         sum(${SG} * d.net_total) filter (where d.date between ${from} and ${to}) net,
         sum(${SG} * d.net_total) filter (where d.date between ${pf} and ${pt}) prev,
         array_agg(distinct d.customer_id) filter (where d.date between ${from} and ${to}) custs
-      from documents d left join customers c on c.id = d.customer_id
+      from documents d left join customers c on c.id = d.customer_id left join customer_sites s on s.id = d.site_id
       where d.company_id = ${companyId} and ${SALE} and (d.date between ${from} and ${to} or d.date between ${pf} and ${pt}) group by 1, 2`);
     const muni = await municipalityLookup();
     const agg = (key: 'concelho' | 'distrito') => {
-      const m = new Map<string, { net: number; prev: number; custs: Set<string>; distrito: string }>();
+      const m = new Map<string, { net: number; prev: number; custs: Set<string>; distrito: string; code: string }>();
       for (const g of geo) {
         const mu = g.country === 'PT' || !g.country ? muni(g.cp) : null;
         const label = mu ? mu[key] : g.country && g.country !== 'PT' ? 'Estrangeiro' : 'Sem código postal válido';
-        const e = m.get(label) ?? { net: 0, prev: 0, custs: new Set<string>(), distrito: mu?.distrito ?? '' };
+        const e = m.get(label) ?? { net: 0, prev: 0, custs: new Set<string>(), distrito: mu?.distrito ?? '', code: mu ? (key === 'concelho' ? mu.code : mu.code.slice(0, 2)) : '' };
         e.net += num(g.net);
         e.prev += num(g.prev);
         for (const c of (g.custs as string[] | null) ?? []) if (c) e.custs.add(c);
@@ -1750,6 +1751,7 @@ export class CommercialService {
           prev: r2(e.prev),
           growth: change(e.net, e.prev),
           customers: e.custs.size,
+          code: e.code,
           ...(key === 'concelho' ? { distrito: e.distrito } : {}),
         }))
         .sort((a, b) => b.net - a.net);

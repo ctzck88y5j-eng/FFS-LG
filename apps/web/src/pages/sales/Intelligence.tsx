@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BarList, C_CUR, C_PREV, ChartCard, ChartGrid, ColumnChart, fmtEur0, Kpi, KpiGrid, LineChart } from '../../components/charts';
 import { DataTable, Field, Loading, PageHead, Tabs, useAction } from '../../components/ui';
@@ -101,6 +101,8 @@ const MARKET_DIMS: Array<[string, string]> = [
   ['country', 'Países'],
 ];
 
+const ConcelhoMap = lazy(() => import('../../components/ConcelhoMap').then((m) => ({ default: m.ConcelhoMap })));
+
 export function Markets() {
   const p = usePeriod();
   const [dim, setDim] = useState('channel');
@@ -116,6 +118,16 @@ export function Markets() {
         <Loading />
       ) : (
         <>
+          {(dim === 'concelho' || dim === 'distrito') && (
+            <ChartCard
+              title={`🗺️ Mapa de vendas por ${dim}`}
+              sub="Vendas pelo código postal do estabelecimento do documento (sem estabelecimento, o da sede do cliente). Toque num concelho para ver os valores e aproximar o distrito."
+            >
+              <Suspense fallback={<div className="muted small">A carregar o mapa…</div>}>
+                <ConcelhoMap rows={rows} mode={dim} />
+              </Suspense>
+            </ChartCard>
+          )}
           <ChartGrid>
             <ChartCard title="Vendas vs ano anterior">
               <BarList items={rows.map((r) => ({ id: r.label, label: label(r), value: r.net, prev: r.prev, sub: `${r.customers} clientes` }))} />
