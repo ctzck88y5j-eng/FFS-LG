@@ -237,7 +237,7 @@ function ActionForm({ initial, partners, kinds, onClose, onSaved }: { initial: a
       }
     >
       <div className="form-grid">
-        <Field label="Parceiro">
+        <Field label="Parceiro" className="span-2">
           <select value={f.partnerId} onChange={(e) => set('partnerId', e.target.value)}>
             {partners.map((p) => (
               <option key={p.id} value={p.id}>
@@ -245,9 +245,6 @@ function ActionForm({ initial, partners, kinds, onClose, onSaved }: { initial: a
               </option>
             ))}
           </select>
-        </Field>
-        <Field label="Mês">
-          <input type="month" value={f.month} onChange={(e) => set('month', e.target.value)} />
         </Field>
         <Field label="Tipo">
           <select value={f.kind} onChange={(e) => set('kind', e.target.value)}>
@@ -258,16 +255,19 @@ function ActionForm({ initial, partners, kinds, onClose, onSaved }: { initial: a
             ))}
           </select>
         </Field>
-        <Field label="Título" className="span-2">
+        <Field label="Título" className="span-full">
           <input value={f.title} onChange={(e) => set('title', e.target.value)} placeholder="Ex.: Leve 6 pague 5 no Reserva tinto" maxLength={200} />
         </Field>
-        <Field label="Início (opcional)">
+        <Field label="Mês">
+          <input type="month" value={f.month} onChange={(e) => set('month', e.target.value)} />
+        </Field>
+        <Field label="Início">
           <input type="date" value={f.startDate ?? ''} onChange={(e) => set('startDate', e.target.value)} />
         </Field>
-        <Field label="Fim (opcional)">
+        <Field label="Fim">
           <input type="date" value={f.endDate ?? ''} onChange={(e) => set('endDate', e.target.value)} />
         </Field>
-        <Field label="Artigos abrangidos" className="span-2">
+        <Field label="Artigos abrangidos" className="span-full">
           <input value={f.products} onChange={(e) => set('products', e.target.value)} placeholder="Ex.: Gama Reserva 75cl, Espumante Bruto" />
         </Field>
         <Field label="Condições e descrição" className="span-full">

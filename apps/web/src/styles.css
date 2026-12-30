@@ -510,6 +510,7 @@ select {
 }
 input[type='date'],
 input[type='time'],
+input[type='month'],
 input[type='datetime-local'] {
   -webkit-appearance: none;
   appearance: none;
@@ -3844,4 +3845,15 @@ tr.row-due td {
 }
 .month-nav input::-webkit-date-and-time-value {
   text-align: center;
+}
+
+/* Safari (iPad): os campos de data e mês ficam com a mesma altura e alinhamento dos restantes */
+input[type='month'],
+input[type='date'] {
+  line-height: 20px;
+  min-height: 36px;
+}
+input[type='file'] {
+  height: auto;
+  padding: 6px 8px;
 }
