@@ -1,10 +1,9 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { get, post, qs } from '../../lib/api';
 import { Badge, Empty, Field, Modal, useAction } from '../../components/ui';
 import { readBase64 } from '../../components/ClientFiles';
-import { toExcel } from '../../lib/exportTable';
-import { dmy as fmtDate } from '../../lib/format';
 import { KIND_ICON, monthName, period } from './PartnerActions';
 
 const MAX_MB = 8;
@@ -13,6 +12,13 @@ const waLink = (text: string, phone?: string) => {
   const n = p.length === 9 ? `351${p}` : p;
   return `https://wa.me/${n}?text=${encodeURIComponent(text)}`;
 };
+
+/** Reposições filtradas pelo parceiro e pelo período da ação, linha a linha (listagem para a regularização) */
+export function rebatesLink(a: any) {
+  const from = a.startDate || `${a.month}-01`;
+  const to = a.endDate || new Date(Date.UTC(Number(a.month.slice(0, 4)), Number(a.month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  return `/analise/parceiros/reposicoes?${new URLSearchParams({ p: 'custom', from, to, partnerId: a.partnerId, partnerId_l: a.partnerName ?? '', tab: 'detail' })}`;
+}
 
 /** Texto completo da apresentação (para copiar ou partilhar com a equipa) */
 function presentationText(a: any) {
@@ -368,7 +374,6 @@ function SegmentCard({ s, actionId }: { s: any; actionId?: string }) {
 /** Janela da apresentação de uma ação gravada */
 export function PresentationModal({ a, onClose, onRegenerated, aiAvailable }: { a: any; onClose: () => void; onRegenerated: () => void; aiAvailable: boolean }) {
   const { run, busy } = useAction();
-  const [tab, setTab] = useState<'pres' | 'sell'>('pres');
   return (
     <Modal
       title={`🎯 ${a.partnerName} — ${a.title}`}
@@ -381,159 +386,19 @@ export function PresentationModal({ a, onClose, onRegenerated, aiAvailable }: { 
               {busy ? 'A preparar…' : '↻ Refazer apresentação'}
             </button>
           )}
+          <Link className="btn" to={rebatesLink(a)} onClick={onClose}>
+            🎁 Regularização nas Reposições
+          </Link>
           <button className="btn primary" onClick={() => run(() => navigator.clipboard.writeText(presentationText(a)), 'Apresentação copiada')}>
             Copiar apresentação
           </button>
         </>
       }
     >
-      <div className="tabs">
-        <button className={tab === 'pres' ? 'active' : ''} onClick={() => setTab('pres')}>
-          🎯 Apresentação e segmentos
-        </button>
-        <button className={tab === 'sell' ? 'active' : ''} onClick={() => setTab('sell')}>
-          🧾 Sell-out para regularização
-        </button>
-      </div>
-      {tab === 'pres' ? <PresentationBody a={a} actionId={a.id} /> : <Sellout a={a} />}
+      <PresentationBody a={a} actionId={a.id} />
       <div className="muted small" style={{ marginTop: 10 }}>
         Mês: {monthName(a.month)}
       </div>
     </Modal>
-  );
-}
-
-/** Listagem de sell-out da ação (vendas com cliente e data), para enviar ao parceiro e regularizar as ofertas */
-function Sellout({ a }: { a: any }) {
-  const { run } = useAction();
-  const { data: d } = useQuery({ queryKey: ['pa-sellout', a.id], queryFn: () => get<any>(`/partner-actions/${a.id}/sellout`) });
-  if (!d) return <div className="muted">A carregar…</div>;
-  const n = (v: number) => v.toLocaleString('pt-PT', { maximumFractionDigits: 2 });
-  const warn = d.lines.filter((l: any) => l.excluded || l.overLimit || l.noNif).length;
-  const exportXlsx = () =>
-    run(
-      () =>
-        toExcel({
-          title: `Sell-out ${a.partnerName} — ${a.title}`,
-          subtitle: `${fmtDate(d.from)} a ${fmtDate(d.to)}`,
-          headers: [
-            'Data',
-            'Documento',
-            'NIF',
-            'Cliente',
-            'Estabelecimento',
-            'Segmento',
-            'Código',
-            'Artigo',
-            'Unid. pagas',
-            'Unid. oferecidas',
-            ...(d.pay ? ['Oferta pela mecânica'] : []),
-            'Observações',
-          ],
-          numeric: [false, false, false, false, false, false, false, false, true, true, ...(d.pay ? [true] : []), false],
-          rows: d.lines.map((l: any) => [
-            fmtDate(l.date),
-            l.document,
-            l.nif,
-            l.customer,
-            l.site,
-            l.segment,
-            l.code,
-            l.product,
-            n(l.paid),
-            n(l.offered),
-            ...(d.pay ? [l.due === null ? '' : n(l.due)] : []),
-            [l.excluded && `Possível excluído (${l.excluded})`, l.overLimit && `Acima do limite de ${d.limit} por NIF`, l.noNif && 'Sem NIF'].filter(Boolean).join('; '),
-          ]),
-        } as any),
-      'Excel gerado',
-    );
-  return (
-    <div>
-      <div className="row" style={{ gap: 16, flexWrap: 'wrap', margin: '6px 0 10px' }}>
-        <div>
-          <div className="muted small">Período</div>
-          <strong>
-            {fmtDate(d.from)} a {fmtDate(d.to)}
-          </strong>
-        </div>
-        <div>
-          <div className="muted small">Clientes</div>
-          <strong>{d.totals.customers}</strong>
-        </div>
-        <div>
-          <div className="muted small">Unid. pagas</div>
-          <strong>{n(d.totals.paid)}</strong>
-        </div>
-        <div>
-          <div className="muted small">Unid. oferecidas</div>
-          <strong>{n(d.totals.offered)}</strong>
-        </div>
-        {d.pay && (
-          <div>
-            <div className="muted small">Oferta pela mecânica ({`P${d.pay}L${d.get}`})</div>
-            <strong>{n(d.totals.due)}</strong>
-          </div>
-        )}
-        <button className="btn primary" style={{ marginLeft: 'auto' }} onClick={exportXlsx} disabled={!d.lines.length}>
-          ⬇️ Excel para o parceiro
-        </button>
-      </div>
-      <p className="muted small" style={{ marginTop: 0 }}>
-        {d.byCodes ? `Artigos da ação: ${d.codes.join(', ')}.` : 'Os artigos da ação não foram associados ao catálogo: mostra todos os artigos deste parceiro.'} {d.claim ?? ''}
-        {warn > 0 && ` ⚠️ ${warn} linha(s) a rever antes de enviar.`}
-      </p>
-      {d.lines.length ? (
-        <div className="table-wrap" style={{ maxHeight: 380, overflow: 'auto' }}>
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Data</th>
-                <th>Documento</th>
-                <th>Cliente</th>
-                <th>Artigo</th>
-                <th className="num">Pagas</th>
-                <th className="num">Oferta</th>
-                {d.pay && <th className="num">Devida</th>}
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {d.lines.map((l: any, i: number) => (
-                <tr key={i} className={l.excluded || l.overLimit ? 'row-warn' : ''}>
-                  <td>{fmtDate(l.date)}</td>
-                  <td>{l.document}</td>
-                  <td>
-                    {l.customer}
-                    <div className="muted small">
-                      {l.nif || 'sem NIF'}
-                      {l.site ? ` · ${l.site}` : ''}
-                    </div>
-                  </td>
-                  <td>
-                    {l.product}
-                    <div className="muted small">{l.code}</div>
-                  </td>
-                  <td className="num">{n(l.paid)}</td>
-                  <td className="num">{n(l.offered)}</td>
-                  {d.pay && (
-                    <td className="num" style={{ color: l.due !== null && l.offered > l.due ? '#b42318' : undefined }}>
-                      {l.due === null ? '' : n(l.due)}
-                    </td>
-                  )}
-                  <td>
-                    {l.excluded && <Badge color="red" label="Excluído?" />}
-                    {l.overLimit && <Badge color="orange" label="Acima do limite" />}
-                    {l.noNif && <Badge color="orange" label="Sem NIF" />}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <Empty>Ainda não há vendas dos artigos desta ação no período.</Empty>
-      )}
-    </div>
   );
 }

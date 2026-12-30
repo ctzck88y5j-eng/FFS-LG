@@ -54,9 +54,11 @@ export class RebatesService {
           where ${W} and ((d.date between ${P.from} and ${P.to}) or (d.date between ${P.pfrom} and ${P.pto}))
           order by d.date, d.full_number, l.line_number`,
     );
+    const match = await this.actionMatcher(companyId, P.from, P.to);
     type V = { d1: number; offerValue: number; offerCost: number; offerQty: number; lines: number };
     const z = (): V => ({ d1: 0, offerValue: 0, offerCost: 0, offerQty: 0, lines: 0 });
     const tot = { c: z(), p: z() };
+    const fromActions = { total: 0, lines: 0, actions: new Map<string, { id: string; title: string; partner: string; month: string; total: number; lines: number }>() };
     const byPartner = new Map<string, { id: string; label: string; c: V; p: V; docs: Set<string>; customers: Set<string> }>();
     const byProduct = new Map<string, { id: string; label: string; partner: string; v: V }>();
     const byCustomer = new Map<string, { id: string; label: string; v: V }>();
@@ -86,6 +88,16 @@ export class RebatesService {
         addV(cu.v, r);
         byCustomer.set(ck, cu);
         trend.add(bucketOf(P, r.date), { d1: n(r.d1), offer: n(r.offer_value) });
+        const act = match(r);
+        if (act) {
+          const v = n(r.d1) + n(r.offer_value);
+          fromActions.total += v;
+          fromActions.lines += 1;
+          const e = fromActions.actions.get(act.id) ?? { id: act.id, title: act.title, partner: pe.label, month: act.month, total: 0, lines: 0 };
+          e.total += v;
+          e.lines += 1;
+          fromActions.actions.set(act.id, e);
+        }
         if (detail.length < 5000)
           detail.push({
             id: r.line_id,
@@ -106,6 +118,8 @@ export class RebatesService {
             offer: r.is_offer,
             offerValue: round2(n(r.offer_value)),
             total: round2(n(r.d1) + n(r.offer_value)),
+            action: act ? act.title : null,
+            actionId: act?.id ?? null,
           });
       }
       byPartner.set(pid, pe);
@@ -139,8 +153,52 @@ export class RebatesService {
       products: [...byProduct.values()].map((e) => ({ id: e.id, label: e.label, partner: e.partner, ...out(e.v) })).sort((a, b) => b.total - a.total),
       customers: [...byCustomer.values()].map((e) => ({ id: e.id, label: e.label, ...out(e.v) })).sort((a, b) => b.total - a.total),
       detail,
+      fromActions: {
+        total: round2(fromActions.total),
+        lines: fromActions.lines,
+        actions: [...fromActions.actions.values()].map((e) => ({ ...e, total: round2(e.total) })).sort((a, b) => b.total - a.total),
+      },
       truncated: detail.length >= 5000,
       options: { partners: names },
+    };
+  }
+
+  /**
+   * Ações mensais dos parceiros que cobrem o período: uma linha vem de uma ação quando o artigo é do parceiro da ação,
+   * a data está dentro do período da ação e o artigo é um dos da ação (pelos códigos do catálogo associados à ação ou,
+   * sem códigos, pelo nome do artigo no texto dos artigos da ação).
+   */
+  private async actionMatcher(companyId: string, from: string, to: string) {
+    const acts = await rows<any>(
+      this.db,
+      sql`select id, partner_id, month, title, products, presentation->'productCodes' codes,
+            coalesce(start_date, (month || '-01')::date)::text f,
+            coalesce(end_date, ((month || '-01')::date + interval '1 month' - interval '1 day')::date)::text t
+          from partner_actions where company_id = ${companyId}
+            and coalesce(start_date, (month || '-01')::date) <= ${to}
+            and coalesce(end_date, ((month || '-01')::date + interval '1 month' - interval '1 day')::date) >= ${from}
+          order by created_at`,
+    );
+    if (!acts.length) return () => null;
+    const N = (x: string) =>
+      ` ${String(x ?? '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, ' ')} `;
+    const GENERIC = new Set(['VINHO', 'TINTO', 'BRANCO', 'ROSE', 'GARRAFA', 'CAIXA', 'LITRO', 'LITROS', 'COLHEITA']);
+    const list = acts.map((a) => ({ ...a, codes: new Set<string>(Array.isArray(a.codes) ? a.codes : []), text: N(a.products) }));
+    return (r: { partner_id: string | null; date: string; product_code: string; description: string }) => {
+      if (!r.partner_id) return null;
+      const words = N(r.description)
+        .split(' ')
+        .filter((w) => w.length >= 4 && !GENERIC.has(w) && !/^\d/.test(w));
+      for (const a of list) {
+        if (a.partner_id !== r.partner_id || r.date < a.f || r.date > a.t) continue;
+        if (a.codes.size ? a.codes.has(r.product_code) : words.length > 0 && words.filter((w) => a.text.includes(` ${w} `)).length >= Math.min(2, words.length))
+          return a as { id: string; title: string; month: string };
+      }
+      return null;
     };
   }
 }

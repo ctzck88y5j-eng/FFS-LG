@@ -275,9 +275,6 @@ export class PartnerActionsController {
   @Post(':id/presentation') regenerate(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.ai.regenerate(c.companyId, u.id, id);
   }
-  @Get(':id/sellout') sellout(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string) {
-    return this.ai.sellout(c.companyId, id);
-  }
   @Get(':id/targets') targets(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Query('segment') segment: string) {
     return this.ai.targets(c.companyId, id, segment ?? '');
   }

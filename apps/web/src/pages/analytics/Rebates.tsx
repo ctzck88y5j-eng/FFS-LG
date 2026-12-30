@@ -5,7 +5,7 @@ import { get, qs } from '../../lib/api';
 import { dmy, eur, qty } from '../../lib/format';
 import { CustomerPicker, DataTable, PageHead } from '../../components/ui';
 import { CMP_LABEL, DimSelect, PeriodBar, SectionTitle, useAnalyticsParams } from '../../components/analytics';
-import { BarList, C_CUR, ChartCard, ChartGrid, ColumnChart, Delta, fmtEur0, fmtInt, fmtPct, Kpi, KpiGrid } from '../../components/charts';
+import { BarList, C_CUR, ChartCard, ChartGrid, ColumnChart, Delta, fmtEur0, fmtPct, Kpi, KpiGrid } from '../../components/charts';
 
 const KEYS = ['partnerId', 'customerId', 'productId', 'brandId', 'familyId', 'salespersonId'] as const;
 type Key = (typeof KEYS)[number];
@@ -16,7 +16,9 @@ const C_OFFER = '#f47230';
 /** Mapa de reposições: o Desc. 1 e as ofertas dos artigos de cada parceiro, para lhe pedir o reembolso. */
 export function Rebates() {
   const a = useAnalyticsParams(KEYS);
-  const [view, setView] = useState<'partner' | 'product' | 'customer' | 'detail'>('partner');
+  type View = 'partner' | 'product' | 'customer' | 'detail';
+  // ?tab=detail abre logo a vista linha a linha (ex.: vindo de uma ação de parceiro)
+  const [view, setView] = useState<View>((['partner', 'product', 'customer', 'detail'] as View[]).includes(a.tab as View) ? (a.tab as View) : 'partner');
   const { data: opts } = useQuery({ queryKey: ['an-options'], queryFn: () => get('/analytics/options') });
   const { data: d, isFetching } = useQuery({ queryKey: ['an-rebates', a.query], queryFn: () => get('/analytics/rebates' + qs(a.query)), placeholderData: (p) => p });
   const k = d?.kpis;
@@ -62,7 +64,11 @@ export function Rebates() {
             <Kpi label="Total a repor" value={k.total} prev={k.prev.total} sub={`${k.lines} linhas`} />
             <Kpi label="Desconto Desc. 1" value={k.d1} prev={k.prev.d1} />
             <Kpi label="Ofertas (preço de venda)" value={k.offerValue} prev={k.prev.offerValue} sub={`${qty(k.offerQty)} unidades · custo ${fmtEur0(k.offerCost)}`} />
-            <Kpi label="Parceiros com reposição" value={d.partners.filter((p: any) => p.id !== 'none' && p.total).length} fmt={fmtInt} />
+            <Kpi
+              label="📣 Das ações mensais"
+              value={d.fromActions.total}
+              sub={`${d.fromActions.lines} linhas · ${k.total ? fmtPct((d.fromActions.total / k.total) * 100) : '0%'} do total`}
+            />
           </KpiGrid>
           {d.partners.some((p: any) => p.id === 'none' && p.total) && !a.filters.partnerId && (
             <div className="alert info" style={{ marginBottom: 12 }}>
@@ -107,6 +113,41 @@ export function Rebates() {
               />
             </ChartCard>
           </ChartGrid>
+          {d.fromActions.actions.length > 0 && (
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>📣 Reposições das ações mensais</h3>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Ação</th>
+                      <th>Parceiro</th>
+                      <th>Mês</th>
+                      <th className="num">Linhas</th>
+                      <th className="num">A repor</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.fromActions.actions.map((x: any) => (
+                      <tr key={x.id}>
+                        <td>
+                          <Link to={`/analise/parceiros/acoes?month=${x.month}`}>{x.title}</Link>
+                        </td>
+                        <td>{x.partner}</td>
+                        <td>
+                          {x.month.slice(5, 7)}/{x.month.slice(0, 4)}
+                        </td>
+                        <td className="num">{x.lines}</td>
+                        <td className="num">
+                          <b>{eur(x.total)}</b>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
           <SectionTitle title={partnerName ? `Mapa de reposições — ${partnerName}` : 'Mapa de reposições'} sub="Exporte para Excel ou PDF e envie ao parceiro">
             <div className="an-tabs" style={{ margin: 0 }}>
               {(
@@ -194,6 +235,7 @@ export function Rebates() {
                     { h: 'Desc. 1 €', num: true, r: (x: any) => (x.d1 ? eur(x.d1) : '') },
                     { h: 'Oferta €', num: true, r: (x: any) => (x.offerValue ? eur(x.offerValue) : '') },
                     { h: 'A repor', num: true, r: (x: any) => <b>{eur(x.total)}</b> },
+                    { h: 'Origem', r: (x: any) => (x.action ? `📣 Ação mensal: ${x.action}` : 'Condição habitual') },
                   ]}
                 />
               </>

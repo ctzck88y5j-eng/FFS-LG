@@ -63,7 +63,7 @@ function clientText(items: any[], month: string) {
 export function PartnerActions() {
   const qc = useQueryClient();
   const { run } = useAction();
-  const [month, setMonth] = useState(thisMonth());
+  const [month, setMonth] = useState(() => new URLSearchParams(location.search).get('month') || thisMonth());
   const [partnerId, setPartnerId] = useState('');
   const [edit, setEdit] = useState<any | null>(null);
   const [share, setShare] = useState(false);
