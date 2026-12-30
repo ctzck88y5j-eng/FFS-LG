@@ -791,7 +791,7 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
         </>
       }
     >
-      <div className="form-grid">
+      <div className="form-grid cols-4">
         <Field label="Cliente" className="span-2">
           <CustomerPicker value={cust} onChange={setCust} />
         </Field>
@@ -804,11 +804,11 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
             ))}
           </select>
         </Field>
+        <Field label="N.º do acordo / referência">
+          <input value={k.reference ?? ''} onChange={(e) => set('reference', e.target.value)} />
+        </Field>
         <Field label="Título" className="span-2">
           <input value={k.title} onChange={(e) => set('title', e.target.value)} />
-        </Field>
-        <Field label="Referência">
-          <input value={k.reference ?? ''} onChange={(e) => set('reference', e.target.value)} />
         </Field>
         <Field label="Início">
           <input type="date" value={k.startDate} onChange={(e) => set('startDate', e.target.value)} />
@@ -816,40 +816,41 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
         <Field label="Fim">
           <input type="date" value={k.endDate ?? ''} onChange={(e) => set('endDate', e.target.value)} />
         </Field>
+        <Field label="Parceiro">
+          <RefSelect items={opts?.partners ?? []} value={k.partnerId} onChange={(v) => set('partnerId', v)} empty="Todos" />
+        </Field>
         <Field label="Família">
           <FamilySelect value={k.familyId ?? ''} onChange={(v) => set('familyId', v)} empty="Todas" />
         </Field>
         <Field label="Marca">
           <RefSelect items={brands} value={k.brandId} onChange={(v) => set('brandId', v)} empty="Todas" />
         </Field>
-        <Field label="Parceiro">
-          <RefSelect items={opts?.partners ?? []} value={k.partnerId} onChange={(v) => set('partnerId', v)} empty="Todos" />
-        </Field>
-        {k.kind !== 'RAPPEL' && (
-          <Field label="Desconto acordado %">
-            <input inputMode="decimal" value={k.discountPct} onChange={(e) => set('discountPct', e.target.value)} />
-          </Field>
-        )}
         <Field label="Prazo de pagamento (dias)">
           <input type="number" value={k.paymentTermsDays ?? ''} onChange={(e) => set('paymentTermsDays', e.target.value)} />
         </Field>
-        <Field label="Compromisso de compra € (período)">
-          <input inputMode="decimal" value={k.minValue} onChange={(e) => set('minValue', e.target.value)} />
-        </Field>
-        {k.kind === 'RAPPEL' && (
+        {k.kind !== 'RAPPEL' ? (
+          <Field label="Desconto geral %">
+            <input inputMode="decimal" value={k.discountPct} onChange={(e) => set('discountPct', e.target.value)} />
+          </Field>
+        ) : (
           <Field label="Rappel já pago €">
             <input inputMode="decimal" value={k.rappelPaid} onChange={(e) => set('rappelPaid', e.target.value)} />
           </Field>
         )}
-        <label className="field check">
-          <input type="checkbox" checked={!!k.autoRenew} onChange={(e) => set('autoRenew', e.target.checked)} /> Renovação automática
-        </label>
-        <label className="field check">
-          <input type="checkbox" checked={k.active} onChange={(e) => set('active', e.target.checked)} /> Ativo
-        </label>
+        <Field label="Compromisso de compra €">
+          <input inputMode="decimal" value={k.minValue} onChange={(e) => set('minValue', e.target.value)} />
+        </Field>
+        <div className="span-2 row" style={{ gap: 20, alignSelf: 'center', paddingTop: 18 }}>
+          <label className="field check">
+            <input type="checkbox" checked={!!k.autoRenew} onChange={(e) => set('autoRenew', e.target.checked)} /> Renovação automática
+          </label>
+          <label className="field check">
+            <input type="checkbox" checked={k.active} onChange={(e) => set('active', e.target.checked)} /> Ativo
+          </label>
+        </div>
       </div>
       {k.kind === 'RAPPEL' && (
-        <div className="form-grid mt">
+        <div className="form-grid cols-4 mt">
           <Field label="Tipo de rappel" className="span-2">
             <select value={k.rappelMode || 'TIERS'} onChange={(e) => set('rappelMode', e.target.value)}>
               <option value="PCT">x % sobre as vendas líquidas</option>

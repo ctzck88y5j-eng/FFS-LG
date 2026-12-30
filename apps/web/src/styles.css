@@ -3857,3 +3857,13 @@ input[type='file'] {
   height: auto;
   padding: 6px 8px;
 }
+
+/* Formulários de 4 colunas fixas (2 em ecrãs estreitos) */
+.form-grid.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 760px) {
+  .form-grid.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
