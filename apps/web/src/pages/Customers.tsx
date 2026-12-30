@@ -695,8 +695,8 @@ function CustomerPrices({ customerId }: { customerId: string }) {
   const refresh = () => qc.invalidateQueries({ queryKey: ['cprices', customerId] });
   return (
     <div className="card flush">
-      <div className="row" style={{ padding: 12 }}>
-        <div className="grow">
+      <div className="form-grid cols-4" style={{ padding: 12 }}>
+        <Field label="Artigo" className="span-2">
           <ProductPicker
             value={product}
             onChange={(p) => {
@@ -705,35 +705,56 @@ function CustomerPrices({ customerId }: { customerId: string }) {
             }}
             placeholder="Artigo"
           />
+        </Field>
+        <Field label="Condição">
+          <select value={mode} onChange={(e) => setMode(e.target.value as 'PRICE' | 'DISCOUNT')}>
+            <option value="PRICE">Preço fixo</option>
+            <option value="DISCOUNT">Desc. 1 sobre o preço normal</option>
+          </select>
+        </Field>
+        {mode === 'PRICE' ? (
+          <Field label="Preço s/ IVA">
+            <input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value.replace(',', '.'))} />
+          </Field>
+        ) : (
+          <Field label="PVP do artigo">
+            <input readOnly disabled value={product ? eur(product.price) : ''} />
+          </Field>
+        )}
+        <Field label={mode === 'PRICE' ? 'Desconto % (opcional)' : 'Desc. 1 %'}>
+          <input inputMode="decimal" value={disc} onChange={(e) => setDisc(e.target.value.replace(',', '.'))} />
+        </Field>
+        <Field label="Válido de">
+          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </Field>
+        <Field label="Até">
+          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        </Field>
+        <Field label="Preço líquido">
+          <input readOnly disabled value={product ? eur((mode === 'PRICE' ? Number(price) || 0 : Number(product.price)) * (1 - (Number(disc) || 0) / 100)) : ''} />
+        </Field>
+        <div className="span-full" style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            className="btn primary"
+            disabled={!product || (mode === 'PRICE' ? !price : !(Number(disc) > 0))}
+            onClick={() =>
+              run(async () => {
+                await post(`/customers/${customerId}/prices`, {
+                  productId: product!.id,
+                  mode,
+                  price: mode === 'PRICE' ? price : undefined,
+                  discountPct: disc || '0',
+                  startDate: from,
+                  endDate: to || null,
+                });
+                setProduct(null);
+                refresh();
+              }, 'Preço guardado')
+            }
+          >
+            Guardar condição
+          </button>
         </div>
-        <select style={{ width: 130 }} value={mode} onChange={(e) => setMode(e.target.value as 'PRICE' | 'DISCOUNT')} aria-label="Tipo">
-          <option value="PRICE">Preço fixo</option>
-          <option value="DISCOUNT">Desc. 1</option>
-        </select>
-        {mode === 'PRICE' && <input style={{ width: 110 }} placeholder="Preço" value={price} onChange={(e) => setPrice(e.target.value.replace(',', '.'))} />}
-        <input style={{ width: 90 }} placeholder="Desc. %" value={disc} onChange={(e) => setDisc(e.target.value.replace(',', '.'))} />
-        <input type="date" style={{ width: 150 }} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="Início" title="Início da validade" />
-        <input type="date" style={{ width: 150 }} value={to} onChange={(e) => setTo(e.target.value)} aria-label="Fim" title="Fim da validade" />
-        <button
-          className="btn primary"
-          disabled={!product || (mode === 'PRICE' ? !price : !(Number(disc) > 0))}
-          onClick={() =>
-            run(async () => {
-              await post(`/customers/${customerId}/prices`, {
-                productId: product!.id,
-                mode,
-                price: mode === 'PRICE' ? price : undefined,
-                discountPct: disc || '0',
-                startDate: from,
-                endDate: to || null,
-              });
-              setProduct(null);
-              refresh();
-            }, 'Preço guardado')
-          }
-        >
-          Guardar condição
-        </button>
       </div>
       <DataTable
         rows={data}

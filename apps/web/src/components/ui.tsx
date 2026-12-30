@@ -382,13 +382,15 @@ export function UnitSelect({ product, value, onChange }: { product?: ProductRef 
   );
 }
 
-export function ProductPicker(p: ComboProps<ProductRef> & { customerId?: string; codeOnly?: boolean }) {
-  const { customerId, codeOnly, ...rest } = p;
+export function ProductPicker(p: ComboProps<ProductRef> & { customerId?: string; codeOnly?: boolean; filters?: { partnerId?: string; brandId?: string; familyId?: string } }) {
+  const { customerId, codeOnly, filters, ...rest } = p;
+  const f = Object.fromEntries(Object.entries(filters ?? {}).filter(([, v]) => v));
+  const params = customerId || Object.keys(f).length ? { ...(customerId ? { customerId } : {}), ...f } : undefined;
   return (
     <Combo<ProductRef>
       {...rest}
       endpoint="/products"
-      params={customerId ? { customerId } : undefined}
+      params={params}
       group={customerId ? (x) => (x.history ? 'Este cliente costuma comprar' : 'Outros artigos') : undefined}
       label={(x) => `${x.code} · ${x.description}`}
       display={codeOnly ? (x) => x.code : undefined}

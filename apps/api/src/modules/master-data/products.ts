@@ -96,8 +96,10 @@ export class ProductsService {
    * ordem e sem ligar a acentos ("agua 20" encontra "Água Tónica 20cl").
    * customerId: junta o histórico de compras do cliente e põe primeiro os artigos que ele mais compra.
    */
-  async list(companyId: string, q?: string, includeInactive = false, customerId?: string, familyId?: string) {
+  async list(companyId: string, q?: string, includeInactive = false, customerId?: string, familyId?: string, f: { partnerId?: string; brandId?: string } = {}) {
     const conds = [eq(products.companyId, companyId)];
+    if (f.partnerId) conds.push(eq(products.partnerId, f.partnerId));
+    if (f.brandId) conds.push(eq(products.brandId, f.brandId));
     if (familyId) conds.push(inArray(products.familyId, await this.families.descendants(companyId, familyId)));
     if (!includeInactive) conds.push(eq(products.active, true));
     for (const word of searchWords(q)) {
@@ -342,8 +344,19 @@ export class ProductsService {
 @Controller('products')
 export class ProductsController {
   constructor(private readonly svc: ProductsService) {}
-  @Get() list(@Company() c: CompanyContext, @Query('q') q?: string, @Query('all') all?: string, @Query('customerId') customerId?: string, @Query('familyId') familyId?: string) {
-    return this.svc.list(c.companyId, q, all === '1', isUuid(customerId) ? customerId : undefined, isUuid(familyId) ? familyId : undefined);
+  @Get() list(
+    @Company() c: CompanyContext,
+    @Query('q') q?: string,
+    @Query('all') all?: string,
+    @Query('customerId') customerId?: string,
+    @Query('familyId') familyId?: string,
+    @Query('partnerId') partnerId?: string,
+    @Query('brandId') brandId?: string,
+  ) {
+    return this.svc.list(c.companyId, q, all === '1', isUuid(customerId) ? customerId : undefined, isUuid(familyId) ? familyId : undefined, {
+      partnerId: isUuid(partnerId) ? partnerId : undefined,
+      brandId: isUuid(brandId) ? brandId : undefined,
+    });
   }
   @Get('suggestions') suggestions(@Company() c: CompanyContext, @Query('customerId') customerId?: string) {
     return isUuid(customerId) ? this.svc.suggestions(c.companyId, customerId!) : [];

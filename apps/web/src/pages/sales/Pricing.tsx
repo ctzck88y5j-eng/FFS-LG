@@ -370,7 +370,7 @@ export function CustomerSpecialPrices() {
             </button>
           }
         >
-          <div className="form-grid">
+          <div className="form-grid cols-4">
             <Field label="Cliente" className="span-2">
               <CustomerPicker value={add.c} onChange={(c) => setAdd({ ...add, c })} />
             </Field>
@@ -383,13 +383,24 @@ export function CustomerSpecialPrices() {
                 <option value="DISCOUNT">Desc. 1 sobre o preço normal</option>
               </select>
             </Field>
-            {add.mode === 'PRICE' && (
+            {add.mode === 'PRICE' ? (
               <Field label="Preço s/ IVA">
                 <input inputMode="decimal" value={add.price} onChange={(e) => setAdd({ ...add, price: e.target.value })} />
+              </Field>
+            ) : (
+              <Field label="PVP do artigo">
+                <input readOnly disabled value={add.p ? eur((add.p as any).price) : ''} />
               </Field>
             )}
             <Field label={add.mode === 'PRICE' ? 'Desconto % (opcional)' : 'Desc. 1 %'}>
               <input inputMode="decimal" value={add.discountPct} onChange={(e) => setAdd({ ...add, discountPct: e.target.value })} />
+            </Field>
+            <Field label="Preço líquido">
+              <input
+                readOnly
+                disabled
+                value={add.p ? eur((add.mode === 'PRICE' ? Number(dec(add.price || '0')) : n((add.p as any).price)) * (1 - (Number(dec(add.discountPct || '0')) || 0) / 100)) : ''}
+              />
             </Field>
             <Field label="Válido de">
               <input type="date" value={add.from} onChange={(e) => setAdd({ ...add, from: e.target.value })} />
@@ -397,6 +408,9 @@ export function CustomerSpecialPrices() {
             <Field label="Até">
               <input type="date" value={add.to} onChange={(e) => setAdd({ ...add, to: e.target.value })} />
             </Field>
+            <p className="muted small span-2" style={{ alignSelf: 'center', margin: 0 }}>
+              Sem data final, a condição fica sem validade. No fim do prazo o programa avisa e pergunta se quer prolongar.
+            </p>
           </div>
         </Modal>
       )}
@@ -871,7 +885,14 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
           {k.rappelMode !== 'TIERS' && <RappelExample k={k} />}
         </div>
       )}
-      {k.kind !== 'RAPPEL' && <ContractItems items={k.items ?? []} onChange={(v) => set('items', v)} />}
+      {k.kind !== 'RAPPEL' && (
+        <ContractItems
+          items={k.items ?? []}
+          onChange={(v) => set('items', v)}
+          filters={{ partnerId: k.partnerId || undefined, brandId: k.brandId || undefined, familyId: k.familyId || undefined }}
+          partnerName={(opts?.partners ?? []).find((x: any) => x.id === k.partnerId)?.name}
+        />
+      )}
       {k.kind === 'RAPPEL' && (k.rappelMode || 'TIERS') === 'TIERS' && (
         <>
           <h3 className="mt">Escalões de rappel (sobre as vendas líquidas do período)</h3>
@@ -928,7 +949,17 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
 }
 
 /** Condições ao artigo: Desc. 1 acordado para artigos concretos (entra nos documentos e identifica o acordo nas reposições) */
-function ContractItems({ items, onChange }: { items: any[]; onChange: (v: any[]) => void }) {
+function ContractItems({
+  items,
+  onChange,
+  filters,
+  partnerName,
+}: {
+  items: any[];
+  onChange: (v: any[]) => void;
+  filters: { partnerId?: string; brandId?: string; familyId?: string };
+  partnerName?: string;
+}) {
   const [p, setP] = useState<ProductRef | null>(null);
   const [d, setD] = useState('');
   return (
@@ -975,7 +1006,7 @@ function ContractItems({ items, onChange }: { items: any[]; onChange: (v: any[])
       )}
       <div className="row" style={{ gap: 8, marginTop: 6, alignItems: 'flex-end' }}>
         <div className="grow">
-          <ProductPicker value={p} onChange={setP} placeholder="Artigo" />
+          <ProductPicker key={JSON.stringify(filters)} value={p} onChange={setP} filters={filters} placeholder={partnerName ? `Artigo de ${partnerName}` : 'Artigo'} />
         </div>
         <input inputMode="decimal" style={{ width: 110 }} placeholder="Desc. 1 %" value={d} onChange={(e) => setD(e.target.value)} />
         <button
