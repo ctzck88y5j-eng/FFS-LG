@@ -104,11 +104,14 @@ export async function resolvePrices(
     const cp = cps.find((c) => c.productId === p.id);
     // Desc. 1 especial do cliente: aplica-se sobre o preço normal (campanha, tabela ou PVP)
     const special = cp && cp.mode === 'DISCOUNT' ? D(cp.discountPct) : D(0);
+    // Desc. 1 acordado ao artigo num contrato/acordo em vigor
+    const itemDeal = contracts.flatMap((c) => (c.items ?? []).filter((i) => i.productId === p.id).map((i) => ({ c, d: D(i.discountPct) }))).sort((a, b) => b.d.cmp(a.d))[0];
     const base = Decimal.max(
       D(cust?.discount),
       D(group?.discountPct),
       ...contracts.filter((c) => (!c.familyId || c.familyId === p.familyId) && (!c.brandId || c.brandId === p.brandId)).map((c) => D(c.discountPct)),
       special,
+      itemDeal?.d ?? 0,
       0,
     );
     if (cp && cp.mode !== 'DISCOUNT') {
@@ -154,7 +157,14 @@ export async function resolvePrices(
       price: p.price,
       discountPct: base.toFixed(2),
       source: special.gt(0) && special.gte(base) ? 'CUSTOMER' : 'BASE',
-      label: special.gt(0) && special.gte(base) ? `PVP · Desc. 1 especial do cliente (${special.toFixed(2)}%)` : offer ? `PVP · ${offer.name}` : 'PVP do artigo',
+      label:
+        itemDeal && itemDeal.d.gte(base)
+          ? `PVP · ${itemDeal.c.reference ? `Acordo ${itemDeal.c.reference}` : itemDeal.c.title} (Desc. 1 ${itemDeal.d.toFixed(2)}%)`
+          : special.gt(0) && special.gte(base)
+            ? `PVP · Desc. 1 especial do cliente (${special.toFixed(2)}%)`
+            : offer
+              ? `PVP · ${offer.name}`
+              : 'PVP do artigo',
       special: special.gt(0),
       offer,
     });

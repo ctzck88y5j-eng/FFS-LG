@@ -2725,6 +2725,8 @@ export const customerContracts = pgTable(
     rappelMode: varchar('rappel_mode', { length: 10 }).notNull().default('TIERS'),
     rappelPct: numeric('rappel_pct', { precision: 5, scale: 2 }).notNull().default('0'),
     rappelStep: money('rappel_step'),
+    /** Condições ao artigo: Desc. 1 acordado para artigos concretos */
+    items: jsonb('items').$type<Array<{ productId: string; discountPct: string }>>().notNull().default([]),
     autoRenew: boolean('auto_renew').notNull().default(false),
     active: boolean('active').notNull().default(true),
     notes: text('notes').notNull().default(''),

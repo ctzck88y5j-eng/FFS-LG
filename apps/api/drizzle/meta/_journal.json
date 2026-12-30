@@ -435,6 +435,13 @@
       "when": 1798595697755,
       "tag": "0061_special_price_validity_rappel",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798633264438,
+      "tag": "0062_contract_items",
+      "breakpoints": true
     }
   ]
 }

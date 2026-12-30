@@ -55,6 +55,7 @@ export class RebatesService {
           order by d.date, d.full_number, l.line_number`,
     );
     const match = await this.actionMatcher(companyId, P.from, P.to);
+    const deal = await this.agreementMatcher(companyId, P.from, P.to);
     type V = { d1: number; offerValue: number; offerCost: number; offerQty: number; lines: number };
     const z = (): V => ({ d1: 0, offerValue: 0, offerCost: 0, offerQty: 0, lines: 0 });
     const tot = { c: z(), p: z() };
@@ -120,6 +121,7 @@ export class RebatesService {
             total: round2(n(r.d1) + n(r.offer_value)),
             action: act ? act.title : null,
             actionId: act?.id ?? null,
+            agreement: !r.is_offer && n(r.d1) !== 0 ? deal(r) : null,
           });
       }
       byPartner.set(pid, pe);
@@ -160,6 +162,28 @@ export class RebatesService {
       },
       truncated: detail.length >= 5000,
       options: { partners: names },
+    };
+  }
+
+  /**
+   * Contrato/acordo comercial de onde vem o Desc. 1 de uma linha: acordo do cliente em vigor na data da venda, com o
+   * artigo nas condições ao artigo ou, sem artigos, com desconto geral para o parceiro do artigo.
+   */
+  private async agreementMatcher(companyId: string, from: string, to: string) {
+    const ks = await rows<any>(
+      this.db,
+      sql`select id, customer_id, reference, title, partner_id, discount_pct, items, start_date::text f, coalesce(end_date::text, '9999-12-31') t
+          from customer_contracts where company_id = ${companyId} and kind <> 'RAPPEL' and active
+            and start_date <= ${to} and coalesce(end_date, '9999-12-31') >= ${from}`,
+    );
+    if (!ks.length) return () => null;
+    const label = (k: any) => (k.reference ? `Acordo n.º ${k.reference}` : k.title);
+    return (r: { customer_id: string | null; date: string; product_id: string | null; partner_id: string | null }) => {
+      const mine = ks.filter((k) => k.customer_id === r.customer_id && r.date >= k.f && r.date <= k.t);
+      const byItem = mine.find((k) => (k.items ?? []).some((i: { productId: string }) => i.productId === r.product_id));
+      if (byItem) return label(byItem);
+      const byPartner = mine.find((k) => k.partner_id && k.partner_id === r.partner_id && n(k.discount_pct) > 0);
+      return byPartner ? label(byPartner) : null;
     };
   }
 

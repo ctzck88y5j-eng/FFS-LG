@@ -748,6 +748,10 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
         rappelMode: k.kind === 'RAPPEL' ? k.rappelMode || 'TIERS' : undefined,
         rappelPct: dec(k.rappelPct || '0'),
         rappelStep: dec(k.rappelStep || '0'),
+        items:
+          k.kind === 'RAPPEL'
+            ? []
+            : (k.items ?? []).filter((i: any) => i.productId && i.discountPct !== '').map((i: any) => ({ productId: i.productId, discountPct: dec(i.discountPct) })),
         rappelPaid: dec(k.rappelPaid),
         autoRenew: !!k.autoRenew,
         active: k.active,
@@ -866,6 +870,7 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
           {k.rappelMode !== 'TIERS' && <RappelExample k={k} />}
         </div>
       )}
+      {k.kind !== 'RAPPEL' && <ContractItems items={k.items ?? []} onChange={(v) => set('items', v)} />}
       {k.kind === 'RAPPEL' && (k.rappelMode || 'TIERS') === 'TIERS' && (
         <>
           <h3 className="mt">Escalões de rappel (sobre as vendas líquidas do período)</h3>
@@ -921,6 +926,73 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
   );
 }
 
+/** Condições ao artigo: Desc. 1 acordado para artigos concretos (entra nos documentos e identifica o acordo nas reposições) */
+function ContractItems({ items, onChange }: { items: any[]; onChange: (v: any[]) => void }) {
+  const [p, setP] = useState<ProductRef | null>(null);
+  const [d, setD] = useState('');
+  return (
+    <>
+      <h3 className="mt">Condições ao artigo (Desc. 1)</h3>
+      {items.length > 0 && (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Artigo</th>
+                <th className="num">PVP</th>
+                <th className="num">Desc. 1 %</th>
+                <th className="num">Preço líquido</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((i, j) => (
+                <tr key={i.productId}>
+                  <td>
+                    {i.code} · {i.description}
+                  </td>
+                  <td className="num">{eur(i.price)}</td>
+                  <td className="num">
+                    <input
+                      inputMode="decimal"
+                      style={{ width: 90, textAlign: 'right' }}
+                      value={i.discountPct}
+                      onChange={(e) => onChange(items.map((x, k) => (k === j ? { ...x, discountPct: e.target.value } : x)))}
+                    />
+                  </td>
+                  <td className="num">{eur(n(i.price) * (1 - (Number(dec(i.discountPct || '0')) || 0) / 100))}</td>
+                  <td>
+                    <button className="btn small danger" onClick={() => onChange(items.filter((_, k) => k !== j))}>
+                      ×
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="row" style={{ gap: 8, marginTop: 6, alignItems: 'flex-end' }}>
+        <div className="grow">
+          <ProductPicker value={p} onChange={setP} placeholder="Artigo" />
+        </div>
+        <input inputMode="decimal" style={{ width: 110 }} placeholder="Desc. 1 %" value={d} onChange={(e) => setD(e.target.value)} />
+        <button
+          className="btn small"
+          disabled={!p || !(Number(dec(d || '0')) > 0) || items.some((i) => i.productId === p?.id)}
+          onClick={() => {
+            onChange([...items, { productId: p!.id, code: p!.code, description: p!.description, price: n((p as any).price), discountPct: d }]);
+            setP(null);
+            setD('');
+          }}
+        >
+          + Artigo
+        </button>
+      </div>
+    </>
+  );
+}
+
 /** Exemplo do cálculo com 25.000 € de vendas líquidas */
 function RappelExample({ k }: { k: any }) {
   const pct = Number(dec(k.rappelPct || '0')) || 0;
@@ -951,6 +1023,7 @@ const blankContract = (kind = 'AGREEMENT') => ({
   rappelPct: '0',
   rappelStep: '0',
   partnerId: '',
+  items: [],
   paymentTermsDays: '',
   familyId: '',
   brandId: '',
@@ -963,6 +1036,7 @@ const toForm = (k: any) => ({
   rappelPaid: String(k.rappelPaid),
   rappelPct: String(k.rappelPct ?? 0),
   rappelStep: String(k.rappelStep ?? 0),
+  items: (k.items ?? []).map((i: any) => ({ ...i, discountPct: String(n(i.discountPct)) })),
   rappelTiers: (k.rappelTiers ?? []).map((t: any) => ({ from: String(n(t.from)), pct: String(n(t.pct)) })),
   paymentTermsDays: k.paymentTermsDays ?? '',
 });
@@ -997,7 +1071,7 @@ export function SalesContracts() {
           { h: 'Cliente', r: (k: any) => <strong>{k.customerName}</strong> },
           { h: 'Contrato', r: (k: any) => k.title },
           { h: 'Tipo', r: (k: any) => KIND[k.kind] },
-          { h: 'Âmbito', r: (k: any) => k.scope },
+          { h: 'Âmbito', r: (k: any) => (k.items?.length ? `${k.scope} · ${k.items.length} artigo(s) com Desc. 1` : k.scope) },
           { h: 'Período', r: (k: any) => `${dmy(k.startDate)} – ${k.endDate ? dmy(k.endDate) : '…'}` },
           { h: 'Estado', r: (k: any) => <StateBadge s={k.state} /> },
           { h: 'Desc.', r: (k: any) => (n(k.discountPct) ? pctTxt(n(k.discountPct)) : '—'), num: true },

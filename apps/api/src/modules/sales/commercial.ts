@@ -1111,6 +1111,17 @@ export class CommercialService {
       .rows(sql`select k.*, c.name customer_name, f.name family_name, b.name brand_name, pt.name partner_name from customer_contracts k join customers c on c.id = k.customer_id
       left join product_families f on f.id = k.family_id left join brands b on b.id = k.brand_id left join partners pt on pt.id = k.partner_id
       where k.company_id = ${companyId} order by k.end_date nulls last`);
+    // artigos das condições ao artigo (código e descrição para mostrar)
+    const ids = [...new Set(list.flatMap((k) => ((k.items ?? []) as Array<{ productId: string }>).map((i) => i.productId)))];
+    const prods = ids.length
+      ? await this.rows(
+          sql`select id, code, description, price from products where company_id = ${companyId} and id in (${sql.join(
+            ids.map((i) => sql`${i}`),
+            sql`, `,
+          )})`,
+        )
+      : [];
+    const pmap = new Map(prods.map((p) => [p.id, p]));
     const out = [];
     for (const k of list) {
       const start = iso(k.start_date);
@@ -1146,6 +1157,12 @@ export class CommercialService {
         rappelMode: k.rappel_mode as 'TIERS' | 'PCT' | 'STEP',
         rappelPct: num(k.rappel_pct),
         rappelStep: num(k.rappel_step),
+        items: ((k.items ?? []) as Array<{ productId: string; discountPct: string }>).map((i) => ({
+          ...i,
+          code: pmap.get(i.productId)?.code ?? '',
+          description: pmap.get(i.productId)?.description ?? '(artigo apagado)',
+          price: num(pmap.get(i.productId)?.price),
+        })),
         autoRenew: k.auto_renew,
         active: k.active,
         notes: k.notes,
@@ -1191,6 +1208,9 @@ export class CommercialService {
       rappelMode: mode,
       rappelPct: dto.rappelPct ?? '0',
       rappelStep: dto.rappelStep ?? '0',
+      items: ((dto.items ?? []) as Array<{ productId: string; discountPct: string }>)
+        .filter((i) => i.productId && num(i.discountPct) > 0)
+        .map((i) => ({ productId: i.productId, discountPct: String(i.discountPct) })),
       autoRenew: !!dto.autoRenew,
       active: dto.active ?? true,
       notes: dto.notes ?? '',

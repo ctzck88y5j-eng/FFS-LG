@@ -110,9 +110,14 @@ class ContractDto {
   @IsOptional() @IsIn(['TIERS', 'PCT', 'STEP']) rappelMode?: string;
   @IsOptional() @IsNumberString() rappelPct?: string;
   @IsOptional() @IsNumberString() rappelStep?: string;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ContractItemDto) items?: ContractItemDto[];
   @IsOptional() @IsBoolean() autoRenew?: boolean;
   @IsOptional() @IsBoolean() active?: boolean;
   @IsOptional() @IsString() notes?: string;
+}
+class ContractItemDto {
+  @IsUUID() productId: string;
+  @IsNumberString() discountPct: string;
 }
 class ExtendDto {
   @IsOptional() @IsArray() @IsUUID('all', { each: true }) priceIds?: string[];

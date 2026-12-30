@@ -131,7 +131,7 @@ export function Rebates() {
                     {d.fromActions.actions.map((x: any) => (
                       <tr key={x.id}>
                         <td>
-                          <Link to={`/analise/parceiros/acoes?month=${x.month}`}>{x.title}</Link>
+                          <Link to={`/vendas/precos/acoes-parceiros?month=${x.month}`}>{x.title}</Link>
                         </td>
                         <td>{x.partner}</td>
                         <td>
@@ -235,7 +235,10 @@ export function Rebates() {
                     { h: 'Desc. 1 €', num: true, r: (x: any) => (x.d1 ? eur(x.d1) : '') },
                     { h: 'Oferta €', num: true, r: (x: any) => (x.offerValue ? eur(x.offerValue) : '') },
                     { h: 'A repor', num: true, r: (x: any) => <b>{eur(x.total)}</b> },
-                    { h: 'Origem', r: (x: any) => (x.action ? `📣 Ação mensal: ${x.action}` : 'Condição habitual') },
+                    {
+                      h: 'Origem',
+                      r: (x: any) => [x.action && `📣 Ação mensal: ${x.action}`, x.agreement && `📜 ${x.agreement}`].filter(Boolean).join(' · ') || 'Condição habitual',
+                    },
                   ]}
                 />
               </>

@@ -90,7 +90,7 @@ function PartnerCard({ p, month }: { p: any; month: string }) {
         <div className="row" style={{ gap: 8, alignItems: 'center' }}>
           <span className="muted small">últimos 12 meses</span>
           <Sparkline values={p.trend} color={C_CUR} />
-          <Link className="btn small" to={`/analise/parceiros/acoes`}>
+          <Link className="btn small" to={`/vendas/precos/acoes-parceiros`}>
             📣 {p.actions} {p.actions === 1 ? 'ação' : 'ações'}
           </Link>
           <button className="btn small" onClick={() => run(() => navigator.clipboard.writeText(summaryText(p, month, note)), 'Resumo copiado')}>

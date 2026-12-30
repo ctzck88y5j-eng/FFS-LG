@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Navigate, Route, useLocation } from 'react-router-dom';
 import { PageHead } from '../../components/ui';
 import { lazyNamed } from '../../lib/lazy';
+const PartnerActions = lazyNamed(() => import('../analytics/PartnerActions'), 'PartnerActions');
 const ReturnsList = lazyNamed(() => import('../logistics/Returns'), 'ReturnsList');
 
 const mSalesAnalytics = () => import('../analytics/SalesAnalytics');
@@ -117,6 +118,7 @@ export const SALES: Group[] = [
       { path: 'precos/campanhas', label: '📣 Campanhas e promoções', element: <Promotions /> },
       { path: 'precos/contratos', label: '📜 Contratos comerciais', element: <SalesContracts /> },
       { path: 'precos/rappel', label: '🎁 Rappel de clientes', element: <CustomerRappel /> },
+      { path: 'precos/acoes-parceiros', label: '📣 Ações dos parceiros', element: <PartnerActions /> },
     ],
   },
   {

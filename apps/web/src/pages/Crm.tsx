@@ -53,7 +53,7 @@ export function Agenda() {
               </li>
             ))}
           </ul>
-          <Link to="/analise/parceiros/acoes" className="small">
+          <Link to="/vendas/precos/acoes-parceiros" className="small">
             Ver todas as ações
           </Link>
         </div>
