@@ -4,6 +4,7 @@ import { del, get, openFile, post, put, qs } from '../../lib/api';
 import { dmy } from '../../lib/format';
 import { Badge, Empty, Field, Modal, PageHead, useAction } from '../../components/ui';
 import { readBase64 } from '../../components/ClientFiles';
+import { PdfImport, PresentationModal } from './PartnerPdf';
 
 export const KIND_ICON: Record<string, string> = {
   Promoção: '🏷️',
@@ -48,6 +49,7 @@ function clientText(items: any[], month: string) {
   const lines = [`Novidades de ${monthName(month)}:`, ''];
   for (const a of items) {
     lines.push(`${KIND_ICON[a.kind] ?? '📣'} ${a.partnerName} — ${a.title}`);
+    if (a.presentation?.headline) lines.push(`   ${a.presentation.headline}`);
     lines.push(`   ${period(a)}`);
     if (a.products) lines.push(`   Artigos: ${a.products}`);
     if (a.description) lines.push(`   ${a.description}`);
@@ -65,6 +67,9 @@ export function PartnerActions() {
   const [partnerId, setPartnerId] = useState('');
   const [edit, setEdit] = useState<any | null>(null);
   const [share, setShare] = useState(false);
+  const [pdf, setPdf] = useState(false);
+  const [show, setShow] = useState<string | null>(null);
+  const [gen, setGen] = useState<string | null>(null);
   const { data: opts } = useQuery({ queryKey: ['an-options'], queryFn: () => get('/analytics/options') });
   const { data } = useQuery({ queryKey: ['partner-actions', month, partnerId], queryFn: () => get('/partner-actions' + qs({ month, partnerId })) });
   const items: any[] = data?.items ?? [];
@@ -77,8 +82,16 @@ export function PartnerActions() {
         <button className="btn" onClick={() => setShare(true)} disabled={!items.length}>
           📋 Enviar a clientes
         </button>
-        <button className="btn primary" onClick={() => setEdit({ month, partnerId: partnerId || partners[0]?.id || '', kind: 'Promoção' })} disabled={!partners.length}>
+        <button className="btn" onClick={() => setEdit({ month, partnerId: partnerId || partners[0]?.id || '', kind: 'Promoção' })} disabled={!partners.length}>
           + Nova ação
+        </button>
+        <button
+          className="btn primary"
+          onClick={() => setPdf(true)}
+          disabled={!partners.length || data?.aiAvailable === false}
+          title={data?.aiAvailable === false ? 'Precisa da chave da API Claude (ANTHROPIC_API_KEY) no servidor' : undefined}
+        >
+          📄 Ler PDF do parceiro
         </button>
       </PageHead>
       <div className="card filter-bar">
@@ -121,9 +134,32 @@ export function PartnerActions() {
                     <div className="muted" style={{ marginTop: 4 }}>
                       📅 {period(a)}
                     </div>
+                    {a.presentation?.headline && (
+                      <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: 'linear-gradient(135deg, #2f3a1a, #6a7d1e)', color: '#fff', fontWeight: 600 }}>
+                        {a.presentation.headline}
+                      </div>
+                    )}
                     {a.products && <div style={{ marginTop: 6 }}>🍷 {a.products}</div>}
                     {a.description && <div style={{ marginTop: 6, whiteSpace: 'pre-wrap' }}>{a.description}</div>}
                     <div className="row" style={{ marginTop: 10, gap: 6 }}>
+                      {a.presentation ? (
+                        <button className="btn small primary" onClick={() => setShow(a.id)}>
+                          🎯 Apresentação e segmentos
+                        </button>
+                      ) : (
+                        data?.aiAvailable && (
+                          <button
+                            className="btn small"
+                            disabled={gen === a.id}
+                            onClick={() => {
+                              setGen(a.id);
+                              run(() => post(`/partner-actions/${a.id}/presentation`, {}).then(refresh), 'Apresentação preparada').finally(() => setGen(null));
+                            }}
+                          >
+                            {gen === a.id ? 'A preparar…' : '✨ Preparar apresentação'}
+                          </button>
+                        )
+                      )}
                       {a.hasAttachment && (
                         <button className="btn small" onClick={() => run(() => openFile(`/partner-actions/${a.id}/file`))}>
                           📎 {a.attachmentName}
@@ -151,6 +187,10 @@ export function PartnerActions() {
         ))
       )}
       {edit && <ActionForm initial={edit} partners={partners} kinds={data?.kinds ?? Object.keys(KIND_ICON)} onClose={() => setEdit(null)} onSaved={refresh} />}
+      {pdf && <PdfImport partners={partners} month={month} onClose={() => setPdf(false)} onSaved={refresh} />}
+      {show && items.find((x) => x.id === show) && (
+        <PresentationModal a={items.find((x) => x.id === show)} aiAvailable={!!data?.aiAvailable} onClose={() => setShow(null)} onRegenerated={refresh} />
+      )}
       {share && <ShareModal items={items} month={month} onClose={() => setShare(false)} />}
     </>
   );

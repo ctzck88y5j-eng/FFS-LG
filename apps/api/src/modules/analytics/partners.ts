@@ -1,13 +1,15 @@
 import { BadRequestException, Body, Controller, Delete, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
-import { IsBase64, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf } from 'class-validator';
+import { IsBase64, IsIn, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf } from 'class-validator';
 import { sql } from 'drizzle-orm';
 import type { Response } from 'express';
 import { Company, type CompanyContext, CurrentUser } from '../../common/auth.decorators';
 import type { AuthUser } from '../../common/auth.decorators';
 import { type Database, InjectDb } from '../../database/database.module';
 import { rows } from './common';
+import { PartnerAiService } from './partner-ai';
 
-export const ACTION_KINDS = ['Promoção', 'Oferta', 'Desconto', 'Ativação', 'Lançamento', 'Incentivo', 'Evento', 'Outro'] as const;
+import { ACTION_KINDS } from './partner-kinds';
+export { ACTION_KINDS };
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const MAX_FILE = 8 * 1024 * 1024;
 
@@ -24,6 +26,17 @@ export class PartnerActionDto {
   @IsOptional() @IsString() @MaxLength(100) attachmentMime?: string;
   /** Ficheiro em base64; "" retira o anexo; ausente mantém o que havia */
   @IsOptional() @ValidateIf((_, v) => v) @IsBase64() attachmentData?: string;
+  /** Apresentação de venda (lida do PDF); null retira; ausente mantém */
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsObject() presentation?: Record<string, unknown> | null;
+  @IsOptional() @IsIn(['manual', 'pdf']) source?: string;
+}
+
+export class PartnerPdfDto {
+  @IsString() @MaxLength(100) mediaType!: string;
+  @IsBase64() data!: string;
+  @IsOptional() @IsString() @MaxLength(200) name?: string;
+  @IsOptional() @ValidateIf((_, v) => v) @IsUUID() partnerId?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v) @Matches(MONTH) month?: string;
 }
 
 export class PartnerNoteDto {
@@ -76,7 +89,7 @@ export class PartnersService {
       this.db,
       sql`select a.id, a.partner_id "partnerId", p.name "partnerName", a.month, a.kind, a.title, a.description, a.products,
             a.start_date::text "startDate", a.end_date::text "endDate", a.attachment_name "attachmentName", a.attachment_mime "attachmentMime",
-            (a.attachment_data is not null) "hasAttachment", u.name "createdByName", a.created_at "createdAt"
+            (a.attachment_data is not null) "hasAttachment", a.presentation, a.source, u.name "createdByName", a.created_at "createdAt"
           from partner_actions a join partners p on p.id = a.partner_id left join users u on u.id = a.created_by
           where ${sql.join(c, sql` and `)} order by a.month desc, p.name, coalesce(a.start_date, '1900-01-01'), a.title`,
     );
@@ -90,9 +103,10 @@ export class PartnersService {
     const data = dto.attachmentData ? Buffer.from(dto.attachmentData, 'base64') : null;
     const [r] = await rows<any>(
       this.db,
-      sql`insert into partner_actions (company_id, partner_id, month, kind, title, description, products, start_date, end_date, attachment_name, attachment_mime, attachment_data, created_by)
+      sql`insert into partner_actions (company_id, partner_id, month, kind, title, description, products, start_date, end_date, attachment_name, attachment_mime, attachment_data, created_by, presentation, source)
           values (${companyId}, ${dto.partnerId}, ${dto.month}, ${dto.kind}, ${dto.title.trim()}, ${dto.description ?? ''}, ${dto.products ?? ''}, ${dto.startDate || null}, ${dto.endDate || null},
-            ${data ? (dto.attachmentName ?? 'anexo') : ''}, ${data ? (dto.attachmentMime ?? 'application/octet-stream') : ''}, ${data}, ${userId}) returning id`,
+            ${data ? (dto.attachmentName ?? 'anexo') : ''}, ${data ? (dto.attachmentMime ?? 'application/octet-stream') : ''}, ${data}, ${userId},
+            ${dto.presentation ? JSON.stringify(dto.presentation) : null}::jsonb, ${dto.source ?? 'manual'}) returning id`,
     );
     return r;
   }
@@ -106,10 +120,11 @@ export class PartnersService {
         : dto.attachmentData
           ? sql`, attachment_name = ${dto.attachmentName ?? 'anexo'}, attachment_mime = ${dto.attachmentMime ?? 'application/octet-stream'}, attachment_data = ${Buffer.from(dto.attachmentData, 'base64')}`
           : sql`, attachment_name = '', attachment_mime = '', attachment_data = null`;
+    const pres = dto.presentation === undefined ? sql`` : sql`, presentation = ${dto.presentation ? JSON.stringify(dto.presentation) : null}::jsonb`;
     const r = await rows<any>(
       this.db,
       sql`update partner_actions set partner_id = ${dto.partnerId}, month = ${dto.month}, kind = ${dto.kind}, title = ${dto.title.trim()}, description = ${dto.description ?? ''},
-            products = ${dto.products ?? ''}, start_date = ${dto.startDate || null}, end_date = ${dto.endDate || null} ${file}
+            products = ${dto.products ?? ''}, start_date = ${dto.startDate || null}, end_date = ${dto.endDate || null} ${file} ${pres}
           where company_id = ${companyId} and id = ${id} returning id`,
     );
     if (!r.length) throw new NotFoundException('Ação não encontrada');
@@ -245,9 +260,23 @@ export class PartnersService {
 
 @Controller('partner-actions')
 export class PartnerActionsController {
-  constructor(private readonly svc: PartnersService) {}
-  @Get() list(@Company() c: CompanyContext, @Query() q: { month?: string; partnerId?: string; activeOn?: string }) {
-    return this.svc.actions(c.companyId, q);
+  constructor(
+    private readonly svc: PartnersService,
+    private readonly ai: PartnerAiService,
+  ) {}
+  @Get() async list(@Company() c: CompanyContext, @Query() q: { month?: string; partnerId?: string; activeOn?: string }) {
+    const r = await this.svc.actions(c.companyId, q);
+    return { ...r, aiAvailable: this.ai.available, segments: await this.ai.segments(c.companyId) };
+  }
+  /** Lê o PDF do parceiro e devolve as ações com a apresentação de venda (para rever antes de gravar) */
+  @Post('read') read(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: PartnerPdfDto) {
+    return this.ai.read(c.companyId, u.id, dto);
+  }
+  @Post(':id/presentation') regenerate(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.ai.regenerate(c.companyId, u.id, id);
+  }
+  @Get(':id/targets') targets(@Company() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string, @Query('segment') segment: string) {
+    return this.ai.targets(c.companyId, id, segment ?? '');
   }
   @Post() create(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: PartnerActionDto) {
     return this.svc.createAction(c.companyId, u.id, dto);

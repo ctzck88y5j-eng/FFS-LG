@@ -421,6 +421,13 @@
       "when": 1798591074857,
       "tag": "0059_partner_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798592888442,
+      "tag": "0060_partner_action_presentation",
+      "breakpoints": true
     }
   ]
 }

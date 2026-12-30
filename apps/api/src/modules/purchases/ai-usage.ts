@@ -22,7 +22,7 @@ const API_PRICES: Record<string, [number, number]> = {
 export interface AiCall {
   companyId: string;
   userId?: string;
-  kind: 'invoice' | 'transport';
+  kind: 'invoice' | 'transport' | 'partner_action';
   mediaType: string;
   model?: string;
   inputTokens?: number;

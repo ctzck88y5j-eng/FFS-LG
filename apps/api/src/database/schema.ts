@@ -449,6 +449,10 @@ export const partnerActions = pgTable(
     attachmentName: varchar('attachment_name', { length: 200 }).notNull().default(''),
     attachmentMime: varchar('attachment_mime', { length: 100 }).notNull().default(''),
     attachmentData: bytea('attachment_data'),
+    /** Apresentação de venda e sugestões por segmento (geradas a partir do PDF do parceiro) */
+    presentation: jsonb('presentation'),
+    /** manual | pdf */
+    source: varchar('source', { length: 10 }).notNull().default('manual'),
     createdBy: uuid('created_by'),
     createdAt: createdAt(),
   },

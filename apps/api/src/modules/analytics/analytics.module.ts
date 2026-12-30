@@ -9,6 +9,7 @@ import { RebatesService, type RebateFilter } from './rebates';
 import { PurchasesAnalyticsService, type PurchaseFilter } from './purchases';
 import { SalesAnalyticsService, type SalesFilter } from './sales';
 import { PartnerActionsController, PartnerSummaryController, PartnersService } from './partners';
+import { PartnerAiService } from './partner-ai';
 
 type Q = { from?: string; to?: string; compare?: string };
 
@@ -114,6 +115,6 @@ export class ExtractorsController {
 @Module({
   imports: [InventoryModule],
   controllers: [AnalyticsController, ExtractorsController, PartnerActionsController, PartnerSummaryController],
-  providers: [SalesAnalyticsService, PurchasesAnalyticsService, RebatesService, ModulesAnalyticsService, ExtractorsService, PartnersService],
+  providers: [SalesAnalyticsService, PurchasesAnalyticsService, RebatesService, ModulesAnalyticsService, ExtractorsService, PartnersService, PartnerAiService],
 })
 export class AnalyticsModule {}
