@@ -414,6 +414,13 @@
       "when": 1797906512291,
       "tag": "0058_returns_links",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798591074857,
+      "tag": "0059_partner_actions",
+      "breakpoints": true
     }
   ]
 }

@@ -30,6 +30,10 @@ const mRebates = () => import('./pages/analytics/Rebates');
 const Rebates = lazyNamed(mRebates, 'Rebates');
 const mExtractors = () => import('./pages/analytics/Extractors');
 const Extractors = lazyNamed(mExtractors, 'Extractors');
+const mPartnerActions = () => import('./pages/analytics/PartnerActions');
+const PartnerActions = lazyNamed(mPartnerActions, 'PartnerActions');
+const mPartnerSummary = () => import('./pages/analytics/PartnerSummary');
+const PartnerSummary = lazyNamed(mPartnerSummary, 'PartnerSummary');
 const mModuleAnalytics = () => import('./pages/analytics/ModuleAnalytics');
 const CrmAnalytics = lazyNamed(mModuleAnalytics, 'CrmAnalytics');
 const ExecutiveAnalytics = lazyNamed(mModuleAnalytics, 'ExecutiveAnalytics');
@@ -117,6 +121,8 @@ export function App() {
         <Route path="compras/analise" element={<PurchasesAnalytics />} />
         <Route path="analise/parceiros/reposicoes" element={<Rebates />} />
         <Route path="analise/parceiros/extratores" element={<Extractors />} />
+        <Route path="analise/parceiros/acoes" element={<PartnerActions />} />
+        <Route path="analise/parceiros/resumo" element={<PartnerSummary />} />
         <Route path="analise/reposicoes" element={<Navigate to="/analise/parceiros/reposicoes" replace />} />
         <Route path="analise/painel" element={<ExecutiveAnalytics />} />
         <Route path="analise/stocks" element={<StockAnalytics />} />

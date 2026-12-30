@@ -224,6 +224,40 @@ export class ModulesAnalyticsService {
       this.db,
       sql`select count(*) filter (where not done) as open, count(*) filter (where not done and due_date < ${today}) as overdue from tasks where company_id = ${companyId}`,
     );
+    const SALE_DOC = sql.raw(`d.status = 'N' and d.document_type in ('FT','FS','FR','ND','NC')`);
+    const SGN = sql.raw(`(case when d.document_type = 'NC' then -1 else 1 end)`);
+    const [reasonRows, dowSales, dowVisits, dayRows] = await Promise.all([
+      rows<{ reason: string; cur: string; prev: string }>(
+        this.db,
+        sql`select coalesce(nullif(trim(reason), ''), '(sem motivo)') as reason,
+            count(*) filter (where date between ${P.from} and ${P.to}) as cur, count(*) filter (where date between ${P.pfrom} and ${P.pto}) as prev
+          from visits where company_id = ${companyId} and not ordered and (date between ${P.from} and ${P.to} or date between ${P.pfrom} and ${P.pto}) group by 1`,
+      ),
+      rows<{ dow: string; net: string; prev: string; docs: string; customers: string }>(
+        this.db,
+        sql`select extract(isodow from d.date)::int as dow,
+            sum(${SGN} * d.net_total) filter (where d.date between ${P.from} and ${P.to}) as net,
+            sum(${SGN} * d.net_total) filter (where d.date between ${P.pfrom} and ${P.pto}) as prev,
+            count(*) filter (where d.date between ${P.from} and ${P.to} and d.document_type <> 'NC') as docs,
+            count(distinct d.customer_id) filter (where d.date between ${P.from} and ${P.to}) as customers
+          from documents d where d.company_id = ${companyId} and ${SALE_DOC} and (d.date between ${P.from} and ${P.to} or d.date between ${P.pfrom} and ${P.pto}) group by 1`,
+      ),
+      rows<{ dow: string; total: string; ordered: string }>(
+        this.db,
+        sql`select extract(isodow from date)::int as dow, count(*) as total, count(*) filter (where ordered) as ordered
+          from visits where company_id = ${companyId} and date between ${P.from} and ${P.to} group by 1`,
+      ),
+      rows<{ day: string; customers: string; buying: string; net: string }>(
+        this.db,
+        sql`select coalesce(nullif(c.visit_day, ''), '(sem dia)') as day, count(*) as customers,
+            count(*) filter (where s.net is not null) as buying, coalesce(sum(s.net), 0) as net
+          from customers c left join (select d.customer_id, sum(${SGN} * d.net_total) net from documents d
+              where d.company_id = ${companyId} and ${SALE_DOC} and d.date between ${P.from} and ${P.to} group by 1) s on s.customer_id = c.id
+          where c.company_id = ${companyId} and c.active group by 1`,
+      ),
+    ]);
+    const DOW = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
+    const DAY_ORDER = [...DOW, '(sem dia)'];
     const sps = await rows<{ id: string; name: string }>(this.db, sql`select id, name from salespeople where company_id = ${companyId}`);
     const spName = new Map(sps.map((s) => [s.id, s.name]));
     const bySp = new Map<string, { label: string; visits: number; ordered: number; prospects: number; prev: number }>();
@@ -281,6 +315,27 @@ export class ModulesAnalyticsService {
         value: round2(n(props.find((p) => p.status === s)?.v)),
       })),
       salespeople: [...bySp.values()].map((e) => ({ ...e, hitRate: pct(e.ordered, e.visits) })).sort((a, b) => b.visits - a.visits),
+      noOrderReasons: reasonRows
+        .map((r) => ({ label: r.reason, value: n(r.cur), prev: n(r.prev) }))
+        .filter((r) => r.value || r.prev)
+        .sort((a, b) => b.value - a.value),
+      weekdays: DOW.map((label, i) => {
+        const s = dowSales.find((r) => n(r.dow) === i + 1);
+        const v = dowVisits.find((r) => n(r.dow) === i + 1);
+        return {
+          label,
+          net: round2(n(s?.net)),
+          prev: round2(n(s?.prev)),
+          docs: n(s?.docs),
+          customers: n(s?.customers),
+          avgTicket: n(s?.docs) ? round2(n(s?.net) / n(s?.docs)) : 0,
+          visits: n(v?.total),
+          hitRate: pct(n(v?.ordered), n(v?.total)),
+        };
+      }).filter((d, i) => i < 5 || d.net || d.visits),
+      visitDays: dayRows
+        .map((r) => ({ label: r.day, customers: n(r.customers), buying: n(r.buying), net: round2(n(r.net)), share: pct(n(r.buying), n(r.customers)) }))
+        .sort((a, b) => DAY_ORDER.indexOf(a.label) - DAY_ORDER.indexOf(b.label)),
     };
   }
 

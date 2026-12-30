@@ -538,6 +538,9 @@ input[type='file'] {
 .form-grid .span-2 {
   grid-column: span 2;
 }
+.form-grid .span-full {
+  grid-column: 1 / -1;
+}
 .check {
   flex-direction: row !important;
   align-items: center;

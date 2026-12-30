@@ -391,6 +391,66 @@ export function CrmAnalytics() {
               ]}
             />
           </div>
+          <SectionTitle title="Visitas e dias da semana" sub="Porque não há encomenda, em que dias se vende mais e como está distribuída a carteira pelos dias de visita" />
+          <ChartGrid>
+            <ChartCard
+              title="Motivos de não encomenda"
+              sub="Visitas sem encomenda · comparação no traço"
+              table={{
+                rows: d.noOrderReasons ?? [],
+                columns: [
+                  { h: 'Motivo', r: (r: any) => r.label },
+                  { h: 'Visitas', num: true, r: (r: any) => fmtInt(r.value) },
+                  { h: 'Comparação', num: true, r: (r: any) => fmtInt(r.prev) },
+                ],
+              }}
+            >
+              {d.noOrderReasons?.length ? (
+                <BarList fmt={fmtInt} items={d.noOrderReasons.map((r: any) => ({ id: r.label, label: r.label, value: r.value, prev: r.prev }))} />
+              ) : (
+                <div className="muted">Sem visitas sem encomenda neste período.</div>
+              )}
+            </ChartCard>
+            <ChartCard
+              title="Vendas por dia da semana"
+              sub="Vendas líquidas pela data do documento"
+              table={{
+                rows: d.weekdays ?? [],
+                columns: [
+                  { h: 'Dia', r: (r: any) => r.label },
+                  { h: 'Vendas', num: true, r: (r: any) => fmtEur0(r.net) },
+                  { h: 'Comparação', num: true, r: (r: any) => fmtEur0(r.prev) },
+                  { h: 'Documentos', num: true, r: (r: any) => fmtInt(r.docs) },
+                  { h: 'Ticket médio', num: true, r: (r: any) => fmtEur0(r.avgTicket) },
+                  { h: 'Visitas', num: true, r: (r: any) => fmtInt(r.visits) },
+                  { h: 'Com encomenda', num: true, r: (r: any) => (r.hitRate == null ? '—' : fmtPct(r.hitRate)) },
+                ],
+              }}
+            >
+              <ColumnChart
+                labels={(d.weekdays ?? []).map((r: any) => r.label)}
+                series={[
+                  { name: 'Período', values: (d.weekdays ?? []).map((r: any) => r.net), color: C_CUR },
+                  { name: 'Comparação', values: (d.weekdays ?? []).map((r: any) => r.prev), color: C_PREV },
+                ]}
+              />
+            </ChartCard>
+          </ChartGrid>
+          <SectionTitle title="Clientes por dia de visita" sub="Clientes ativos com cada dia de visita na ficha, quantos compraram no período e quanto" />
+          <div className="card flush">
+            <DataTable
+              rows={d.visitDays ?? []}
+              exportTitle="Clientes_por_dia_de_visita"
+              columns={[
+                { h: 'Dia de visita', r: (r: any) => <strong>{r.label}</strong> },
+                { h: 'Clientes', num: true, r: (r: any) => fmtInt(r.customers) },
+                { h: 'Compraram', num: true, r: (r: any) => fmtInt(r.buying) },
+                { h: '% a comprar', num: true, r: (r: any) => (r.share == null ? '—' : fmtPct(r.share)) },
+                { h: 'Vendas', num: true, r: (r: any) => fmtEur0(r.net) },
+                { h: 'Por cliente', num: true, r: (r: any) => (r.buying ? fmtEur0(r.net / r.buying) : '—') },
+              ]}
+            />
+          </div>
         </>
       )}
     </Shell>

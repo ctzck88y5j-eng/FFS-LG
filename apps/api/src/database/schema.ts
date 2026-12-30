@@ -426,6 +426,56 @@ export const partners = pgTable(
   (t) => [uniqueIndex('partners_uq').on(t.companyId, t.code), uniqueIndex('partners_supplier_uq').on(t.supplierId)],
 );
 
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+
+/** Ações comerciais dos parceiros (promoções, lançamentos, incentivos), por mês */
+export const partnerActions = pgTable(
+  'partner_actions',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    partnerId: uuid('partner_id')
+      .notNull()
+      .references(() => partners.id, { onDelete: 'cascade' }),
+    month: varchar('month', { length: 7 }).notNull(),
+    kind: varchar('kind', { length: 30 }).notNull().default('Promoção'),
+    title: varchar('title', { length: 200 }).notNull(),
+    description: text('description').notNull().default(''),
+    products: text('products').notNull().default(''),
+    startDate: date('start_date'),
+    endDate: date('end_date'),
+    attachmentName: varchar('attachment_name', { length: 200 }).notNull().default(''),
+    attachmentMime: varchar('attachment_mime', { length: 100 }).notNull().default(''),
+    attachmentData: bytea('attachment_data'),
+    createdBy: uuid('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('partner_actions_month_idx').on(t.companyId, t.month)],
+);
+
+/** Resumo mensal escrito por parceiro: pontos positivos, negativos e próximos passos */
+export const partnerMonthNotes = pgTable(
+  'partner_month_notes',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'cascade' }),
+    partnerId: uuid('partner_id')
+      .notNull()
+      .references(() => partners.id, { onDelete: 'cascade' }),
+    month: varchar('month', { length: 7 }).notNull(),
+    positives: text('positives').notNull().default(''),
+    negatives: text('negatives').notNull().default(''),
+    nextSteps: text('next_steps').notNull().default(''),
+    updatedBy: uuid('updated_by'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('partner_month_notes_uq').on(t.companyId, t.partnerId, t.month)],
+);
+
 /** Famílias de artigos em árvore: família > subfamília > ... (sem limite de níveis) */
 export const productFamilies = pgTable(
   'product_families',
@@ -1232,7 +1282,6 @@ export const tasks = pgTable('tasks', {
 });
 
 /** Conteúdo binário de ficheiros (guardado na base de dados: funciona em qualquer alojamento) */
-const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
 
 /**
  * Anexos de clientes e prospetos, por pasta: "documentos" (ex.: certidão do registo comercial)

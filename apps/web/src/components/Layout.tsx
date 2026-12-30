@@ -36,6 +36,8 @@ const MODULES: Array<{ title: string; items: MenuItem[] }> = [
       {
         label: '🤝 Parceiros',
         children: [
+          { to: '/analise/parceiros/resumo', label: '📝 Resumo mensal' },
+          { to: '/analise/parceiros/acoes', label: '📣 Ações dos parceiros' },
           { to: '/analise/parceiros/reposicoes', label: '🎁 Reposições' },
           { to: '/analise/parceiros/extratores', label: '📤 Extratores' },
         ],

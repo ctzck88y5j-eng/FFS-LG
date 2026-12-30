@@ -20,6 +20,7 @@ export function Agenda() {
   const { data } = useQuery({ queryKey: ['agenda', day, sp], queryFn: () => get('/crm/agenda' + qs({ day, salespersonId: sp })) });
   const { data: visitsToday = [] } = useQuery({ queryKey: ['visits', 'today'], queryFn: () => get('/crm/visits' + qs({ from: today(), to: today() })) });
   const visited = new Set(visitsToday.map((v: any) => v.customerId ?? v.leadId));
+  const { data: liveActions } = useQuery({ queryKey: ['partner-actions', 'today'], queryFn: () => get('/partner-actions' + qs({ activeOn: today() })) });
   const quickVisit = (r: any, ordered: boolean) =>
     run(async () => {
       const reason = ordered ? '' : (prompt('Motivo de não haver encomenda', 'Tem stock') ?? '');
@@ -40,6 +41,23 @@ export function Agenda() {
           ))}
         </select>
       </PageHead>
+      {!!liveActions?.items?.length && (
+        <div className="card" style={{ borderLeft: '4px solid #f47230' }}>
+          <strong>📣 Ações dos parceiros a decorrer — leve-as aos clientes</strong>
+          <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+            {liveActions.items.map((a: any) => (
+              <li key={a.id}>
+                <strong>{a.partnerName}</strong> · {a.title}
+                {a.endDate ? <span className="muted"> · até {dmy(a.endDate)}</span> : null}
+                {a.products ? <span className="muted"> · {a.products}</span> : null}
+              </li>
+            ))}
+          </ul>
+          <Link to="/analise/parceiros/acoes" className="small">
+            Ver todas as ações
+          </Link>
+        </div>
+      )}
       <div className="tabs">
         {WEEK_DAYS.map((d) => (
           <button key={d} className={d === day ? 'active' : ''} onClick={() => setDay(d)}>

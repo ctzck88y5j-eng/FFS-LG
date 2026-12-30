@@ -95,6 +95,8 @@ const MARKET_DIMS: Array<[string, string]> = [
   ['segment', 'Segmentos'],
   ['group', 'Grupos de clientes'],
   ['territory', 'Territórios'],
+  ['distrito', 'Distritos'],
+  ['concelho', 'Concelhos'],
   ['city', 'Localidades'],
   ['country', 'Países'],
 ];
@@ -133,6 +135,7 @@ export function Markets() {
             exportTitle="Mercados e canais"
             columns={[
               { h: MARKET_DIMS.find(([k]) => k === dim)![1], r: (r: any) => <strong>{label(r)}</strong> },
+              ...(dim === 'concelho' ? [{ h: 'Distrito', r: (r: any) => r.distrito }] : []),
               { h: 'Vendas', r: (r: any) => eur(r.net), num: true },
               { h: 'Ano anterior', r: (r: any) => eur(r.prev), num: true },
               { h: 'Variação', r: (r: any) => growthCell(r.growth), num: true },

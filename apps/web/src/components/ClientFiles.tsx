@@ -11,7 +11,7 @@ const MAX_MB = 15;
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 /** Lê o ficheiro escolhido como base64 (sem o prefixo data:) */
-function readBase64(file: File) {
+export function readBase64(file: File) {
   return new Promise<string>((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
