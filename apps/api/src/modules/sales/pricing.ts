@@ -72,12 +72,15 @@ export async function resolvePrices(
         .where(and(eq(priceListItems.priceListId, list.id), inArray(priceListItems.productId, productIds)))
     : [];
 
-  const cps = cust
-    ? await db
-        .select()
-        .from(customerPrices)
-        .where(and(eq(customerPrices.customerId, cust.id), inArray(customerPrices.productId, productIds)))
-    : [];
+  // preços especiais em vigor na data (fora da validade deixam de se aplicar)
+  const cps = (
+    cust
+      ? await db
+          .select()
+          .from(customerPrices)
+          .where(and(eq(customerPrices.customerId, cust.id), inArray(customerPrices.productId, productIds)))
+      : []
+  ).filter((c) => inRange(date, c.startDate, c.endDate));
 
   const promos = (
     await db
@@ -98,14 +101,17 @@ export async function resolvePrices(
     : [];
 
   for (const p of prods) {
+    const cp = cps.find((c) => c.productId === p.id);
+    // Desc. 1 especial do cliente: aplica-se sobre o preço normal (campanha, tabela ou PVP)
+    const special = cp && cp.mode === 'DISCOUNT' ? D(cp.discountPct) : D(0);
     const base = Decimal.max(
       D(cust?.discount),
       D(group?.discountPct),
       ...contracts.filter((c) => (!c.familyId || c.familyId === p.familyId) && (!c.brandId || c.brandId === p.brandId)).map((c) => D(c.discountPct)),
+      special,
       0,
     );
-    const cp = cps.find((c) => c.productId === p.id);
-    if (cp) {
+    if (cp && cp.mode !== 'DISCOUNT') {
       out.set(p.id, {
         price: cp.price,
         discountPct: (cp.discountPct != null ? D(cp.discountPct) : base).toFixed(2),
@@ -144,7 +150,14 @@ export async function resolvePrices(
       out.set(p.id, { price: price.toString(), discountPct: base.toFixed(2), source: 'LIST', label: `Tabela: ${list!.name} (${list!.adjustPct}%)`, special: false, offer });
       continue;
     }
-    out.set(p.id, { price: p.price, discountPct: base.toFixed(2), source: 'BASE', label: offer ? `PVP · ${offer.name}` : 'PVP do artigo', special: false, offer });
+    out.set(p.id, {
+      price: p.price,
+      discountPct: base.toFixed(2),
+      source: special.gt(0) && special.gte(base) ? 'CUSTOMER' : 'BASE',
+      label: special.gt(0) && special.gte(base) ? `PVP · Desc. 1 especial do cliente (${special.toFixed(2)}%)` : offer ? `PVP · ${offer.name}` : 'PVP do artigo',
+      special: special.gt(0),
+      offer,
+    });
   }
   return out;
 }

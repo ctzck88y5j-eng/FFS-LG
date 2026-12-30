@@ -917,12 +917,22 @@ export class CommercialService {
   /** Todos os preços personalizados por cliente */
   async customerPricesAll(companyId: string) {
     const r = await this.rows(sql`select cp.id, cp.customer_id "customerId", c.code customer_code, c.name customer_name, cp.product_id "productId", p.code, p.description,
-        p.price base, cp.price, cp.discount_pct "discountPct", p.average_cost cost
+        p.price base, cp.price, cp.discount_pct "discountPct", p.average_cost cost, cp.mode, cp.start_date::text "startDate", cp.end_date::text "endDate"
       from customer_prices cp join customers c on c.id = cp.customer_id join products p on p.id = cp.product_id
       where c.company_id = ${companyId} order by c.name, p.code limit 3000`);
+    const today = todayIso();
     return r.map((x) => {
-      const eff = num(x.price) * (1 - num(x.discountPct) / 100);
-      return { ...x, diffPct: change(eff, num(x.base)), marginPct: pctOf(eff - num(x.cost), eff) };
+      const eff = (x.mode === 'DISCOUNT' ? num(x.base) : num(x.price)) * (1 - num(x.discountPct) / 100);
+      const state = !x.endDate
+        ? 'Sem validade'
+        : x.endDate < today
+          ? 'Expirado'
+          : x.startDate && x.startDate > today
+            ? 'Agendado'
+            : daysBetween(today, x.endDate) <= 31
+              ? 'A terminar'
+              : 'Em vigor';
+      return { ...x, net: r2(eff), state, diffPct: change(eff, num(x.base)), marginPct: pctOf(eff - num(x.cost), eff) };
     });
   }
 
@@ -1081,25 +1091,38 @@ export class CommercialService {
 
   // ─── contratos e rappel ───
 
-  private async contractSales(companyId: string, k: { customerId: string; startDate: string; endDate: string | null; familyId: string | null; brandId: string | null }) {
+  private async contractSales(
+    companyId: string,
+    k: { customerId: string; startDate: string; endDate: string | null; familyId: string | null; brandId: string | null; partnerId?: string | null },
+  ) {
     const end = k.endDate && k.endDate < todayIso() ? k.endDate : todayIso();
     const [r] = await this
       .rows(sql`select coalesce(sum(${SG} * l.net_amount), 0) v from documents d join document_lines l on l.document_id = d.id left join products p on p.id = l.product_id
       where d.company_id = ${companyId} and d.customer_id = ${k.customerId} and ${SALE} and d.date between ${k.startDate} and ${end}
-      ${k.familyId ? sql`and p.family_id = ${k.familyId}` : sql``} ${k.brandId ? sql`and p.brand_id = ${k.brandId}` : sql``}`);
+      ${k.familyId ? sql`and p.family_id = ${k.familyId}` : sql``} ${k.brandId ? sql`and p.brand_id = ${k.brandId}` : sql``}
+      ${k.partnerId ? sql`and p.partner_id = ${k.partnerId}` : sql``}`);
     return num(r?.v);
   }
 
   async contracts(companyId: string) {
     const today = todayIso();
     const { policies } = await loadSalesSettings(this.db, companyId);
-    const list = await this.rows(sql`select k.*, c.name customer_name, f.name family_name, b.name brand_name from customer_contracts k join customers c on c.id = k.customer_id
-      left join product_families f on f.id = k.family_id left join brands b on b.id = k.brand_id where k.company_id = ${companyId} order by k.end_date nulls last`);
+    const list = await this
+      .rows(sql`select k.*, c.name customer_name, f.name family_name, b.name brand_name, pt.name partner_name from customer_contracts k join customers c on c.id = k.customer_id
+      left join product_families f on f.id = k.family_id left join brands b on b.id = k.brand_id left join partners pt on pt.id = k.partner_id
+      where k.company_id = ${companyId} order by k.end_date nulls last`);
     const out = [];
     for (const k of list) {
       const start = iso(k.start_date);
       const endD = k.end_date ? iso(k.end_date) : null;
-      const sales = await this.contractSales(companyId, { customerId: k.customer_id, startDate: start, endDate: endD, familyId: k.family_id, brandId: k.brand_id });
+      const sales = await this.contractSales(companyId, {
+        customerId: k.customer_id,
+        startDate: start,
+        endDate: endD,
+        familyId: k.family_id,
+        brandId: k.brand_id,
+        partnerId: k.partner_id,
+      });
       const daysLeft = endD ? daysBetween(today, endD) : null;
       out.push({
         id: k.id,
@@ -1116,8 +1139,13 @@ export class CommercialService {
         rappelTiers: k.rappel_tiers,
         familyId: k.family_id,
         brandId: k.brand_id,
-        scope: k.family_name ?? k.brand_name ?? 'Todos os artigos',
+        partnerId: k.partner_id,
+        partnerName: k.partner_name,
+        scope: [k.partner_name && `Parceiro ${k.partner_name}`, k.family_name, k.brand_name].filter(Boolean).join(' · ') || 'Todos os artigos',
         rappelPaid: num(k.rappel_paid),
+        rappelMode: k.rappel_mode as 'TIERS' | 'PCT' | 'STEP',
+        rappelPct: num(k.rappel_pct),
+        rappelStep: num(k.rappel_step),
         autoRenew: k.auto_renew,
         active: k.active,
         notes: k.notes,
@@ -1141,7 +1169,10 @@ export class CommercialService {
   async saveContract(ctx: CompanyContext, user: AuthUser, id: string | null, dto: Row) {
     if (dto.endDate && dto.endDate < dto.startDate) throw bad('A data de fim é anterior à de início');
     const tiers = (dto.rappelTiers ?? []).filter((t: Row) => t.from !== '' && t.pct !== '').sort((a: Row, b: Row) => num(a.from) - num(b.from));
-    if (dto.kind === 'RAPPEL' && !tiers.length) throw bad('Indique pelo menos um escalão de rappel');
+    const mode = dto.kind === 'RAPPEL' ? (dto.rappelMode ?? 'TIERS') : 'TIERS';
+    if (dto.kind === 'RAPPEL' && mode === 'TIERS' && !tiers.length) throw bad('Indique pelo menos um escalão de rappel');
+    if (dto.kind === 'RAPPEL' && mode !== 'TIERS' && !(num(dto.rappelPct) > 0)) throw bad('Indique a percentagem de rappel');
+    if (dto.kind === 'RAPPEL' && mode === 'STEP' && !(num(dto.rappelStep) > 0)) throw bad('Indique o valor de cada escalão (y €)');
     const v = {
       customerId: dto.customerId,
       reference: dto.reference ?? '',
@@ -1156,6 +1187,10 @@ export class CommercialService {
       familyId: dto.familyId || null,
       brandId: dto.brandId || null,
       rappelPaid: dto.rappelPaid ?? '0',
+      partnerId: dto.partnerId || null,
+      rappelMode: mode,
+      rappelPct: dto.rappelPct ?? '0',
+      rappelStep: dto.rappelStep ?? '0',
       autoRenew: !!dto.autoRenew,
       active: dto.active ?? true,
       notes: dto.notes ?? '',
@@ -1187,23 +1222,113 @@ export class CommercialService {
     const list = (await this.contracts(companyId)).filter((k) => k.kind === 'RAPPEL');
     return list.map((k) => {
       const tiers = (k.rappelTiers as Array<{ from: string; pct: string }>).map((t) => ({ from: num(t.from), pct: num(t.pct) })).sort((a, b) => a.from - b.from);
-      const reached = [...tiers].reverse().find((t) => k.sales >= t.from) ?? null;
-      const next = tiers.find((t) => t.from > k.sales) ?? null;
-      const due = reached ? r2((k.sales * reached.pct) / 100) : 0;
       const elapsed = Math.max(1, daysBetween(k.startDate, k.endDate && k.endDate < today ? k.endDate : today) + 1);
       const total = k.endDate ? daysBetween(k.startDate, k.endDate) + 1 : 365;
       const projected = r2((k.sales / elapsed) * total);
-      const projTier = [...tiers].reverse().find((t) => projected >= t.from) ?? null;
+      // Rappel devido para um valor de vendas líquidas, conforme o tipo de acordo
+      const calc = (v: number) => {
+        if (k.rappelMode === 'PCT') return { pct: k.rappelPct, due: r2((Math.max(0, v) * k.rappelPct) / 100) };
+        if (k.rappelMode === 'STEP') {
+          // x % sobre cada bloco completo de y € de vendas líquidas
+          const blocks = k.rappelStep > 0 ? Math.floor(Math.max(0, v) / k.rappelStep) : 0;
+          return { pct: k.rappelPct, due: r2((blocks * k.rappelStep * k.rappelPct) / 100), blocks };
+        }
+        const t = [...tiers].reverse().find((x) => v >= x.from) ?? null;
+        return { pct: t?.pct ?? 0, due: t ? r2((v * t.pct) / 100) : 0 };
+      };
+      const cur = calc(k.sales);
+      const next =
+        k.rappelMode === 'STEP' && k.rappelStep > 0
+          ? (() => {
+              const from = ((cur as { blocks?: number }).blocks! + 1) * k.rappelStep;
+              return { from, pct: k.rappelPct, missing: r2(from - k.sales) };
+            })()
+          : k.rappelMode === 'PCT'
+            ? null
+            : (() => {
+                const t = tiers.find((x) => x.from > k.sales);
+                return t ? { from: t.from, pct: t.pct, missing: r2(t.from - k.sales) } : null;
+              })();
+      const rule =
+        k.rappelMode === 'PCT'
+          ? `${k.rappelPct}% sobre as vendas líquidas`
+          : k.rappelMode === 'STEP'
+            ? `${k.rappelPct}% por cada ${eurTxt(k.rappelStep)} de vendas líquidas`
+            : tiers.map((t) => `${t.pct}% a partir de ${eurTxt(t.from)}`).join(' · ');
       return {
         ...k,
-        tierPct: reached?.pct ?? 0,
-        due,
-        balance: r2(due - k.rappelPaid),
-        nextTier: next ? { from: next.from, pct: next.pct, missing: r2(next.from - k.sales) } : null,
+        rule,
+        tierPct: cur.pct,
+        due: cur.due,
+        balance: r2(cur.due - k.rappelPaid),
+        nextTier: next,
         projected,
-        projectedDue: projTier ? r2((projected * projTier.pct) / 100) : 0,
+        projectedDue: calc(projected).due,
       };
     });
+  }
+
+  // ─── fim de validade das condições especiais ───
+
+  /**
+   * Preços especiais e acordos de rappel que terminam até ao fim do ano (a partir de dezembro, ou nos próximos 31 dias)
+   * ou que terminaram nos últimos 90 dias sem terem sido prolongados.
+   */
+  async expiringConditions(companyId: string) {
+    const today = todayIso();
+    const yearEnd = `${today.slice(0, 4)}-12-31`;
+    const until = today.slice(5, 7) === '12' ? yearEnd : iso(new Date(Date.parse(today) + 31 * 86400000));
+    const prices = await this.rows(sql`select cp.id, cp.customer_id "customerId", c.name customer, p.code, p.description, cp.mode, cp.price, cp.discount_pct "discountPct",
+        cp.start_date::text "startDate", cp.end_date::text "endDate"
+      from customer_prices cp join customers c on c.id = cp.customer_id join products p on p.id = cp.product_id
+      where cp.company_id = ${companyId} and cp.end_date is not null and cp.end_date <= ${until} and cp.end_date >= (${today}::date - 90)
+      order by cp.end_date, c.name, p.code`);
+    const rappels = await this.rows(sql`select k.id, k.customer_id "customerId", c.name customer, k.title, k.start_date::text "startDate", k.end_date::text "endDate",
+        k.rappel_mode "rappelMode", pt.name partner
+      from customer_contracts k join customers c on c.id = k.customer_id left join partners pt on pt.id = k.partner_id
+      where k.company_id = ${companyId} and k.kind = 'RAPPEL' and k.active and not k.auto_renew and k.end_date is not null
+        and k.end_date <= ${until} and k.end_date >= (${today}::date - 90)
+        and not exists (select 1 from customer_contracts n where n.company_id = k.company_id and n.customer_id = k.customer_id and n.kind = 'RAPPEL'
+          and n.start_date > k.end_date and n.title = k.title)
+      order by k.end_date, c.name`);
+    return {
+      today,
+      until,
+      prices: prices.map((x) => ({ ...x, expired: x.endDate < today })),
+      rappels: rappels.map((x) => ({ ...x, expired: x.endDate < today })),
+      customers: new Set([...prices, ...rappels].map((x) => x.customerId)).size,
+    };
+  }
+
+  /**
+   * Prolonga por mais um ano: os preços especiais passam a terminar um ano depois; os acordos de rappel dão origem
+   * a um novo acordo para o ano seguinte (o rappel conta por período, por isso o ano que fecha fica como está).
+   */
+  async extendConditions(ctx: CompanyContext, user: AuthUser, priceIds: string[], contractIds: string[]) {
+    let prices = 0;
+    let rappels = 0;
+    if (priceIds.length) {
+      const r = await this.db.execute(sql`update customer_prices set end_date = (end_date + interval '1 year')::date
+        where company_id = ${ctx.companyId} and end_date is not null and id in (${sql.join(
+          priceIds.map((i) => sql`${i}`),
+          sql`, `,
+        )})`);
+      prices = r.rowCount ?? 0;
+    }
+    for (const id of contractIds) {
+      const [k] = await this.db
+        .select()
+        .from(customerContracts)
+        .where(and(eq(customerContracts.companyId, ctx.companyId), eq(customerContracts.id, id)));
+      if (!k || !k.endDate) continue;
+      const start = iso(new Date(Date.parse(k.endDate) + 86400000));
+      const end = iso(new Date(Date.UTC(Number(k.endDate.slice(0, 4)) + 1, Number(k.endDate.slice(5, 7)) - 1, Number(k.endDate.slice(8, 10)))));
+      const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = k;
+      await this.db.insert(customerContracts).values({ ...rest, startDate: start, endDate: end, rappelPaid: '0' });
+      rappels++;
+    }
+    await this.log(ctx, user, 'UPDATE', 'special_conditions', ctx.companyId, { extended: { prices, rappels } });
+    return { prices, rappels };
   }
 
   // ═════════════ encomendas ═════════════

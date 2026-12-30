@@ -574,6 +574,11 @@ export const customerPrices = pgTable(
       .references(() => products.id, { onDelete: 'cascade' }),
     price: price('price'),
     discountPct: numeric('discount_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+    /** PRICE = preço fixo (com o desconto indicado); DISCOUNT = só o Desc. 1 sobre o preço normal */
+    mode: varchar('mode', { length: 10 }).notNull().default('PRICE'),
+    /** Validade: do dia em que é carregado ao fim do ano em curso; sem fim = sem validade */
+    startDate: date('start_date'),
+    endDate: date('end_date'),
   },
   (t) => [uniqueIndex('customer_prices_uq').on(t.customerId, t.productId)],
 );
@@ -2714,6 +2719,12 @@ export const customerContracts = pgTable(
     familyId: uuid('family_id').references(() => productFamilies.id, { onDelete: 'set null' }),
     brandId: uuid('brand_id').references(() => brands.id, { onDelete: 'set null' }),
     rappelPaid: money('rappel_paid'),
+    /** Rappel só sobre os artigos deste parceiro */
+    partnerId: uuid('partner_id').references(() => partners.id, { onDelete: 'set null' }),
+    /** TIERS = escalões; PCT = x% sobre as vendas líquidas; STEP = x% por cada y € de vendas líquidas */
+    rappelMode: varchar('rappel_mode', { length: 10 }).notNull().default('TIERS'),
+    rappelPct: numeric('rappel_pct', { precision: 5, scale: 2 }).notNull().default('0'),
+    rappelStep: money('rappel_step'),
     autoRenew: boolean('auto_renew').notNull().default(false),
     active: boolean('active').notNull().default(true),
     notes: text('notes').notNull().default(''),

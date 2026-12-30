@@ -277,19 +277,26 @@ export function CustomerSpecialPrices() {
   const { run, busy } = useAction();
   const { data } = useFin<any[]>('/commercial/customer-prices');
   const [q, setQ] = useState('');
-  const [add, setAdd] = useState<{ c: CustomerRef | null; p: ProductRef | null; price: string; discountPct: string } | null>(null);
+  const [add, setAdd] = useState<{ c: CustomerRef | null; p: ProductRef | null; mode: 'PRICE' | 'DISCOUNT'; price: string; discountPct: string; from: string; to: string } | null>(
+    null,
+  );
+  const blank = () => ({ c: null, p: null, mode: 'PRICE' as const, price: '', discountPct: '', from: today(), to: `${today().slice(0, 4)}-12-31` });
   if (!data) return <Loading />;
   const rows = q ? data.filter((r) => `${r.customer_name} ${r.code} ${r.description}`.toLowerCase().includes(q.toLowerCase())) : data;
   return (
     <>
-      <PageHead title="🤝 Preços personalizados por cliente" sub="Preços acordados com cada cliente — têm prioridade sobre campanhas e tabelas">
-        <button className="btn primary" onClick={() => setAdd({ c: null, p: null, price: '', discountPct: '' })}>
-          + Preço de cliente
+      <PageHead
+        title="🤝 Preços especiais por cliente"
+        sub="Preço fixo ou Desc. 1 acordado com cada cliente, válido do dia em que é carregado até ao fim do ano — no fim do ano o programa avisa e pergunta se prolonga"
+      >
+        <button className="btn primary" onClick={() => setAdd(blank())}>
+          + Preço especial
         </button>
       </PageHead>
       <KpiGrid>
         <Kpi label="Preços personalizados" value={data.length} fmt={fmtInt} />
         <Kpi label="Clientes com preços" value={new Set(data.map((r) => r.customerId)).size} fmt={fmtInt} />
+        <Kpi label="A terminar / terminados" value={data.filter((r) => r.state === 'A terminar' || r.state === 'Expirado').length} fmt={fmtInt} tone="warn" />
         <Kpi label="Abaixo de 10% de margem" value={data.filter((r) => (r.marginPct ?? 100) < 10).length} fmt={fmtInt} tone="warn" />
       </KpiGrid>
       <div className="card" style={{ marginBottom: 12 }}>
@@ -305,8 +312,15 @@ export function CustomerSpecialPrices() {
           { h: 'Cliente', r: (r: any) => <strong>{r.customer_name}</strong> },
           { h: 'Artigo', r: (r: any) => `${r.code} · ${r.description}` },
           { h: 'PVP', r: (r: any) => eur(r.base), num: true },
-          { h: 'Preço', r: (r: any) => eur(r.price), num: true },
+          { h: 'Tipo', r: (r: any) => (r.mode === 'DISCOUNT' ? 'Desc. 1' : 'Preço fixo') },
+          { h: 'Preço', r: (r: any) => (r.mode === 'DISCOUNT' ? '—' : eur(r.price)), num: true },
           { h: 'Desc.', r: (r: any) => (r.discountPct != null ? pctTxt(n(r.discountPct)) : '—'), num: true },
+          { h: 'Preço líquido', r: (r: any) => eur(r.net), num: true },
+          { h: 'Validade', r: (r: any) => (r.endDate ? `${dmy(r.startDate)} – ${dmy(r.endDate)}` : 'Sem validade') },
+          {
+            h: 'Estado',
+            r: (r: any) => <Badge label={r.state} color={r.state === 'Expirado' ? 'red' : r.state === 'A terminar' ? 'orange' : r.state === 'Em vigor' ? 'green' : undefined} />,
+          },
           { h: 'Dif. PVP', r: (r: any) => pctTxt(r.diffPct), num: true },
           { h: 'Margem', r: (r: any) => <span style={{ color: (r.marginPct ?? 100) < 10 ? '#c62828' : undefined }}>{pctTxt(r.marginPct)}</span>, num: true },
           {
@@ -336,10 +350,17 @@ export function CustomerSpecialPrices() {
           footer={
             <button
               className="btn primary"
-              disabled={busy || !add.c || !add.p || !add.price}
+              disabled={busy || !add.c || !add.p || (add.mode === 'PRICE' ? !add.price : !(Number(dec(add.discountPct)) > 0))}
               onClick={() =>
                 run(async () => {
-                  await post(`/customers/${add.c!.id}/prices`, { productId: add.p!.id, price: dec(add.price), discountPct: add.discountPct ? dec(add.discountPct) : undefined });
+                  await post(`/customers/${add.c!.id}/prices`, {
+                    productId: add.p!.id,
+                    mode: add.mode,
+                    price: add.mode === 'PRICE' ? dec(add.price) : undefined,
+                    discountPct: add.discountPct ? dec(add.discountPct) : undefined,
+                    startDate: add.from,
+                    endDate: add.to || null,
+                  });
                   qc.invalidateQueries();
                   setAdd(null);
                 }, 'Preço guardado')
@@ -356,11 +377,25 @@ export function CustomerSpecialPrices() {
             <Field label="Artigo" className="span-2">
               <ProductPicker value={add.p} onChange={(p) => setAdd({ ...add, p, price: p ? String(Number((p as any).price ?? 0)) : add.price })} />
             </Field>
-            <Field label="Preço s/ IVA">
-              <input inputMode="decimal" value={add.price} onChange={(e) => setAdd({ ...add, price: e.target.value })} />
+            <Field label="Condição">
+              <select value={add.mode} onChange={(e) => setAdd({ ...add, mode: e.target.value as 'PRICE' | 'DISCOUNT' })}>
+                <option value="PRICE">Preço fixo</option>
+                <option value="DISCOUNT">Desc. 1 sobre o preço normal</option>
+              </select>
             </Field>
-            <Field label="Desconto % (opcional)">
+            {add.mode === 'PRICE' && (
+              <Field label="Preço s/ IVA">
+                <input inputMode="decimal" value={add.price} onChange={(e) => setAdd({ ...add, price: e.target.value })} />
+              </Field>
+            )}
+            <Field label={add.mode === 'PRICE' ? 'Desconto % (opcional)' : 'Desc. 1 %'}>
               <input inputMode="decimal" value={add.discountPct} onChange={(e) => setAdd({ ...add, discountPct: e.target.value })} />
+            </Field>
+            <Field label="Válido de">
+              <input type="date" value={add.from} onChange={(e) => setAdd({ ...add, from: e.target.value })} />
+            </Field>
+            <Field label="Até">
+              <input type="date" value={add.to} onChange={(e) => setAdd({ ...add, to: e.target.value })} />
             </Field>
           </div>
         </Modal>
@@ -690,6 +725,7 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
   const qc = useQueryClient();
   const { run, busy } = useAction();
   const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: () => get<any[]>('/brands') });
+  const { data: opts } = useQuery({ queryKey: ['an-options'], queryFn: () => get<any>('/analytics/options') });
   const [k, setK] = useState<any>(initial);
   const [cust, setCust] = useState<CustomerRef | null>(initial.customerId ? ({ id: initial.customerId, name: initial.customerName } as CustomerRef) : null);
   const set = (f: string, v: any) => setK((x: any) => ({ ...x, [f]: v }));
@@ -708,6 +744,10 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
         rappelTiers: k.rappelTiers.filter((t: any) => t.from !== '' && t.pct !== '').map((t: any) => ({ from: dec(t.from), pct: dec(t.pct) })),
         familyId: k.familyId || null,
         brandId: k.brandId || null,
+        partnerId: k.partnerId || null,
+        rappelMode: k.kind === 'RAPPEL' ? k.rappelMode || 'TIERS' : undefined,
+        rappelPct: dec(k.rappelPct || '0'),
+        rappelStep: dec(k.rappelStep || '0'),
         rappelPaid: dec(k.rappelPaid),
         autoRenew: !!k.autoRenew,
         active: k.active,
@@ -778,6 +818,9 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
         <Field label="Marca">
           <RefSelect items={brands} value={k.brandId} onChange={(v) => set('brandId', v)} empty="Todas" />
         </Field>
+        <Field label="Parceiro">
+          <RefSelect items={opts?.partners ?? []} value={k.partnerId} onChange={(v) => set('partnerId', v)} empty="Todos" />
+        </Field>
         {k.kind !== 'RAPPEL' && (
           <Field label="Desconto acordado %">
             <input inputMode="decimal" value={k.discountPct} onChange={(e) => set('discountPct', e.target.value)} />
@@ -802,6 +845,28 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
         </label>
       </div>
       {k.kind === 'RAPPEL' && (
+        <div className="form-grid mt">
+          <Field label="Tipo de rappel" className="span-2">
+            <select value={k.rappelMode || 'TIERS'} onChange={(e) => set('rappelMode', e.target.value)}>
+              <option value="PCT">x % sobre as vendas líquidas</option>
+              <option value="STEP">x % por cada y € de vendas líquidas</option>
+              <option value="TIERS">Escalões (a % sobe com as vendas)</option>
+            </select>
+          </Field>
+          {k.rappelMode !== 'TIERS' && (
+            <Field label="Rappel %">
+              <input inputMode="decimal" value={k.rappelPct} onChange={(e) => set('rappelPct', e.target.value)} />
+            </Field>
+          )}
+          {k.rappelMode === 'STEP' && (
+            <Field label="Por cada (y €)">
+              <input inputMode="decimal" value={k.rappelStep} onChange={(e) => set('rappelStep', e.target.value)} />
+            </Field>
+          )}
+          {k.rappelMode !== 'TIERS' && <RappelExample k={k} />}
+        </div>
+      )}
+      {k.kind === 'RAPPEL' && (k.rappelMode || 'TIERS') === 'TIERS' && (
         <>
           <h3 className="mt">Escalões de rappel (sobre as vendas líquidas do período)</h3>
           {k.rappelTiers.map((t: any, i: number) => (
@@ -856,6 +921,22 @@ function ContractForm({ initial, onClose }: { initial: any; onClose: () => void 
   );
 }
 
+/** Exemplo do cálculo com 25.000 € de vendas líquidas */
+function RappelExample({ k }: { k: any }) {
+  const pct = Number(dec(k.rappelPct || '0')) || 0;
+  const step = Number(dec(k.rappelStep || '0')) || 0;
+  const v = 25000;
+  const who = k.partnerId ? ' do parceiro' : '';
+  const blocks = step > 0 ? Math.floor(v / step) : 0;
+  return (
+    <p className="muted small span-full" style={{ margin: 0 }}>
+      {k.rappelMode === 'PCT'
+        ? `Ex.: com ${eur(v)} de vendas líquidas${who}, o rappel é ${eur((v * pct) / 100)}.`
+        : `Ex.: com ${eur(v)} de vendas líquidas${who}, contam ${blocks} blocos completos de ${eur(step)}: rappel de ${eur((blocks * step * pct) / 100)}.`}
+    </p>
+  );
+}
+
 const blankContract = (kind = 'AGREEMENT') => ({
   kind,
   title: '',
@@ -866,6 +947,10 @@ const blankContract = (kind = 'AGREEMENT') => ({
   minValue: '0',
   rappelPaid: '0',
   rappelTiers: kind === 'RAPPEL' ? [{ from: '10000', pct: '1' }] : [],
+  rappelMode: 'PCT',
+  rappelPct: '0',
+  rappelStep: '0',
+  partnerId: '',
   paymentTermsDays: '',
   familyId: '',
   brandId: '',
@@ -876,6 +961,8 @@ const toForm = (k: any) => ({
   discountPct: String(n(k.discountPct)),
   minValue: String(k.minValue),
   rappelPaid: String(k.rappelPaid),
+  rappelPct: String(k.rappelPct ?? 0),
+  rappelStep: String(k.rappelStep ?? 0),
   rappelTiers: (k.rappelTiers ?? []).map((t: any) => ({ from: String(n(t.from)), pct: String(n(t.pct)) })),
   paymentTermsDays: k.paymentTermsDays ?? '',
 });
@@ -950,13 +1037,25 @@ export function CustomerRappel() {
         columns={[
           { h: 'Cliente', r: (k: any) => <strong>{k.customerName}</strong> },
           { h: 'Acordo', r: (k: any) => k.title },
+          { h: 'Parceiro', r: (k: any) => k.partnerName ?? 'Todos' },
+          { h: 'Condição', r: (k: any) => k.rule },
           { h: 'Período', r: (k: any) => `${dmy(k.startDate)} – ${k.endDate ? dmy(k.endDate) : '…'}` },
           { h: 'Estado', r: (k: any) => <StateBadge s={k.state} /> },
-          { h: 'Vendas', r: (k: any) => eur(k.sales), num: true },
-          { h: 'Escalão', r: (k: any) => (k.tierPct ? `${k.tierPct}%` : '—'), num: true },
+          { h: 'Vendas líquidas', r: (k: any) => eur(k.sales), num: true },
+          { h: '%', r: (k: any) => (k.tierPct ? `${k.tierPct}%` : '—'), num: true },
           { h: 'Rappel', r: (k: any) => eur(k.due), num: true },
           { h: 'Por pagar', r: (k: any) => <strong>{eur(k.balance)}</strong>, num: true },
-          { h: 'Próximo escalão', r: (k: any) => (k.nextTier ? `faltam ${eur(k.nextTier.missing)} para ${k.nextTier.pct}%` : 'máximo atingido') },
+          {
+            h: 'Próximo escalão',
+            r: (k: any) =>
+              k.rappelMode === 'PCT'
+                ? '—'
+                : k.nextTier
+                  ? k.rappelMode === 'STEP'
+                    ? `faltam ${eur(k.nextTier.missing)} para o próximo bloco`
+                    : `faltam ${eur(k.nextTier.missing)} para ${k.nextTier.pct}%`
+                  : 'máximo atingido',
+          },
           { h: 'Vendas previstas', r: (k: any) => eur(k.projected), num: true },
         ]}
       />

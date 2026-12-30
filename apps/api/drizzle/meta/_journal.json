@@ -428,6 +428,13 @@
       "when": 1798592888442,
       "tag": "0060_partner_action_presentation",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798595697755,
+      "tag": "0061_special_price_validity_rappel",
+      "breakpoints": true
     }
   ]
 }

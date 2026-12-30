@@ -10,6 +10,7 @@ import { PURCHASING_MENU } from '../pages/purchasing';
 import { SALES_MENU } from '../pages/sales';
 import { MenuSearch, type SearchEntry } from './MenuSearch';
 import { Loading } from './ui';
+import { ExpiringConditionsBanner } from './ExpiringConditions';
 import { DOC_NAMES } from '../lib/format';
 import { recordVisit, setAreaResolver } from '../lib/trail';
 
@@ -360,6 +361,7 @@ export function Layout() {
           </div>
         )}
         <main className="content">
+          <ExpiringConditionsBanner />
           {/* as páginas carregam a pedido; a chave reinicia o fallback ao mudar de página */}
           <Suspense key={pathname} fallback={<Loading />}>
             <Outlet />

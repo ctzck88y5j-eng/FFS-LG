@@ -688,6 +688,9 @@ function CustomerPrices({ customerId }: { customerId: string }) {
   const [product, setProduct] = useState<ProductRef | null>(null);
   const [price, setPrice] = useState('');
   const [disc, setDisc] = useState('0');
+  const [mode, setMode] = useState<'PRICE' | 'DISCOUNT'>('PRICE');
+  const [from, setFrom] = useState(today());
+  const [to, setTo] = useState(`${today().slice(0, 4)}-12-31`);
   const { data } = useQuery({ queryKey: ['cprices', customerId], queryFn: () => get(`/customers/${customerId}/prices`) });
   const refresh = () => qc.invalidateQueries({ queryKey: ['cprices', customerId] });
   return (
@@ -703,20 +706,33 @@ function CustomerPrices({ customerId }: { customerId: string }) {
             placeholder="Artigo"
           />
         </div>
-        <input style={{ width: 120 }} placeholder="Preço" value={price} onChange={(e) => setPrice(e.target.value.replace(',', '.'))} />
+        <select style={{ width: 130 }} value={mode} onChange={(e) => setMode(e.target.value as 'PRICE' | 'DISCOUNT')} aria-label="Tipo">
+          <option value="PRICE">Preço fixo</option>
+          <option value="DISCOUNT">Desc. 1</option>
+        </select>
+        {mode === 'PRICE' && <input style={{ width: 110 }} placeholder="Preço" value={price} onChange={(e) => setPrice(e.target.value.replace(',', '.'))} />}
         <input style={{ width: 90 }} placeholder="Desc. %" value={disc} onChange={(e) => setDisc(e.target.value.replace(',', '.'))} />
+        <input type="date" style={{ width: 150 }} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="Início" title="Início da validade" />
+        <input type="date" style={{ width: 150 }} value={to} onChange={(e) => setTo(e.target.value)} aria-label="Fim" title="Fim da validade" />
         <button
           className="btn primary"
-          disabled={!product || !price}
+          disabled={!product || (mode === 'PRICE' ? !price : !(Number(disc) > 0))}
           onClick={() =>
             run(async () => {
-              await post(`/customers/${customerId}/prices`, { productId: product!.id, price, discountPct: disc || '0' });
+              await post(`/customers/${customerId}/prices`, {
+                productId: product!.id,
+                mode,
+                price: mode === 'PRICE' ? price : undefined,
+                discountPct: disc || '0',
+                startDate: from,
+                endDate: to || null,
+              });
               setProduct(null);
               refresh();
             }, 'Preço guardado')
           }
         >
-          Fixar preço
+          Guardar condição
         </button>
       </div>
       <DataTable
@@ -726,8 +742,21 @@ function CustomerPrices({ customerId }: { customerId: string }) {
           { h: 'Código', r: (p: any) => p.code },
           { h: 'Artigo', r: (p: any) => p.description },
           { h: 'Preço base', num: true, r: (p: any) => eur(p.basePrice) },
-          { h: 'Preço especial', num: true, r: (p: any) => <strong>{eur(p.price)}</strong> },
+          { h: 'Tipo', r: (p: any) => (p.mode === 'DISCOUNT' ? 'Desc. 1' : 'Preço fixo') },
+          { h: 'Preço especial', num: true, r: (p: any) => (p.mode === 'DISCOUNT' ? '—' : <strong>{eur(p.price)}</strong>) },
           { h: 'Desc.', num: true, r: (p: any) => `${n2(p.discountPct)}%` },
+          {
+            h: 'Validade',
+            r: (p: any) =>
+              p.endDate ? (
+                <span style={{ color: p.endDate < today() ? '#b42318' : undefined }}>
+                  {dmy(p.startDate)} – {dmy(p.endDate)}
+                  {p.endDate < today() ? ' (terminou)' : ''}
+                </span>
+              ) : (
+                'Sem validade'
+              ),
+          },
           {
             h: '',
             r: (p: any) => (

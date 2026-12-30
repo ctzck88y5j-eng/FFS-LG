@@ -106,9 +106,17 @@ class ContractDto {
   @IsOptional() @IsUUID() familyId?: string | null;
   @IsOptional() @IsUUID() brandId?: string | null;
   @IsOptional() @IsNumberString() rappelPaid?: string;
+  @IsOptional() @IsUUID() partnerId?: string | null;
+  @IsOptional() @IsIn(['TIERS', 'PCT', 'STEP']) rappelMode?: string;
+  @IsOptional() @IsNumberString() rappelPct?: string;
+  @IsOptional() @IsNumberString() rappelStep?: string;
   @IsOptional() @IsBoolean() autoRenew?: boolean;
   @IsOptional() @IsBoolean() active?: boolean;
   @IsOptional() @IsString() notes?: string;
+}
+class ExtendDto {
+  @IsOptional() @IsArray() @IsUUID('all', { each: true }) priceIds?: string[];
+  @IsOptional() @IsArray() @IsUUID('all', { each: true }) contractIds?: string[];
 }
 class PrepDto {
   @IsIn(['', 'PREP', 'READY']) status: string;
@@ -320,6 +328,13 @@ export class CommercialController {
   }
   @Roles('MANAGER') @Delete('contracts/:id') removeContract(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.removeContract(c, u, id);
+  }
+  /** Condições especiais (preços e rappel) que terminam no fim do ano ou já terminaram */
+  @Get('special-conditions/expiring') expiring(@Company() c: CompanyContext) {
+    return this.svc.expiringConditions(c.companyId);
+  }
+  @Roles('MANAGER') @Post('special-conditions/extend') extend(@Company() c: CompanyContext, @CurrentUser() u: AuthUser, @Body() dto: ExtendDto) {
+    return this.svc.extendConditions(c, u, dto.priceIds ?? [], dto.contractIds ?? []);
   }
   @Get('rappel') rappel(@Company() c: CompanyContext) {
     return this.svc.rappel(c.companyId);

@@ -1,8 +1,24 @@
 import { portfolioOf } from '../../common/permissions';
 import { customerInPortfolio } from '../../common/portfolio';
-import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, Min, ValidateNested } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsDateString,
+  IsIn,
+  IsInt,
+  IsNumberString,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  Matches,
+  MaxLength,
+  Min,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
 import { and, asc, eq, ilike, or, sql } from 'drizzle-orm';
 import { AuditService } from '../../common/audit.service';
 import { type AuthUser, Company, type CompanyContext, CurrentUser } from '../../common/auth.decorators';
@@ -57,8 +73,12 @@ export class CustomerDto {
 
 class CustomerPriceDto {
   @IsUUID() productId: string;
-  @IsNumberString() price: string;
+  /** PRICE = preço fixo; DISCOUNT = só o Desc. 1 sobre o preço normal */
+  @IsOptional() @IsIn(['PRICE', 'DISCOUNT']) mode?: 'PRICE' | 'DISCOUNT';
+  @IsOptional() @IsNumberString() price?: string;
   @IsOptional() @IsNumberString() discountPct?: string;
+  @IsOptional() @IsDateString() startDate?: string;
+  @IsOptional() @ValidateIf((_, v) => v !== null && v !== '') @IsDateString() endDate?: string | null;
 }
 
 @Injectable()
@@ -181,6 +201,9 @@ export class CustomersService {
         description: products.description,
         price: customerPrices.price,
         discountPct: customerPrices.discountPct,
+        mode: customerPrices.mode,
+        startDate: customerPrices.startDate,
+        endDate: customerPrices.endDate,
         basePrice: products.price,
       })
       .from(customerPrices)
@@ -191,10 +214,19 @@ export class CustomersService {
 
   async setPrice(companyId: string, customerId: string, dto: CustomerPriceDto) {
     await this.get(companyId, customerId);
+    const mode = dto.mode ?? 'PRICE';
+    if (mode === 'PRICE' && !dto.price) throw new BadRequestException('Indique o preço');
+    if (mode === 'DISCOUNT' && !(Number(dto.discountPct) > 0)) throw new BadRequestException('Indique o Desc. 1');
+    // Validade: do dia em que é carregado até ao fim do ano em curso (salvo outra indicação)
+    const today = new Date().toISOString().slice(0, 10);
+    const startDate = dto.startDate || today;
+    const endDate = dto.endDate === null || dto.endDate === '' ? null : dto.endDate || `${today.slice(0, 4)}-12-31`;
+    if (endDate && endDate < startDate) throw new BadRequestException('A data de fim é anterior à de início');
+    const v = { mode, price: mode === 'PRICE' ? dto.price! : '0', discountPct: dto.discountPct ?? '0', startDate, endDate };
     const [r] = await this.db
       .insert(customerPrices)
-      .values({ companyId, customerId, productId: dto.productId, price: dto.price, discountPct: dto.discountPct ?? '0' })
-      .onConflictDoUpdate({ target: [customerPrices.customerId, customerPrices.productId], set: { price: dto.price, discountPct: dto.discountPct ?? '0' } })
+      .values({ companyId, customerId, productId: dto.productId, ...v })
+      .onConflictDoUpdate({ target: [customerPrices.customerId, customerPrices.productId], set: v })
       .returning();
     return r;
   }
