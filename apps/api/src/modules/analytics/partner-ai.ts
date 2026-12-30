@@ -38,6 +38,19 @@ const PresentationSchema = z.object({
   conditions: z.string(),
   urgency: z.string().nullable(),
   segments: z.array(SegmentSchema),
+  /** Mecânica "pague X leve Y" (P11L12 = pague 11, leve 12); null noutras mecânicas */
+  pay: z.number().nullable(),
+  get: z.number().nullable(),
+  /** Canais a que a ação se aplica, como o parceiro os escreve (HORECA, Garrafeiras, Comércio de proximidade…) */
+  channels: z.array(z.string()),
+  /** Clientes, cadeias ou tipos de cliente excluídos */
+  excluded: z.array(z.string()),
+  /** Limite por cliente (unidades por referência e por NIF), ou null */
+  limitPerCustomer: z.number().nullable(),
+  /** Como a oferta é regularizada pelo parceiro (ex.: listagem de sell-out com cliente e data) */
+  claim: z.string().nullable(),
+  /** Códigos do catálogo da empresa que correspondem aos artigos da ação (só os que existem no catálogo dado) */
+  productCodes: z.array(z.string()),
 });
 const ActionSchema = z.object({
   kind: z.enum(ACTION_KINDS),
@@ -63,6 +76,11 @@ Para cada ação, prepara a apresentação de venda para o vendedor levar ao cli
   why (porque interessa a este tipo de cliente), argument (o argumento de venda adaptado ao segmento, ex.: rotação no bar, carta de vinhos no restaurante, linear e preço no supermercado),
   suggestedProducts (artigos da ação mais adequados ao segmento, com os nomes do catálogo quando existirem), suggestedOrder (encomenda tipo sugerida, ex.: "2 caixas de 6 para cumprir o mínimo"),
   message (mensagem curta e cordial, pronta a enviar por WhatsApp a um cliente deste segmento, sem saudação com nome, máx. 400 caracteres).
+Mecânicas em código: "PxLy" ou "PxOy" significa pague x, leve y (ex.: P11L12 = pague 11, leve 12, ou seja 1 unidade oferecida por cada 12; P5L6 = 1 oferecida por cada 6). Preenche pay e get com esses números; explica-a por extenso nos textos (nunca só o código).
+Quando o documento tiver várias referências com a mesma mecânica, os mesmos canais e o mesmo período, junta-as numa só ação (ex.: "Pague 11, leve 12 — vinhos"), com todas as referências e marcas em products. Mecânicas ou canais diferentes são ações diferentes.
+channels: os canais indicados (colunas como HORECA, Garrafeiras, Comércio de proximidade); os segments só podem ser dos segmentos da empresa que pertencem a esses canais (HORECA = restauração, bares, cafés, hotelaria; comércio de proximidade = mercearias, minimercados, pequeno retalho).
+excluded: lista cada cliente, cadeia ou tipo excluído tal como escrito. limitPerCustomer: o limite numérico por cliente/NIF, se houver. claim: como e quando a oferta é regularizada (ex.: "listagem de sell-out com cliente e data da venda, após o fim da ação").
+productCodes: os códigos do catálogo da empresa (lista dada) que correspondem às referências da ação; vazio se não houver catálogo ou correspondência.
 Usa só o que está no documento para preços, datas e condições. Datas no formato AAAA-MM-DD; se só houver mês, usa o primeiro e o último dia desse mês.`;
 
 @Injectable()
@@ -211,12 +229,107 @@ ${ctx.text}`;
     return out.presentation;
   }
 
+  /**
+   * Listagem de sell-out para a regularização da ação pelo parceiro: vendas dos artigos da ação no período,
+   * por cliente (NIF, data, documento), com unidades pagas e oferecidas, a oferta devida pela mecânica,
+   * o limite por NIF e os clientes que parecem excluídos.
+   */
+  async sellout(companyId: string, id: string) {
+    const [a] = await rows<any>(this.db, sql`select * from partner_actions where company_id = ${companyId} and id = ${id}`);
+    if (!a) throw new NotFoundException('Ação não encontrada');
+    const p = (a.presentation ?? {}) as Partial<Presentation>;
+    const codes = (p.productCodes ?? []).filter(Boolean);
+    const from = a.start_date ?? `${a.month}-01`;
+    const to = a.end_date ?? new Date(Date.UTC(Number(a.month.slice(0, 4)), Number(a.month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    const byCodes = codes.length
+      ? sql`pr.code in (${sql.join(
+          codes.map((c) => sql`${c}`),
+          sql`, `,
+        )})`
+      : sql`pr.partner_id = ${a.partner_id}`;
+    const lines = await rows<any>(
+      this.db,
+      sql`select d.date, d.full_number "document", d.document_type "type", coalesce(nullif(d.customer_tax_id, ''), c.tax_id, '') nif,
+            coalesce(nullif(d.customer_name, ''), c.name, '') customer, coalesce(c.segment, '') segment, coalesce(s.name, '') site,
+            pr.code, pr.description product,
+            sum(case when l.is_offer then 0 else l.quantity end) * (case when d.document_type = 'NC' then -1 else 1 end) paid,
+            sum(case when l.is_offer then l.quantity else 0 end) * (case when d.document_type = 'NC' then -1 else 1 end) offered
+          from documents d join document_lines l on l.document_id = d.id join products pr on pr.id = l.product_id
+          left join customers c on c.id = d.customer_id left join customer_sites s on s.id = d.site_id
+          where d.company_id = ${companyId} and d.status = 'N' and d.document_type in ('FT','FS','FR','NC')
+            and d.date between ${from} and ${to} and ${byCodes}
+          group by 1,2,3,4,5,6,7,8,9 order by d.date, d.full_number`,
+    );
+    const N = (x: string) =>
+      x
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase();
+    const excl = (p.excluded ?? [])
+      .flatMap((e) => e.split(/[,/]| E /))
+      .map((e) =>
+        N(e)
+          .replace(/\b(LDA|SA|UNIPESSOAL)\b\.?/g, '')
+          .trim(),
+      )
+      .filter((e) => e.length >= 4);
+    const pay = Number(p.pay) || 0;
+    const get = Number(p.get) || 0;
+    const limit = Number(p.limitPerCustomer) || 0;
+    const perRef = new Map<string, number>();
+    for (const l of lines) perRef.set(`${l.nif}|${l.code}`, (perRef.get(`${l.nif}|${l.code}`) ?? 0) + Number(l.paid) + Number(l.offered));
+    const out = lines.map((l) => {
+      const paid = Number(l.paid);
+      const offered = Number(l.offered);
+      const units = paid + offered;
+      // Oferta devida por fatura (a oferta vai na própria fatura); nas notas de crédito fica em branco
+      const due = pay && get > pay && units > 0 ? Math.floor(units / get) * (get - pay) : null;
+      const total = perRef.get(`${l.nif}|${l.code}`) ?? 0;
+      const cust = N(`${l.customer} ${l.site}`);
+      return {
+        ...l,
+        paid,
+        offered,
+        due,
+        overLimit: limit > 0 && total > limit,
+        excluded: excl.find((e) => cust.includes(e)) ?? null,
+        noNif: !l.nif || l.nif === '999999990',
+      };
+    });
+    const sum = (k: 'paid' | 'offered') => out.reduce((t, l) => t + l[k], 0);
+    return {
+      from,
+      to,
+      byCodes: codes.length > 0,
+      codes,
+      pay: pay || null,
+      get: get || null,
+      limit: limit || null,
+      claim: p.claim ?? null,
+      lines: out,
+      totals: { paid: sum('paid'), offered: sum('offered'), due: out.reduce((t, l) => t + (l.due ?? 0), 0), customers: new Set(out.map((l) => l.nif || l.customer)).size },
+    };
+  }
+
   /** Clientes de um segmento, com indicação de quem já compra o parceiro (últimos 12 meses), para enviar a ação */
   async targets(companyId: string, id: string, segment: string) {
-    const [a] = await rows<any>(this.db, sql`select partner_id from partner_actions where company_id = ${companyId} and id = ${id}`);
+    const [a] = await rows<any>(this.db, sql`select partner_id, presentation from partner_actions where company_id = ${companyId} and id = ${id}`);
     if (!a) throw new NotFoundException('Ação não encontrada');
     const since = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
-    return rows<any>(
+    const N = (x: string) =>
+      x
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase();
+    const excl = ((a.presentation?.excluded ?? []) as string[])
+      .flatMap((e) => e.split(/[,/]| E /))
+      .map((e) =>
+        N(e)
+          .replace(/\b(LDA|SA|UNIPESSOAL)\b\.?/g, '')
+          .trim(),
+      )
+      .filter((e) => e.length >= 4);
+    const list = await rows<any>(
       this.db,
       sql`select c.id, c.name, c.phone, c.email, c.city,
             exists (select 1 from documents d join document_lines l on l.document_id = d.id join products p on p.id = l.product_id
@@ -224,5 +337,6 @@ ${ctx.text}`;
           from customers c where c.company_id = ${companyId} and c.active and lower(trim(c.segment)) = lower(trim(${segment}))
           order by 6 desc, c.name limit 300`,
     );
+    return list.map((t) => ({ ...t, excluded: excl.find((e) => N(t.name).includes(e)) ?? null }));
   }
 }
