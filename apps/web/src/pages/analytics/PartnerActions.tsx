@@ -18,12 +18,30 @@ export const KIND_ICON: Record<string, string> = {
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 export const thisMonth = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Lisbon' }).slice(0, 7);
 export const monthName = (ym: string) => (ym ? `${MONTHS[Number(ym.slice(5, 7)) - 1]} de ${ym.slice(0, 4)}` : '');
-const shiftMonth = (ym: string, k: number) => {
+export const shiftMonth = (ym: string, k: number) => {
   const d = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + k, 1));
   return d.toISOString().slice(0, 7);
 };
 export const period = (a: any) =>
   a.startDate || a.endDate ? `${a.startDate ? dmy(a.startDate) : '…'} a ${a.endDate ? dmy(a.endDate) : '…'}` : `Todo o mês de ${monthName(a.month)}`;
+
+/** Escolha do mês: ◀ mês ▶, com a mesma altura nos três (iPad incluído) */
+export function MonthNav({ value, onChange }: { value: string; onChange: (m: string) => void }) {
+  return (
+    <div className="fb-item">
+      Mês
+      <div className="month-nav">
+        <button type="button" onClick={() => onChange(shiftMonth(value, -1))} aria-label="Mês anterior">
+          ◀
+        </button>
+        <input type="month" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} aria-label="Mês" />
+        <button type="button" onClick={() => onChange(shiftMonth(value, 1))} aria-label="Mês seguinte">
+          ▶
+        </button>
+      </div>
+    </div>
+  );
+}
 
 /** Texto pronto a enviar aos clientes (WhatsApp, email) com as ações escolhidas */
 function clientText(items: any[], month: string) {
@@ -63,19 +81,10 @@ export function PartnerActions() {
           + Nova ação
         </button>
       </PageHead>
-      <div className="card row" style={{ gap: 12, alignItems: 'end' }}>
-        <div className="row" style={{ gap: 4, alignItems: 'end' }}>
-          <button className="btn small" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Mês anterior">
-            ◀
-          </button>
-          <Field label="Mês">
-            <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
-          </Field>
-          <button className="btn small" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Mês seguinte">
-            ▶
-          </button>
-        </div>
-        <Field label="Parceiro">
+      <div className="card filter-bar">
+        <MonthNav value={month} onChange={setMonth} />
+        <label className="fb-item">
+          Parceiro
           <select value={partnerId} onChange={(e) => setPartnerId(e.target.value)}>
             <option value="">Todos os parceiros</option>
             {partners.map((p) => (
@@ -84,7 +93,7 @@ export function PartnerActions() {
               </option>
             ))}
           </select>
-        </Field>
+        </label>
       </div>
       {!partners.length ? (
         <div className="card">

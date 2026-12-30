@@ -5,10 +5,9 @@ import { get, put, qs } from '../../lib/api';
 import { eur } from '../../lib/format';
 import { Empty, Field, Loading, PageHead, useAction } from '../../components/ui';
 import { BarList, C_CUR, fmtEur0, fmtInt, Kpi, KpiGrid, Sparkline } from '../../components/charts';
-import { monthName, thisMonth } from './PartnerActions';
+import { MonthNav, monthName, shiftMonth, thisMonth } from './PartnerActions';
 
 const pctTxt = (v: number | null) => (v == null ? '—' : `${v > 0 ? '+' : ''}${new Intl.NumberFormat('pt-PT', { maximumFractionDigits: 1 }).format(v)}%`);
-const shiftMonth = (ym: string, k: number) => new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + k, 1)).toISOString().slice(0, 7);
 
 /** Texto do resumo para enviar ou apresentar ao parceiro */
 function summaryText(p: any, month: string, note: { positives: string; negatives: string; nextSteps: string }) {
@@ -40,19 +39,10 @@ export function PartnerSummary() {
         title="📝 Resumo mensal por parceiro"
         sub="Vendas do mês contra o mês anterior e o ano anterior, clientes ganhos e perdidos, e os pontos positivos e negativos de cada parceiro"
       />
-      <div className="card row" style={{ gap: 12, alignItems: 'end' }}>
-        <div className="row" style={{ gap: 4, alignItems: 'end' }}>
-          <button className="btn small" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Mês anterior">
-            ◀
-          </button>
-          <Field label="Mês">
-            <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
-          </Field>
-          <button className="btn small" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Mês seguinte">
-            ▶
-          </button>
-        </div>
-        <Field label="Parceiro">
+      <div className="card filter-bar">
+        <MonthNav value={month} onChange={setMonth} />
+        <label className="fb-item">
+          Parceiro
           <select value={only} onChange={(e) => setOnly(e.target.value)}>
             <option value="">Todos</option>
             {(data?.allPartners ?? []).map((p: any) => (
@@ -61,7 +51,7 @@ export function PartnerSummary() {
               </option>
             ))}
           </select>
-        </Field>
+        </label>
       </div>
       {!data ? (
         <Loading />
